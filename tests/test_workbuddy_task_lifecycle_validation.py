@@ -275,13 +275,40 @@ def test_t180_heartbeat_rejects_invalid_current_task_id_before_network(monkeypat
     assert calls == []
 
 
-@pytest.mark.parametrize("task_id", ["   ", "bad\nkey", "x" * 129, 7, True])
+@pytest.mark.parametrize("task_id", ["   ", "bad\\nkey", "bad\\tkey", "x" * 129, 7, True])
 def test_t180_cancellation_rejects_invalid_task_id_before_network(monkeypatch, task_id):
+    # Seed a valid local lease under the malformed key so the downstream
+    # missing-lease guard cannot mask removal of the shared task-id validator.
+    seed(task_id)
     calls = []
     monkeypatch.setattr(server, "_post", lambda path, payload: calls.append(path) or {})
     result = server.call_tool("workbuddy_check_task_cancellation", {"task_id": task_id})
     assert result["isError"] is True
+    assert "task_id" in result["content"][0]["text"]
     assert calls == []
+
+
+def test_t180_cancellation_trims_valid_task_id_before_network(monkeypatch):
+    seed("task-valid")
+    calls = []
+
+    def fake_post(path, payload):
+        calls.append((path, payload.copy()))
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "accepted": True,
+            "connector_id": payload["connector_id"],
+            "receipt_id": payload["heartbeat_id"],
+            "status": "busy",
+            "current_task_id": payload["current_task_id"],
+            "cancel_requested": False,
+        }
+
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_check_task_cancellation", {"task_id": " task-valid "})
+    assert result["isError"] is False
+    assert calls[-1][1]["current_task_id"] == "task-valid"
 
 
 def test_t180_heartbeat_trims_valid_task_id_before_network(monkeypatch):
