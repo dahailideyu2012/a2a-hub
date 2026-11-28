@@ -83,3 +83,11 @@ Run the focused connector regression suite, compileall, and the full pytest suit
 - **T179 — local lease registry integrity:** pruning removes expired and malformed lease records without raising; token, version, and expiry types are validated before a record can remain active. A corrupted record cannot crash a later claim or leak a key/type exception through lifecycle tools.
 - **T180 — shared task identity boundary:** heartbeat `current_task_id` and cancellation-check `task_id` now use the same canonical validator as start/renew/progress/result. Whitespace-only, control-character, oversized, and non-string identifiers fail locally before handshake/heartbeat. Valid surrounding whitespace is normalized consistently.
 - Tests exercise MCP product entry points and the local lease registry with stubbed HTTP only. They do not establish live Hub, Desktop, or Connector connectivity.
+
+## T181–T184 — claimed task metadata and untrusted receipt bounds
+
+- **T181 — claimed task status validation:** require a status object with a non-empty, bounded, control-character-safe state before registering the returned lease. Malformed status must not leave an orphan local lease.
+- **T182 — claimed agent identity validation:** require the claimed task's agentId to match the bounded Agent ID syntax before exposing it to the model or registering its lease.
+- **T183 — bounded claim history:** cap claim history at 100 messages, each message at 256 parts, and aggregate text prompt at 20,000 characters. Reject malformed text parts and oversized content before local lease registration; non-dictionary non-text parts remain safely ignored.
+- **T184 — cancellation reason receipt bounds:** accept only an optional string up to 1,000 characters and reject disallowed control characters in heartbeat cancellation receipts.
+- Tests exercise MCP product entry points with stubbed HTTP and assert malformed remote data does not create local leases. They do not establish live Hub, Desktop, or Connector connectivity.

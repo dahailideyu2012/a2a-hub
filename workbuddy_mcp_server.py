@@ -180,8 +180,10 @@ def _validate_heartbeat_receipt(result: dict[str,Any], payload: dict[str,Any]) -
  if not isinstance(result.get("cancel_requested"), bool):
   raise RuntimeError("Hub 心跳回执缺少有效 cancel_requested 布尔值")
  reason = result.get("cancel_reason")
- if reason is not None and not isinstance(reason, str):
-  raise RuntimeError("Hub 心跳回执 cancel_reason 格式无效")
+ if reason is not None:
+  if (not isinstance(reason, str) or len(reason) > 1000
+      or any((ord(ch) < 32 and ch not in "\n\t") or ord(ch) == 127 for ch in reason)):
+   raise RuntimeError("Hub 心跳回执 cancel_reason 格式无效")
  return result
 
 
@@ -554,6 +556,17 @@ def tool_claim(args: dict[str,Any]) -> dict[str,Any]:
    task_id = _validated_task_id_value(task.get("id"))
   except RuntimeError:
    raise RuntimeError("Hub claim 响应缺少有效任务 ID") from None
+  # Validate all model-visible task metadata before registering its lease.
+  status = task.get("status")
+  if not isinstance(status, dict):
+   raise RuntimeError("Hub claim 响应任务状态格式无效")
+  state = status.get("state")
+  if (not isinstance(state, str) or not 1 <= len(state) <= 64
+      or any((ord(ch) < 32 and ch not in "\n\t") or ord(ch) == 127 for ch in state)):
+   raise RuntimeError("Hub claim 响应任务状态格式无效")
+  agent_id = task.get("agentId")
+  if not isinstance(agent_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", agent_id):
+   raise RuntimeError("Hub claim 响应 Agent ID 格式无效")
   lease_token=lease.get("lease_token")
   lease_version=lease.get("lease_version")
   if (not isinstance(lease_token,str) or not 1 <= len(lease_token) <= 4096
@@ -571,15 +584,30 @@ def tool_claim(args: dict[str,Any]) -> dict[str,Any]:
   if not math.isfinite(expires_at) or expires_at <= time.time():
    raise RuntimeError("Hub 返回的任务租约已经过期或无效")
   history = task.get("history", [])
-  if not isinstance(history, list) or any(not isinstance(message, dict) for message in history):
+  if not isinstance(history, list) or len(history) > 100 or any(not isinstance(message, dict) for message in history):
    raise RuntimeError("Hub claim 响应任务历史格式无效")
-  if any(not isinstance(message.get("parts", []), list) for message in history):
-   raise RuntimeError("Hub claim 响应任务内容格式无效")
+  prompt_chars = 0
+  for message in history:
+   parts = message.get("parts", [])
+   if not isinstance(parts, list) or len(parts) > 256:
+    raise RuntimeError("Hub claim 响应任务内容格式无效")
+   for part in parts:
+    if not isinstance(part, dict):
+     continue
+    if part.get("kind") == "text" or "text" in part:
+     value = part.get("text")
+     if isinstance(value, str):
+      prompt_chars += len(value)
+     elif part.get("kind") == "text":
+      raise RuntimeError("Hub claim 响应文本内容格式无效")
+     if prompt_chars > 20000:
+      raise RuntimeError("Hub claim 响应任务提示超过 20000 字符限制")
+  prompt = _task_prompt(task)
   with LEASES_LOCK:
    if len(LEASES) >= MAX_ACTIVE_LEASES:
     raise RuntimeError("本地活动租约数量超过限制，拒绝覆盖现有租约")
    LEASES[task_id]={"lease_token":lease_token,"lease_version":lease_version,"lease_expires_at":expires_at}
- return _ok({"claimed":True,"task_id":task_id,"agent_id":task.get("agentId"),"state":(task.get("status") or {}).get("state"),"prompt":_task_prompt(task),"lease_expires_at":lease.get("lease_expires_at"),"note":"租约凭据由本地 MCP 进程保管，不会返回给模型。"})
+ return _ok({"claimed":True,"task_id":task_id,"agent_id":agent_id,"state":state,"prompt":prompt,"lease_expires_at":lease.get("lease_expires_at"),"note":"租约凭据由本地 MCP 进程保管，不会返回给模型。"})
 def _validated_task_id_value(value: Any, field: str = "task_id") -> str:
  if not isinstance(value, str):
   raise RuntimeError(f"{field} 必须是字符串")
