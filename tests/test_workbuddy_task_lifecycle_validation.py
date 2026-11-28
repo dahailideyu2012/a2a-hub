@@ -275,7 +275,7 @@ def test_t180_heartbeat_rejects_invalid_current_task_id_before_network(monkeypat
     assert calls == []
 
 
-@pytest.mark.parametrize("task_id", ["   ", "bad\\nkey", "bad\\tkey", "x" * 129, 7, True])
+@pytest.mark.parametrize("task_id", ["   ", "bad" + chr(10) + "key", "bad" + chr(9) + "key", "x" * 129, 7, True])
 def test_t180_cancellation_rejects_invalid_task_id_before_network(monkeypatch, task_id):
     # Seed a valid local lease under the malformed key so the downstream
     # missing-lease guard cannot mask removal of the shared task-id validator.
