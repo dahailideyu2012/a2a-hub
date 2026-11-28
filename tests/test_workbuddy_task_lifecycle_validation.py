@@ -331,3 +331,104 @@ def test_t180_tool_schemas_publish_claim_and_task_id_bounds():
     assert claim["inputSchema"]["properties"]["agent_ids"]["uniqueItems"] is True
     assert claim["inputSchema"]["properties"]["lease_seconds"]["minimum"] == 15
     assert heartbeat["inputSchema"]["properties"]["current_task_id"]["maxLength"] == 128
+
+ 
+# T181 — validate claimed task status before storing the local lease.
+@pytest.mark.parametrize("status", [None, [], "submitted", {}, {"state": ""}, {"state": 7}, {"state": "x" * 65}, {"state": "bad" + chr(0) + "state"}])
+def test_t181_claim_rejects_malformed_task_status_without_storing_lease(monkeypatch, status):
+    def fake_post(path, payload):
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "claimed": True,
+            "task": {"id": "task-status", "agentId": "echo", "status": status, "history": []},
+            "lease": {"lease_token": "opaque-token", "lease_version": 2, "lease_expires_at": time.time() + 120},
+        }
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_claim_task", {})
+    assert result["isError"] is True
+    assert server.LEASES == {}
+
+
+# T182 — validate the claimed agent identity before exposing it to the model.
+@pytest.mark.parametrize("agent_id", [None, 7, "", "bad id", "../escape", "x" * 65, "bad" + chr(10) + "id"])
+def test_t182_claim_rejects_malformed_agent_identity_without_storing_lease(monkeypatch, agent_id):
+    def fake_post(path, payload):
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "claimed": True,
+            "task": {"id": "task-agent", "agentId": agent_id, "status": {"state": "submitted"}, "history": []},
+            "lease": {"lease_token": "opaque-token", "lease_version": 2, "lease_expires_at": time.time() + 120},
+        }
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_claim_task", {})
+    assert result["isError"] is True
+    assert server.LEASES == {}
+
+
+# T183 — bound claim history and aggregate prompt text before lease registration.
+@pytest.mark.parametrize(
+    "history",
+    [
+        [{"parts": []}] * 101,
+        [{"parts": [{}] * 257}],
+        [{"parts": [{"kind": "text", "text": "x" * 20001}]}],
+        [{"parts": [{"kind": "text", "text": 123}]}],
+    ],
+)
+def test_t183_claim_rejects_oversized_or_malformed_history_without_storing_lease(monkeypatch, history):
+    def fake_post(path, payload):
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "claimed": True,
+            "task": {"id": "task-history", "agentId": "echo", "status": {"state": "submitted"}, "history": history},
+            "lease": {"lease_token": "opaque-token", "lease_version": 2, "lease_expires_at": time.time() + 120},
+        }
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_claim_task", {})
+    assert result["isError"] is True
+    assert server.LEASES == {}
+
+
+# T184 — bound untrusted cancellation reasons in heartbeat receipts.
+@pytest.mark.parametrize("reason", ["x" * 1001, "bad" + chr(0) + "reason", 7, []])
+def test_t184_heartbeat_rejects_malformed_cancel_reason(monkeypatch, reason):
+    calls = []
+    def fake_post(path, payload):
+        calls.append(path)
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "accepted": True,
+            "connector_id": payload["connector_id"],
+            "receipt_id": payload["heartbeat_id"],
+            "status": payload["status"],
+            "current_task_id": payload.get("current_task_id"),
+            "cancel_requested": False,
+            "cancel_reason": reason,
+        }
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_heartbeat", {"status": "idle"})
+    assert result["isError"] is True
+    assert calls == ["handshake", "heartbeat"]
+
+
+def test_t184_heartbeat_accepts_bounded_cancel_reason(monkeypatch):
+    def fake_post(path, payload):
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "accepted": True,
+            "connector_id": payload["connector_id"],
+            "receipt_id": payload["heartbeat_id"],
+            "status": payload["status"],
+            "current_task_id": payload.get("current_task_id"),
+            "cancel_requested": True,
+            "cancel_reason": "operator requested stop",
+        }
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_heartbeat", {"status": "idle"})
+    assert result["isError"] is False
+    assert "operator requested stop" in result["content"][0]["text"]
