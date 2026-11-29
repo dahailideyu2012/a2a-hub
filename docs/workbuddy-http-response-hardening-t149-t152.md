@@ -109,3 +109,10 @@ Run the focused connector regression suite, compileall, and the full pytest suit
 - **T192 — per-attempt isolation:** each retry receives a separately deserialized JSON snapshot. Mutations by a failed transport attempt cannot alter subsequent attempt payloads or the caller's original object.
 
 These checks remain local client-side safeguards. They do not establish server-side idempotency or live WorkBuddy Desktop connectivity.
+
+
+## T191 follow-up — validate state at the MCP product entrypoint
+
+The independent PR #93 acceptance found that the retry helper rejected non-string result states safely, but the public `workbuddy_submit_result` tool validated membership in a set before checking the value type. A list or object therefore leaked an unhashable-value `TypeError` through `call_tool`.
+
+The product entrypoint now requires `isinstance(state, str)` before checking the allowed `completed` / `failed` values. Regression coverage exercises the public `call_tool("workbuddy_submit_result", ...)` boundary with `None`, list, object, integer, and boolean values, asserting a bounded validation message and zero HTTP calls. This is local stubbed coverage; it does not claim a live Hub or Desktop integration test.
