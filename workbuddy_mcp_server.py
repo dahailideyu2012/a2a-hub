@@ -431,17 +431,56 @@ def tool_connection_check(_args: dict[str,Any]) -> dict[str,Any]:
   "note":"时间戳由本地 MCP 进程记录；receipt_id 仅在 Hub 实际返回时提供。该结果不证明 Desktop UI 身份，也未领取或执行任务。"
  })
 
-def _post_idempotent(path: str, payload: dict[str,Any]) -> dict[str,Any]:
- """Retry only operations whose server contract is idempotent.
+def _validated_idempotent_request(path: str, payload: dict[str,Any]) -> dict[str,Any]:
+ """Allow retries only for complete, bounded progress/result requests."""
+ if not isinstance(path, str) or not isinstance(payload, dict):
+  raise RuntimeError("幂等请求格式无效")
+ match = re.fullmatch(r"tasks/[^/]+/(progress|result)", path)
+ if match is None:
+  raise RuntimeError("仅允许重试 progress/result 幂等端点")
+ token = payload.get("lease_token")
+ version = payload.get("lease_version")
+ if (not isinstance(token, str) or not 1 <= len(token) <= 4096
+     or any(ord(ch) < 32 or ord(ch) == 127 for ch in token)
+     or isinstance(version, bool) or not isinstance(version, int)
+     or not 1 <= version <= 2**31 - 1):
+  raise RuntimeError("幂等请求缺少有效租约凭据")
+ operation = match.group(1)
+ if operation == "progress":
+  sequence = payload.get("sequence")
+  message = payload.get("message")
+  if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+   raise RuntimeError("progress 幂等请求缺少有效 sequence")
+  if not isinstance(message, str) or not 1 <= len(message) <= 4000:
+   raise RuntimeError("progress 幂等请求缺少有效 message")
+ else:
+  result_key = payload.get("result_key")
+  state = payload.get("state")
+  output = payload.get("output")
+  if not isinstance(result_key, str) or not 8 <= len(result_key) <= 128:
+   raise RuntimeError("result 幂等请求缺少稳定 result_key")
+  if state not in {"completed", "failed"}:
+   raise RuntimeError("result 幂等请求 state 无效")
+  if not isinstance(output, str) or len(output) > 20000:
+   raise RuntimeError("result 幂等请求 output 无效")
+ try:
+  return json.loads(json.dumps(payload, ensure_ascii=False, allow_nan=False))
+ except (TypeError, ValueError):
+  raise RuntimeError("幂等请求必须是有限、可序列化的 JSON 数据") from None
 
- Progress is keyed by sequence+message and result by a stable result_key, so
- retrying after a lost response cannot append duplicate progress or results.
- Claim/start/renew are deliberately excluded because they are not replay-safe.
+
+def _post_idempotent(path: str, payload: dict[str,Any]) -> dict[str,Any]:
+ """Retry only bounded progress/result requests with stable replay identity.
+
+ Claim/start/renew and all unknown endpoints are rejected before network I/O.
+ Each attempt receives a fresh copy of the validated snapshot so a failed
+ transport adapter cannot mutate the next attempt's idempotency payload.
  """
+ request_payload = _validated_idempotent_request(path, payload)
  retryable_prefixes = ("无法连接 Hub：", "Hub HTTP 500:", "Hub HTTP 502:", "Hub HTTP 503:", "Hub HTTP 504:")
  for attempt in range(3):
   try:
-   return _post(path, payload)
+   return _post(path, dict(request_payload))
   except RuntimeError as exc:
    if attempt == 2 or not str(exc).startswith(retryable_prefixes):
     raise
