@@ -49,7 +49,10 @@ def test_progress_retries_only_transient_network_failures_with_identical_payload
         calls.append((path, payload.copy()))
         if len(calls) < 3:
             raise RuntimeError("无法连接 Hub：TimeoutError")
-        return {"accepted": True, "sequence": payload["sequence"]}
+        return {
+            "task": {"id": "retry-task", "status": {"state": "working"}},
+            "idempotent_replay": False,
+        }
 
     monkeypatch.setattr(server, "_post", fake_post)
     monkeypatch.setattr(server.time, "sleep", lambda _delay: None)
@@ -73,7 +76,10 @@ def test_result_retry_reuses_stable_result_key_and_cleans_lease_once(monkeypatch
         calls.append((path, payload.copy()))
         if len(calls) == 1:
             raise RuntimeError("Hub HTTP 503: temporary")
-        return {"accepted": True, "result_key": payload["result_key"]}
+        return {
+            "task": {"id": "retry-task", "status": {"state": "completed"}},
+            "idempotent_replay": False,
+        }
 
     monkeypatch.setattr(server, "_post", fake_post)
     monkeypatch.setattr(server.time, "sleep", lambda _delay: None)
