@@ -592,3 +592,23 @@ def test_t192_each_retry_gets_a_distinct_payload_object_and_preserves_identity(m
     ]
     assert original["lease_token"] == "private-lease-material"
     assert sleeps == [0.2]
+
+
+@pytest.mark.parametrize("state", [None, [], {}, 1, True])
+def test_t191_submit_result_entrypoint_rejects_wrong_state_types_without_typeerror_or_network(monkeypatch, state):
+    seed()
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda path, payload: calls.append((path, payload)) or {})
+
+    result = server.call_tool(
+        "workbuddy_submit_result",
+        {"task_id": "task-validation", "state": state, "output": "done"},
+    )
+
+    assert result["isError"] is True
+    message = result["content"][0]["text"]
+    assert "state 必须是 completed 或 failed" in message
+    assert "TypeError" not in message
+    assert "unhashable" not in message
+    assert calls == []
+    assert "task-validation" in server.LEASES
