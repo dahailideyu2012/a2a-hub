@@ -257,7 +257,7 @@ def tool_record_recovery_decision(args: dict[str,Any]) -> dict[str,Any]:
  disposition=args.get("disposition")
  if not isinstance(snapshot_id,str) or not re.fullmatch(r"[0-9a-f]{64}",snapshot_id):
   raise RuntimeError("snapshot_id 必须是 64 位小写十六进制")
- if disposition not in {"acknowledged","deferred","dismissed"}:
+ if not isinstance(disposition, str) or disposition not in {"acknowledged","deferred","dismissed"}:
   raise RuntimeError("disposition 必须是 acknowledged、deferred 或 dismissed")
  snapshot_key=_handshake_cache_key()
  with RECOVERY_SNAPSHOT_LOCK:
@@ -286,7 +286,8 @@ def tool_record_recovery_decision(args: dict[str,Any]) -> dict[str,Any]:
 def tool_heartbeat(args: dict[str,Any]) -> dict[str,Any]:
  # Reject malformed input locally before performing any network handshake.
  status=args.get("status")
- if status not in {"idle","busy","degraded"}: raise RuntimeError("status 必须是 idle、busy 或 degraded")
+ if not isinstance(status, str) or status not in {"idle","busy","degraded"}:
+  raise RuntimeError("status 必须是 idle、busy 或 degraded")
  raw_task_id=args.get("current_task_id")
  task_id = _validated_task_id_value(raw_task_id, "current_task_id") if raw_task_id is not None else None
  if status == "idle" and task_id is not None:
@@ -782,7 +783,9 @@ TOOL_FUNCS={"workbuddy_connector_status":tool_status,"workbuddy_heartbeat":tool_
 def call_tool(name: str,args: dict[str,Any]) -> dict[str,Any]:
  fn=TOOL_FUNCS.get(name)
  if fn is None: return _err("未知工具")
- try: return fn(args or {})
+ if not isinstance(args, dict):
+  return _err("工具参数必须是对象")
+ try: return fn(args)
  except Exception as exc:
   _log(f"{name} failed: {type(exc).__name__}")
   return _err(f"{type(exc).__name__}: {exc}")
