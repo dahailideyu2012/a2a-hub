@@ -116,3 +116,12 @@ These checks remain local client-side safeguards. They do not establish server-s
 The independent PR #93 acceptance found that the retry helper rejected non-string result states safely, but the public `workbuddy_submit_result` tool validated membership in a set before checking the value type. A list or object therefore leaked an unhashable-value `TypeError` through `call_tool`.
 
 The product entrypoint now requires `isinstance(state, str)` before checking the allowed `completed` / `failed` values. Regression coverage exercises the public `call_tool("workbuddy_submit_result", ...)` boundary with `None`, list, object, integer, and boolean values, asserting a bounded validation message and zero HTTP calls. This is local stubbed coverage; it does not claim a live Hub or Desktop integration test.
+
+
+## T193–T196 — lifecycle response receipt contracts
+
+- **T193 — start receipt identity:** the start response must be a task object whose `id` exactly matches the requested task and whose `status.state` is a bounded, control-character-safe string. A malformed or cross-task receipt is rejected before it is exposed to the model; the local lease is retained.
+- **T194 — progress acknowledgement envelope:** progress responses must contain exactly `task` and boolean `idempotent_replay`; the nested task identity and status shape are validated before returning the acknowledgement.
+- **T195 — terminal result acknowledgement:** result responses must contain the task and boolean replay flag (plus the documented optional GitHub callback object). The returned task ID and terminal state must match the submitted task and requested `completed`/`failed` state. The local lease is cleared only after this acknowledgement is validated.
+- **T196 — renew receipt allowlist:** renew responses accept exactly the documented `lease_expires_at` field. Extra or malformed fields fail closed, and the previous local expiry remains unchanged.
+- Regression tests exercise MCP `call_tool` entrypoints with stubbed HTTP responses, including malformed shapes, mismatched task IDs, invalid replay flags, wrong terminal state, and extra response fields. These are local protocol-boundary checks only; they do not prove live Hub or WorkBuddy Desktop connectivity.
