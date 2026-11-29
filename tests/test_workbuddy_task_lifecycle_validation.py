@@ -612,3 +612,164 @@ def test_t191_submit_result_entrypoint_rejects_wrong_state_types_without_typeerr
     assert "unhashable" not in message
     assert calls == []
     assert "task-validation" in server.LEASES
+
+
+# T193 — start receipts must identify the requested task and carry a bounded status.
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        [],
+        {},
+        {"id": "other-task", "status": {"state": "running"}},
+        {"id": "task-validation", "status": None},
+        {"id": "task-validation", "status": {"state": []}},
+        {"id": "task-validation", "status": {"state": "bad" + chr(10) + "state"}},
+    ],
+)
+def test_t193_start_rejects_malformed_or_mismatched_task_receipts(monkeypatch, receipt):
+    seed()
+    calls = []
+    monkeypatch.setattr(
+        server, "_post",
+        lambda path, payload: calls.append((path, payload)) or receipt,
+    )
+
+    result = server.call_tool("workbuddy_start_task", {"task_id": "task-validation"})
+
+    assert result["isError"] is True
+    assert len(calls) == 1
+    assert "task-validation" in server.LEASES
+
+
+def test_t193_start_accepts_matching_task_receipt(monkeypatch):
+    seed()
+    task = {"id": "task-validation", "status": {"state": "running"}}
+    monkeypatch.setattr(server, "_post", lambda path, payload: task)
+
+    result = server.call_tool("workbuddy_start_task", {"task_id": "task-validation"})
+
+    assert result["isError"] is False
+    assert "task-validation" in server.LEASES
+
+
+# T194 — progress acknowledgements require a matching task and boolean replay flag.
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        [],
+        {},
+        {"task": {"id": "other-task", "status": {"state": "working"}}, "idempotent_replay": False},
+        {"task": {"id": "task-validation", "status": None}, "idempotent_replay": False},
+        {"task": {"id": "task-validation", "status": {"state": "working"}}, "idempotent_replay": 1},
+        {"task": {"id": "task-validation", "status": {"state": "working"}}, "idempotent_replay": False, "extra": True},
+    ],
+)
+def test_t194_progress_rejects_malformed_acknowledgements(monkeypatch, receipt):
+    seed()
+    monkeypatch.setattr(server, "_post", lambda path, payload: receipt)
+
+    result = server.call_tool(
+        "workbuddy_progress_task",
+        {"task_id": "task-validation", "sequence": 1, "message": "checkpoint"},
+    )
+
+    assert result["isError"] is True
+    assert "task-validation" in server.LEASES
+
+
+def test_t194_progress_accepts_matching_acknowledgement(monkeypatch):
+    seed()
+    receipt = {
+        "task": {"id": "task-validation", "status": {"state": "working"}},
+        "idempotent_replay": False,
+    }
+    monkeypatch.setattr(server, "_post", lambda path, payload: receipt)
+
+    result = server.call_tool(
+        "workbuddy_progress_task",
+        {"task_id": "task-validation", "sequence": 1, "message": "checkpoint"},
+    )
+
+    assert result["isError"] is False
+    assert "task-validation" in server.LEASES
+
+
+# T195 — result acknowledgement must confirm the requested terminal state before lease cleanup.
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        [],
+        {},
+        {"task": {"id": "other-task", "status": {"state": "completed"}}, "idempotent_replay": False},
+        {"task": {"id": "task-validation", "status": {"state": "failed"}}, "idempotent_replay": False},
+        {"task": {"id": "task-validation", "status": {"state": "completed"}}, "idempotent_replay": "false"},
+        {"task": {"id": "task-validation", "status": {"state": "completed"}}, "idempotent_replay": False, "extra": True},
+    ],
+)
+def test_t195_result_rejects_untrusted_receipts_and_preserves_lease(monkeypatch, receipt):
+    seed()
+    monkeypatch.setattr(server, "_post", lambda path, payload: receipt)
+
+    result = server.call_tool(
+        "workbuddy_submit_result",
+        {"task_id": "task-validation", "state": "completed", "output": "done"},
+    )
+
+    assert result["isError"] is True
+    assert "task-validation" in server.LEASES
+
+
+def test_t195_result_cleans_lease_only_after_matching_terminal_receipt(monkeypatch):
+    seed()
+    receipt = {
+        "task": {"id": "task-validation", "status": {"state": "completed"}},
+        "idempotent_replay": False,
+    }
+    monkeypatch.setattr(server, "_post", lambda path, payload: receipt)
+
+    result = server.call_tool(
+        "workbuddy_submit_result",
+        {"task_id": "task-validation", "state": "completed", "output": "done"},
+    )
+
+    assert result["isError"] is False
+    assert "task-validation" not in server.LEASES
+
+
+# T196 — renew accepts only the documented expiry receipt and never mutates on shape errors.
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        [],
+        {},
+        {"lease_expires_at": time.time() + 120, "lease_token": "unexpected"},
+        {"lease_expires_at": time.time() + 120, "extra": None},
+    ],
+)
+def test_t196_renew_rejects_malformed_or_extended_receipts_without_mutating_lease(monkeypatch, receipt):
+    seed()
+    old_expiry = server.LEASES["task-validation"]["lease_expires_at"]
+    monkeypatch.setattr(server, "_post", lambda path, payload: receipt)
+
+    result = server.call_tool("workbuddy_renew_task", {"task_id": "task-validation"})
+
+    assert result["isError"] is True
+    assert server.LEASES["task-validation"]["lease_expires_at"] == old_expiry
+
+
+def test_t196_renew_accepts_exact_future_expiry_receipt(monkeypatch):
+    seed()
+    expiry = time.time() + 180
+    monkeypatch.setattr(
+        server, "_post",
+        lambda path, payload: {"lease_expires_at": expiry},
+    )
+
+    result = server.call_tool("workbuddy_renew_task", {"task_id": "task-validation"})
+
+    assert result["isError"] is False
+    assert server.LEASES["task-validation"]["lease_expires_at"] == expiry
