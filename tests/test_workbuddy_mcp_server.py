@@ -31,7 +31,14 @@ def test_claim_keeps_lease_secret_out_of_model_result(monkeypatch):
  assert server.LEASES["task-1"]["lease_version"]==2
 def test_lifecycle_uses_private_lease_and_stable_result_key(monkeypatch):
  calls=[]
- monkeypatch.setattr(server,"_post",lambda path,payload:calls.append((path,payload)) or ({"accepted":True,"connector_id":"workbuddy-personal"} if path=="handshake" else ({"lease_expires_at":time.time()+120} if path.endswith("/renew") else {"ok":True})))
+ task={"id":"task-2","status":{"state":"running"}}
+ def fake_post(path,payload):
+  calls.append((path,payload))
+  if path.endswith("/renew"): return {"lease_expires_at":time.time()+120}
+  if path.endswith("/progress"): return {"task":task,"idempotent_replay":False}
+  if path.endswith("/result"): return {"task":{**task,"status":{"state":"completed"}},"idempotent_replay":False}
+  return task
+ monkeypatch.setattr(server,"_post",fake_post)
  with server.LEASES_LOCK: server.LEASES["task-2"]={"lease_token":"private-lease","lease_version":3,"lease_expires_at":time.time()+120}
  assert not server.tool_start({"task_id":"task-2"})["isError"]
  assert not server.tool_renew({"task_id":"task-2"})["isError"]
@@ -108,7 +115,9 @@ def test_progress_and_result_retry_transient_failures_with_stable_idempotency(mo
    raise RuntimeError("Hub HTTP 503: temporary")
   if path.endswith("/result") and sum(p.endswith("/result") for p,_ in calls)==1:
    raise RuntimeError("无法连接 Hub：TimeoutError")
-  return {"ok":True}
+  if path.endswith("/progress"):
+   return {"task":{"id":"task-retry","status":{"state":"working"}},"idempotent_replay":False}
+  return {"task":{"id":"task-retry","status":{"state":"completed"}},"idempotent_replay":False}
  monkeypatch.setattr(server,"_post",flaky_post)
  monkeypatch.setattr(server.time,"sleep",lambda _seconds:None)
  progress=server.tool_progress({"task_id":"task-retry","sequence":7,"message":"same update"})
