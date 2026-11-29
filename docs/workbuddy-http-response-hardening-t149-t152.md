@@ -99,3 +99,20 @@ Run the focused connector regression suite, compileall, and the full pytest suit
 - **T187 — result replay contract:** result retries require a stable 8–128 character result_key, completed/failed state, bounded output, and valid bounded lease token/version.
 - **T188 — immutable retry snapshot:** JSON-compatible request data is validated and snapshotted before the first attempt; each attempt receives a fresh payload copy. A failed transport adapter cannot mutate the next replay's idempotency identity or content. Retries remain limited to the existing transient transport/5xx classifier and three-attempt ceiling.
 - Tests use stubbed HTTP only. They do not prove server-side idempotency, live Hub connectivity, or real WorkBuddy Desktop/Connector execution.
+
+
+## T189–T192 — canonical retry route and payload contracts
+
+- **T189 — canonical task route:** retryable paths must contain one valid, canonically percent-encoded task ID and exactly the progress/result suffix. Encoded separators, alternate encodings, dot segments, whitespace-normalization ambiguity, query strings, and fragments fail before network I/O.
+- **T190 — exact payload fields:** progress and result retries accept only their documented field sets; missing or unexpected fields fail closed before network I/O.
+- **T191 — result state type safety:** result state must be a string and one of completed/failed. Unhashable or otherwise malformed values return the same bounded validation error instead of leaking a Python type error.
+- **T192 — per-attempt isolation:** each retry receives a separately deserialized JSON snapshot. Mutations by a failed transport attempt cannot alter subsequent attempt payloads or the caller's original object.
+
+These checks remain local client-side safeguards. They do not establish server-side idempotency or live WorkBuddy Desktop connectivity.
+
+
+## T191 follow-up — validate state at the MCP product entrypoint
+
+The independent PR #93 acceptance found that the retry helper rejected non-string result states safely, but the public `workbuddy_submit_result` tool validated membership in a set before checking the value type. A list or object therefore leaked an unhashable-value `TypeError` through `call_tool`.
+
+The product entrypoint now requires `isinstance(state, str)` before checking the allowed `completed` / `failed` values. Regression coverage exercises the public `call_tool("workbuddy_submit_result", ...)` boundary with `None`, list, object, integer, and boolean values, asserting a bounded validation message and zero HTTP calls. This is local stubbed coverage; it does not claim a live Hub or Desktop integration test.

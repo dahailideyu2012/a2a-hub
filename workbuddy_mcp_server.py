@@ -435,9 +435,25 @@ def _validated_idempotent_request(path: str, payload: dict[str,Any]) -> dict[str
  """Allow retries only for complete, bounded progress/result requests."""
  if not isinstance(path, str) or not isinstance(payload, dict):
   raise RuntimeError("幂等请求格式无效")
- match = re.fullmatch(r"tasks/[^/]+/(progress|result)", path)
+ match = re.fullmatch(r"tasks/([^/]+)/(progress|result)", path)
  if match is None:
   raise RuntimeError("仅允许重试 progress/result 幂等端点")
+ encoded_task_id, operation = match.groups()
+ try:
+  task_id = urllib.parse.unquote(encoded_task_id, errors="strict")
+  normalized_task_id = _validated_task_id_value(task_id)
+ except (UnicodeDecodeError, RuntimeError):
+  raise RuntimeError("幂等请求 task_id 无效") from None
+ if (normalized_task_id != task_id or task_id in {".", ".."} or "/" in task_id or "\\" in task_id
+     or urllib.parse.quote(task_id, safe="") != encoded_task_id):
+  raise RuntimeError("幂等请求 task_id 路径编码非规范")
+ expected_keys = (
+  {"lease_token", "lease_version", "sequence", "message"}
+  if operation == "progress"
+  else {"lease_token", "lease_version", "result_key", "state", "output"}
+ )
+ if set(payload) != expected_keys:
+  raise RuntimeError("幂等请求 payload 字段集合无效")
  token = payload.get("lease_token")
  version = payload.get("lease_version")
  if (not isinstance(token, str) or not 1 <= len(token) <= 4096
@@ -445,7 +461,6 @@ def _validated_idempotent_request(path: str, payload: dict[str,Any]) -> dict[str
      or isinstance(version, bool) or not isinstance(version, int)
      or not 1 <= version <= 2**31 - 1):
   raise RuntimeError("幂等请求缺少有效租约凭据")
- operation = match.group(1)
  if operation == "progress":
   sequence = payload.get("sequence")
   message = payload.get("message")
@@ -459,7 +474,7 @@ def _validated_idempotent_request(path: str, payload: dict[str,Any]) -> dict[str
   output = payload.get("output")
   if not isinstance(result_key, str) or not 8 <= len(result_key) <= 128:
    raise RuntimeError("result 幂等请求缺少稳定 result_key")
-  if state not in {"completed", "failed"}:
+  if not isinstance(state, str) or state not in {"completed", "failed"}:
    raise RuntimeError("result 幂等请求 state 无效")
   if not isinstance(output, str) or len(output) > 20000:
    raise RuntimeError("result 幂等请求 output 无效")
@@ -480,7 +495,8 @@ def _post_idempotent(path: str, payload: dict[str,Any]) -> dict[str,Any]:
  retryable_prefixes = ("无法连接 Hub：", "Hub HTTP 500:", "Hub HTTP 502:", "Hub HTTP 503:", "Hub HTTP 504:")
  for attempt in range(3):
   try:
-   return _post(path, dict(request_payload))
+   attempt_payload = json.loads(json.dumps(request_payload, ensure_ascii=False, allow_nan=False))
+   return _post(path, attempt_payload)
   except RuntimeError as exc:
    if attempt == 2 or not str(exc).startswith(retryable_prefixes):
     raise
@@ -701,7 +717,7 @@ def tool_result(args: dict[str,Any]) -> dict[str,Any]:
  state = args.get("state")
  output = args.get("output")
  result_key = args.get("result_key")
- if state not in {"completed", "failed"}:
+ if not isinstance(state, str) or state not in {"completed", "failed"}:
   raise RuntimeError("state 必须是 completed 或 failed")
  if not isinstance(output, str) or len(output) > 20000:
   raise RuntimeError("output 必须是最多 20000 字符的字符串")
