@@ -145,7 +145,10 @@ def test_t176_long_task_id_uses_bounded_stable_default_result_key(monkeypatch):
     calls = []
     monkeypatch.setattr(
         server, "_post",
-        lambda path, payload: calls.append((path, payload.copy())) or {"accepted": True},
+        lambda path, payload: calls.append((path, payload.copy())) or {
+            "task": {"id": task_id, "status": {"state": "completed"}},
+            "idempotent_replay": False,
+        },
     )
     result = server.call_tool(
         "workbuddy_submit_result",
