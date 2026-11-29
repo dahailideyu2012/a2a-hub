@@ -105,7 +105,14 @@ def test_terminal_result_removes_lease_and_prevents_duplicate_result_post(monkey
             "lease_expires_at": time.time() + 60,
         }
 
-    monkeypatch.setattr(server, "_post", lambda path, payload: calls.append((path, payload.copy())) or {"accepted": True})
+    def fake_post(path, payload):
+        calls.append((path, payload.copy()))
+        return {
+            "task": {"id": "terminal-task", "status": {"state": "completed"}},
+            "idempotent_replay": False,
+        }
+
+    monkeypatch.setattr(server, "_post", fake_post)
     first = server.call_tool("workbuddy_submit_result", {
         "task_id": "terminal-task", "state": "completed", "output": "done",
     })
