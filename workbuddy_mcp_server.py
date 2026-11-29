@@ -617,7 +617,7 @@ def tool_claim(args: dict[str,Any]) -> dict[str,Any]:
    raise RuntimeError("Hub claim 响应任务状态格式无效")
   state = status.get("state")
   if (not isinstance(state, str) or not 1 <= len(state) <= 64
-      or any((ord(ch) < 32 and ch not in "\n\t") or ord(ch) == 127 for ch in state)):
+      or any(ord(ch) < 32 or ord(ch) == 127 for ch in state)):
    raise RuntimeError("Hub claim 响应任务状态格式无效")
   agent_id = task.get("agentId")
   if not isinstance(agent_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", agent_id):
