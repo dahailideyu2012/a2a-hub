@@ -515,3 +515,80 @@ def test_t188_retry_stops_after_three_transient_attempts(monkeypatch):
         )
     assert len(calls) == 3
     assert sleeps == [0.2, 0.4]
+
+
+# T189–T192 — canonical route and exact replay payload contracts.
+
+@pytest.mark.parametrize("path", [
+    "tasks/%74ask-validation/progress",
+    "tasks/task%2Fvalidation/progress",
+    "tasks/../progress",
+    "tasks/%2e%2e/progress",
+    "tasks/%20task-validation/progress",
+    "tasks/task-validation/progress?debug=1",
+    "tasks/task-validation/result#fragment",
+])
+def test_t189_noncanonical_or_ambiguous_retry_paths_fail_before_network(monkeypatch, path):
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda p, payload: calls.append((p, payload)) or {})
+    payload = {"lease_token": "private-lease-material", "lease_version": 3,
+               "sequence": 1, "message": "checkpoint"}
+    with pytest.raises(RuntimeError):
+        server._post_idempotent(path, payload)
+    assert calls == []
+
+
+@pytest.mark.parametrize("payload", [
+    {"lease_token": "private-lease-material", "lease_version": 3,
+     "sequence": 1, "message": "checkpoint", "unexpected": "field"},
+    {"lease_token": "private-lease-material", "lease_version": 3,
+     "sequence": 1},
+    {"lease_token": "private-lease-material", "lease_version": 3,
+     "result_key": "stable-key-1", "state": "completed", "output": "done",
+     "extra": None},
+])
+def test_t190_retry_payload_rejects_unknown_or_missing_fields_before_network(monkeypatch, payload):
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda p, data: calls.append((p, data)) or {})
+    path = ("tasks/task-validation/result" if "result_key" in payload
+            else "tasks/task-validation/progress")
+    with pytest.raises(RuntimeError, match="payload 字段集合"):
+        server._post_idempotent(path, payload)
+    assert calls == []
+
+
+@pytest.mark.parametrize("state", [None, [], {}, 1, True])
+def test_t191_result_state_wrong_types_fail_closed_without_network(monkeypatch, state):
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda p, data: calls.append((p, data)) or {})
+    payload = {"lease_token": "private-lease-material", "lease_version": 3,
+               "result_key": "stable-key-1", "state": state, "output": "done"}
+    with pytest.raises(RuntimeError, match="state 无效"):
+        server._post_idempotent("tasks/task-validation/result", payload)
+    assert calls == []
+
+
+def test_t192_each_retry_gets_a_distinct_payload_object_and_preserves_identity(monkeypatch):
+    seed()
+    original = {**server._lease("task-validation"), "sequence": 9, "message": "stable-message"}
+    seen_ids = []
+    seen_values = []
+    sleeps = []
+    def fake_post(path, payload):
+        seen_ids.append(id(payload))
+        seen_values.append((payload["lease_token"], payload["message"]))
+        if len(seen_ids) == 1:
+            payload["lease_token"] = "transport-mutated-secret"
+            payload["message"] = "transport-mutated-message"
+            raise RuntimeError("Hub HTTP 502: temporary")
+        return {"accepted": True}
+    monkeypatch.setattr(server, "_post", fake_post)
+    monkeypatch.setattr(server.time, "sleep", lambda delay: sleeps.append(delay))
+    assert server._post_idempotent("tasks/task-validation/progress", original) == {"accepted": True}
+    assert len(seen_ids) == 2 and seen_ids[0] != seen_ids[1]
+    assert seen_values == [
+        ("private-lease-material", "stable-message"),
+        ("private-lease-material", "stable-message"),
+    ]
+    assert original["lease_token"] == "private-lease-material"
+    assert sleeps == [0.2]
