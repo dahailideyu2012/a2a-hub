@@ -435,9 +435,24 @@ def _validated_idempotent_request(path: str, payload: dict[str,Any]) -> dict[str
  """Allow retries only for complete, bounded progress/result requests."""
  if not isinstance(path, str) or not isinstance(payload, dict):
   raise RuntimeError("幂等请求格式无效")
- match = re.fullmatch(r"tasks/[^/]+/(progress|result)", path)
+ match = re.fullmatch(r"tasks/([^/]+)/(progress|result)", path)
  if match is None:
   raise RuntimeError("仅允许重试 progress/result 幂等端点")
+ encoded_task_id, operation = match.groups()
+ try:
+  task_id = urllib.parse.unquote(encoded_task_id, errors="strict")
+  normalized_task_id = _validated_task_id_value(task_id)
+ except (UnicodeDecodeError, RuntimeError):
+  raise RuntimeError("幂等请求 task_id 无效") from None
+ if normalized_task_id != task_id or urllib.parse.quote(task_id, safe="") != encoded_task_id:
+  raise RuntimeError("幂等请求 task_id 路径编码非规范")
+ expected_keys = (
+  {"lease_token", "lease_version", "sequence", "message"}
+  if operation == "progress"
+  else {"lease_token", "lease_version", "result_key", "state", "output"}
+ )
+ if set(payload) != expected_keys:
+  raise RuntimeError("幂等请求 payload 字段集合无效")
  token = payload.get("lease_token")
  version = payload.get("lease_version")
  if (not isinstance(token, str) or not 1 <= len(token) <= 4096
@@ -445,7 +460,6 @@ def _validated_idempotent_request(path: str, payload: dict[str,Any]) -> dict[str
      or isinstance(version, bool) or not isinstance(version, int)
      or not 1 <= version <= 2**31 - 1):
   raise RuntimeError("幂等请求缺少有效租约凭据")
- operation = match.group(1)
  if operation == "progress":
   sequence = payload.get("sequence")
   message = payload.get("message")
