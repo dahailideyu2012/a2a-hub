@@ -688,7 +688,7 @@ def _validated_task_receipt(value: Any, task_id: str, operation: str) -> dict[st
   raise RuntimeError(f"Hub {operation} 响应任务状态格式无效")
  state = status.get("state")
  if (not isinstance(state, str) or not 1 <= len(state) <= 64
-     or any((ord(ch) < 32 and ch not in "\n\t") or ord(ch) == 127 for ch in state)):
+     or any(ord(ch) < 32 or ord(ch) == 127 for ch in state)):
   raise RuntimeError(f"Hub {operation} 响应任务状态格式无效")
  return value
 
