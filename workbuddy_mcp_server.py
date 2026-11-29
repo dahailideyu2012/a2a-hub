@@ -717,7 +717,7 @@ def tool_result(args: dict[str,Any]) -> dict[str,Any]:
  state = args.get("state")
  output = args.get("output")
  result_key = args.get("result_key")
- if state not in {"completed", "failed"}:
+ if not isinstance(state, str) or state not in {"completed", "failed"}:
   raise RuntimeError("state 必须是 completed 或 failed")
  if not isinstance(output, str) or len(output) > 20000:
   raise RuntimeError("output 必须是最多 20000 字符的字符串")
