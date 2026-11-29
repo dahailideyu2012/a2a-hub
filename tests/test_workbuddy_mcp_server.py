@@ -739,3 +739,64 @@ def test_failed_handshake_does_not_cache_readiness(monkeypatch):
         server._ensure_handshake()
     assert server.HANDSHAKE_READY is False
     assert server.HANDSHAKE_CACHE_KEY is None
+
+
+# T197–T200: malformed MCP inputs must fail closed before network or state mutation.
+
+@pytest.mark.parametrize("status", [None, [], {}, 1, True])
+def test_t197_heartbeat_rejects_non_string_status_without_type_error_or_network(monkeypatch, status):
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda path, payload: calls.append((path, payload)))
+    result = server.call_tool("workbuddy_heartbeat", {"status": status})
+    assert result["isError"] is True
+    assert "TypeError" not in result["content"][0]["text"]
+    assert "unhashable" not in result["content"][0]["text"]
+    assert calls == []
+
+
+@pytest.mark.parametrize("disposition", [None, [], {}, 1, True])
+def test_t198_recovery_decision_rejects_non_string_disposition_without_type_error_or_write(monkeypatch, disposition):
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda path, payload: calls.append((path, payload)))
+    result = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": "a" * 64,
+        "disposition": disposition,
+    })
+    assert result["isError"] is True
+    assert "TypeError" not in result["content"][0]["text"]
+    assert "unhashable" not in result["content"][0]["text"]
+    assert calls == []
+    assert server.LAST_RECOVERY_SNAPSHOT is None
+
+
+@pytest.mark.parametrize("arguments", [None, [], "not-an-object", 1, True])
+def test_t199_call_tool_rejects_non_object_arguments_with_controlled_mcp_error(monkeypatch, arguments):
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda path, payload: calls.append((path, payload)))
+    result = server.call_tool("workbuddy_heartbeat", arguments)
+    assert result["isError"] is True
+    assert result["content"][0]["text"] == "工具参数必须是对象"
+    assert calls == []
+
+
+@pytest.mark.parametrize("handshake", [
+    None,
+    [],
+    {"accepted": 1, "connector_id": "workbuddy-personal"},
+    {"accepted": True},
+    {"accepted": True, "connector_id": "attacker-connector"},
+])
+def test_t200_handshake_rejects_malformed_receipts_without_caching_or_claiming(monkeypatch, handshake):
+    calls = []
+
+    def fake_post(path, payload):
+        calls.append(path)
+        return handshake
+
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_claim_task", {})
+    assert result["isError"] is True
+    assert calls == ["handshake"]
+    assert server.HANDSHAKE_READY is False
+    assert server.HANDSHAKE_CACHE_KEY is None
+    assert server.LEASES == {}
