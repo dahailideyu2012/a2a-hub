@@ -444,7 +444,7 @@ def _validated_idempotent_request(path: str, payload: dict[str,Any]) -> dict[str
   normalized_task_id = _validated_task_id_value(task_id)
  except (UnicodeDecodeError, RuntimeError):
   raise RuntimeError("幂等请求 task_id 无效") from None
- if normalized_task_id != task_id or urllib.parse.quote(task_id, safe="") != encoded_task_id:
+ if (normalized_task_id != task_id or task_id in {".", ".."} or "/" in task_id or "\\" in task_id\n     or urllib.parse.quote(task_id, safe="") != encoded_task_id):
   raise RuntimeError("幂等请求 task_id 路径编码非规范")
  expected_keys = (
   {"lease_token", "lease_version", "sequence", "message"}
