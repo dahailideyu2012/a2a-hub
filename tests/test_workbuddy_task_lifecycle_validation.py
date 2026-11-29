@@ -571,13 +571,13 @@ def test_t191_result_state_wrong_types_fail_closed_without_network(monkeypatch, 
 def test_t192_each_retry_gets_a_distinct_payload_object_and_preserves_identity(monkeypatch):
     seed()
     original = {**server._lease("task-validation"), "sequence": 9, "message": "stable-message"}
-    seen_ids = []
+    seen_payloads = []
     seen_values = []
     sleeps = []
     def fake_post(path, payload):
-        seen_ids.append(id(payload))
+        seen_payloads.append(payload)
         seen_values.append((payload["lease_token"], payload["message"]))
-        if len(seen_ids) == 1:
+        if len(seen_payloads) == 1:
             payload["lease_token"] = "transport-mutated-secret"
             payload["message"] = "transport-mutated-message"
             raise RuntimeError("Hub HTTP 502: temporary")
@@ -585,7 +585,7 @@ def test_t192_each_retry_gets_a_distinct_payload_object_and_preserves_identity(m
     monkeypatch.setattr(server, "_post", fake_post)
     monkeypatch.setattr(server.time, "sleep", lambda delay: sleeps.append(delay))
     assert server._post_idempotent("tasks/task-validation/progress", original) == {"accepted": True}
-    assert len(seen_ids) == 2 and seen_ids[0] != seen_ids[1]
+    assert len(seen_payloads) == 2 and seen_payloads[0] is not seen_payloads[1]
     assert seen_values == [
         ("private-lease-material", "stable-message"),
         ("private-lease-material", "stable-message"),
