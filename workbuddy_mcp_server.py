@@ -677,14 +677,54 @@ def _validated_task_id(args: dict[str,Any]) -> str:
  return _validated_task_id_value(args.get("task_id"))
 
 
+def _validated_task_receipt(value: Any, task_id: str, operation: str) -> dict[str,Any]:
+ """Validate the task identity and status before exposing an untrusted Hub receipt."""
+ if not isinstance(value, dict):
+  raise RuntimeError(f"Hub {operation} 响应任务对象格式无效")
+ if value.get("id") != task_id:
+  raise RuntimeError(f"Hub {operation} 响应任务 ID 不匹配")
+ status = value.get("status")
+ if not isinstance(status, dict):
+  raise RuntimeError(f"Hub {operation} 响应任务状态格式无效")
+ state = status.get("state")
+ if (not isinstance(state, str) or not 1 <= len(state) <= 64
+     or any((ord(ch) < 32 and ch not in "\\n\\t") or ord(ch) == 127 for ch in state)):
+  raise RuntimeError(f"Hub {operation} 响应任务状态格式无效")
+ return value
+
+
+def _validated_lifecycle_envelope(value: Any, task_id: str, operation: str,
+                                  expected_state: str | None = None) -> dict[str,Any]:
+ """Validate task-scoped progress/result acknowledgement envelopes."""
+ if not isinstance(value, dict):
+  raise RuntimeError(f"Hub {operation} 响应格式无效")
+ allowed_keys = {"task", "idempotent_replay"}
+ if operation == "result" and "github_callback" in value:
+  allowed_keys.add("github_callback")
+ if set(value) != allowed_keys:
+  raise RuntimeError(f"Hub {operation} 响应字段集合无效")
+ replay = value.get("idempotent_replay")
+ if not isinstance(replay, bool):
+  raise RuntimeError(f"Hub {operation} 响应 idempotent_replay 格式无效")
+ task = _validated_task_receipt(value.get("task"), task_id, operation)
+ if expected_state is not None and task["status"]["state"] != expected_state:
+  raise RuntimeError("Hub result 响应任务终态与提交状态不匹配")
+ if "github_callback" in value and not isinstance(value["github_callback"], dict):
+  raise RuntimeError("Hub result 响应 GitHub callback 格式无效")
+ return value
+
+
 def tool_start(args: dict[str,Any]) -> dict[str,Any]:
  task_id = _validated_task_id(args)
- return _ok(_post(f"tasks/{urllib.parse.quote(task_id,safe='')}/start", _lease(task_id)))
+ result = _post(f"tasks/{urllib.parse.quote(task_id,safe='')}/start", _lease(task_id))
+ return _ok(_validated_task_receipt(result, task_id, "start"))
 def tool_renew(args: dict[str,Any]) -> dict[str,Any]:
  task_id = _validated_task_id(args)
  payload = _lease(task_id)
  result = _post(f"tasks/{urllib.parse.quote(task_id,safe='')}/renew", payload)
- raw_expires_at = result.get("lease_expires_at") if isinstance(result, dict) else None
+ if not isinstance(result, dict) or set(result) != {"lease_expires_at"}:
+  raise RuntimeError("Hub renew 响应字段集合无效")
+ raw_expires_at = result.get("lease_expires_at")
  if isinstance(raw_expires_at, bool) or not isinstance(raw_expires_at, (int, float)):
   raise RuntimeError("Hub renew 响应缺少有效租约过期时间")
  try:
@@ -711,7 +751,8 @@ def tool_progress(args: dict[str,Any]) -> dict[str,Any]:
  if not isinstance(message, str) or not 1 <= len(message) <= 4000:
   raise RuntimeError("message 必须是 1 到 4000 字符的字符串")
  payload = {**_lease(task_id), "sequence": sequence, "message": message}
- return _ok(_post_idempotent(f"tasks/{urllib.parse.quote(task_id,safe='')}/progress", payload))
+ receipt = _post_idempotent(f"tasks/{urllib.parse.quote(task_id,safe='')}/progress", payload)
+ return _ok(_validated_lifecycle_envelope(receipt, task_id, "progress"))
 def tool_result(args: dict[str,Any]) -> dict[str,Any]:
  task_id = _validated_task_id(args)
  state = args.get("state")
@@ -729,6 +770,7 @@ def tool_result(args: dict[str,Any]) -> dict[str,Any]:
   raise RuntimeError("result_key 必须是 8 到 128 字符的字符串")
  payload = {**_lease(task_id), "result_key": result_key, "state": state, "output": output}
  result = _post_idempotent(f"tasks/{urllib.parse.quote(task_id,safe='')}/result", payload)
+ result = _validated_lifecycle_envelope(result, task_id, "result", expected_state=state)
  with LEASES_LOCK:
   current = LEASES.get(task_id)
   if (current is None or current.get("lease_token") != payload["lease_token"]
