@@ -473,7 +473,7 @@ def _validated_idempotent_request(path: str, payload: dict[str,Any]) -> dict[str
   output = payload.get("output")
   if not isinstance(result_key, str) or not 8 <= len(result_key) <= 128:
    raise RuntimeError("result 幂等请求缺少稳定 result_key")
-  if state not in {"completed", "failed"}:
+  if not isinstance(state, str) or state not in {"completed", "failed"}:
    raise RuntimeError("result 幂等请求 state 无效")
   if not isinstance(output, str) or len(output) > 20000:
    raise RuntimeError("result 幂等请求 output 无效")
@@ -494,7 +494,8 @@ def _post_idempotent(path: str, payload: dict[str,Any]) -> dict[str,Any]:
  retryable_prefixes = ("无法连接 Hub：", "Hub HTTP 500:", "Hub HTTP 502:", "Hub HTTP 503:", "Hub HTTP 504:")
  for attempt in range(3):
   try:
-   return _post(path, dict(request_payload))
+   attempt_payload = json.loads(json.dumps(request_payload, ensure_ascii=False, allow_nan=False))
+   return _post(path, attempt_payload)
   except RuntimeError as exc:
    if attempt == 2 or not str(exc).startswith(retryable_prefixes):
     raise
