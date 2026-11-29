@@ -627,6 +627,8 @@ def test_t191_submit_result_entrypoint_rejects_wrong_state_types_without_typeerr
         {"id": "other-task", "status": {"state": "running"}},
         {"id": "task-validation", "status": None},
         {"id": "task-validation", "status": {"state": []}},
+        {"id": "task-validation", "status": {"state": ""}},
+        {"id": "task-validation", "status": {"state": "a" * 65}},
         {"id": "task-validation", "status": {"state": "bad" + chr(10) + "state"}},
     ],
 )
