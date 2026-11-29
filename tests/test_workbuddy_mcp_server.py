@@ -129,7 +129,7 @@ def test_idempotent_retry_does_not_retry_conflicts_or_claim(monkeypatch):
   raise RuntimeError("Hub HTTP 409: lease conflict")
  monkeypatch.setattr(server,"_post",conflict)
  with pytest.raises(RuntimeError,match="409"):
-  server._post_idempotent("tasks/task-1/progress",{"sequence":1,"message":"x"})
+  server._post_idempotent("tasks/task-1/progress",{"lease_token":"test-lease-token","lease_version":1,"sequence":1,"message":"x"})
  assert len(attempts)==1
 
  claim_attempts=[]
@@ -155,7 +155,7 @@ def test_idempotent_retry_accepts_only_transient_server_statuses(monkeypatch, st
   return {"ok": True}
  monkeypatch.setattr(server, "_post", flaky_post)
  monkeypatch.setattr(server.time, "sleep", lambda _seconds: None)
- payload = {"sequence": 3, "message": "stable"}
+ payload = {"lease_token": "test-lease-token", "lease_version": 1, "sequence": 3, "message": "stable"}
  assert server._post_idempotent("tasks/task-1/progress", payload) == {"ok": True}
  assert len(attempts) == 2
  assert attempts[0] == attempts[1] == ("tasks/task-1/progress", payload)
@@ -168,7 +168,7 @@ def test_idempotent_retry_stops_after_three_total_attempts(monkeypatch):
   raise RuntimeError("Hub HTTP 503: still unavailable")
  monkeypatch.setattr(server, "_post", unavailable)
  monkeypatch.setattr(server.time, "sleep", lambda _seconds: None)
- payload = {"result_key": "task-1:stable-result", "state": "completed", "output": "done"}
+ payload = {"lease_token": "test-lease-token", "lease_version": 1, "result_key": "task-1:stable-result", "state": "completed", "output": "done"}
  with pytest.raises(RuntimeError, match="503"):
   server._post_idempotent("tasks/task-1/result", payload)
  assert len(attempts) == 3
