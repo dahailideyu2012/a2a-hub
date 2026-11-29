@@ -432,3 +432,86 @@ def test_t184_heartbeat_accepts_bounded_cancel_reason(monkeypatch):
     result = server.call_tool("workbuddy_heartbeat", {"status": "idle"})
     assert result["isError"] is False
     assert "operator requested stop" in result["content"][0]["text"]
+
+# T185–T188 — constrain and stabilize idempotent lifecycle replay.
+
+@pytest.mark.parametrize("path", [
+    "claim", "tasks/task-1/start", "tasks/task-1/renew",
+    "tasks/task-1/cancel", "heartbeat", "../tasks/task-1/progress",
+])
+def test_t185_non_idempotent_or_unknown_routes_are_rejected_before_network(monkeypatch, path):
+    seed()
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda p, payload: calls.append((p, payload)) or {})
+    payload = {**server._lease("task-validation"), "sequence": 1, "message": "checkpoint"}
+    with pytest.raises(RuntimeError, match="仅允许重试"):
+        server._post_idempotent(path, payload)
+    assert calls == []
+
+
+@pytest.mark.parametrize("payload", [
+    {"lease_token": "private-lease-material", "lease_version": 3, "message": "x"},
+    {"lease_token": "private-lease-material", "lease_version": 3, "sequence": True, "message": "x"},
+    {"lease_token": "private-lease-material", "lease_version": 3, "sequence": 1, "message": ""},
+    {"lease_token": "private-lease-material", "lease_version": 3, "sequence": 1, "message": "x" * 4001},
+    {"lease_token": "", "lease_version": 3, "sequence": 1, "message": "x"},
+    {"lease_token": "private-lease-material", "lease_version": True, "sequence": 1, "message": "x"},
+])
+def test_t186_progress_retry_requires_complete_bounded_lease_and_payload(monkeypatch, payload):
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda path, data: calls.append((path, data)) or {})
+    with pytest.raises(RuntimeError):
+        server._post_idempotent("tasks/task-validation/progress", payload)
+    assert calls == []
+
+
+@pytest.mark.parametrize("payload", [
+    {"lease_token": "private-lease-material", "lease_version": 3, "state": "completed", "output": "ok"},
+    {"lease_token": "private-lease-material", "lease_version": 3, "result_key": "short", "state": "completed", "output": "ok"},
+    {"lease_token": "private-lease-material", "lease_version": 3, "result_key": "stable-key-1", "state": "running", "output": "ok"},
+    {"lease_token": "private-lease-material", "lease_version": 3, "result_key": "stable-key-1", "state": "failed", "output": "x" * 20001},
+])
+def test_t187_result_retry_requires_stable_bounded_idempotency_key(monkeypatch, payload):
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda path, data: calls.append((path, data)) or {})
+    with pytest.raises(RuntimeError):
+        server._post_idempotent("tasks/task-validation/result", payload)
+    assert calls == []
+
+
+def test_t188_retry_attempts_receive_immutable_payload_snapshot(monkeypatch):
+    seed()
+    original = {**server._lease("task-validation"), "sequence": 4, "message": "checkpoint-4"}
+    seen = []
+    sleeps = []
+    def fake_post(path, payload):
+        seen.append(payload.copy())
+        if len(seen) == 1:
+            payload["message"] = "mutated-by-transport"
+            raise RuntimeError("Hub HTTP 503: temporary")
+        return {"accepted": True}
+    monkeypatch.setattr(server, "_post", fake_post)
+    monkeypatch.setattr(server.time, "sleep", lambda delay: sleeps.append(delay))
+    result = server._post_idempotent("tasks/task-validation/progress", original)
+    assert result == {"accepted": True}
+    assert [item["message"] for item in seen] == ["checkpoint-4", "checkpoint-4"]
+    assert sleeps == [0.2]
+    assert original["message"] == "checkpoint-4"
+
+
+def test_t188_retry_stops_after_three_transient_attempts(monkeypatch):
+    seed()
+    calls = []
+    sleeps = []
+    def fake_post(path, payload):
+        calls.append(payload.copy())
+        raise RuntimeError("Hub HTTP 503: temporary")
+    monkeypatch.setattr(server, "_post", fake_post)
+    monkeypatch.setattr(server.time, "sleep", lambda delay: sleeps.append(delay))
+    with pytest.raises(RuntimeError, match="Hub HTTP 503"):
+        server._post_idempotent(
+            "tasks/task-validation/progress",
+            {**server._lease("task-validation"), "sequence": 1, "message": "x"},
+        )
+    assert len(calls) == 3
+    assert sleeps == [0.2, 0.4]
