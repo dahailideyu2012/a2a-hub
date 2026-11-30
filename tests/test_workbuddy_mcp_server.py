@@ -840,3 +840,141 @@ def test_t200_handshake_rejects_malformed_receipts_without_caching_or_claiming(m
     assert server.HANDSHAKE_READY is False
     assert server.HANDSHAKE_CACHE_KEY is None
     assert server.LEASES == {}
+
+
+# T201–T204 — validate negotiated connector receipts before accepting connection state.
+
+@pytest.mark.parametrize("receipt", [
+    {"accepted": True, "connector_id": "workbuddy-personal", "protocol_version": "2.0"},
+    {"accepted": True, "connector_id": "workbuddy-personal", "client_version": "9.9"},
+    {"accepted": True, "connector_id": "workbuddy-personal", "receipt_id": "bad\\nreceipt"},
+    {"accepted": True, "connector_id": "workbuddy-personal", "supported_protocol_versions": ["2.0"]},
+    {"accepted": True, "connector_id": "workbuddy-personal", "allowed_agent_ids": ["echo", "../escape"]},
+    {"accepted": True, "connector_id": "workbuddy-personal", "capabilities": ["claim", "claim"]},
+    {"accepted": True, "connector_id": "workbuddy-personal", "unsupported_capabilities": ["claim"], "capabilities": ["claim"]},
+    {"accepted": True, "connector_id": "workbuddy-personal", "heartbeat_interval_seconds": True},
+    {"accepted": True, "connector_id": "workbuddy-personal", "presence_ttl_seconds": 99999},
+    {"accepted": True, "connector_id": "workbuddy-personal", "server_time": "not-a-time"},
+])
+def test_t201_handshake_rejects_malformed_negotiated_receipts_without_caching(monkeypatch, receipt):
+    monkeypatch.setattr(server, "_post", lambda *_args: receipt)
+    with pytest.raises(RuntimeError):
+        server._ensure_handshake()
+    assert server.HANDSHAKE_READY is False
+    assert server.HANDSHAKE_CACHE_KEY is None
+
+
+def test_t201_handshake_accepts_bounded_negotiated_receipt_and_caches(monkeypatch):
+    receipt = {
+        "accepted": True, "connector_id": "workbuddy-personal",
+        "protocol_version": "1.0", "client_version": "1.0.0",
+        "receipt_id": "hs-001", "supported_protocol_versions": ["1.0"],
+        "allowed_agent_ids": ["echo", "codex"], "capabilities": ["claim", "heartbeat"],
+        "unsupported_capabilities": ["cancel"], "heartbeat_interval_seconds": 30,
+        "presence_ttl_seconds": 90, "lease_seconds": 300,
+        "server_time": "2026-11-30T12:00:00Z",
+    }
+    calls = []
+    monkeypatch.setattr(server, "_post", lambda path, payload: calls.append(path) or receipt)
+    assert server._ensure_handshake()["receipt_id"] == "hs-001"
+    assert server._ensure_handshake()["receipt_id"] == "hs-001"
+    assert calls == ["handshake"]
+
+
+@pytest.mark.parametrize("presence", [
+    {"connector_id": "workbuddy-personal", "online": True, "status": "unknown"},
+    {"connector_id": "workbuddy-personal", "online": True, "last_status": "offline"},
+    {"connector_id": "workbuddy-personal", "online": True, "current_task_id": "bad\\nkey"},
+    {"connector_id": "workbuddy-personal", "online": True, "last_seen_at": "yesterday"},
+    {"connector_id": "workbuddy-personal", "online": True, "ttl_seconds": True},
+    {"connector_id": "workbuddy-personal", "online": True, "seconds_since_seen": float("nan")},
+    {"connector_id": "workbuddy-personal", "online": True, "capabilities": ["claim", 7]},
+])
+def test_t202_presence_rejects_malformed_operational_metadata(monkeypatch, presence):
+    monkeypatch.setattr(server, "_post", lambda *_args: {"accepted": True, "connector_id": "workbuddy-personal"})
+    monkeypatch.setattr(server, "_get", lambda *_args: presence)
+    result = server.call_tool("workbuddy_connector_status", {})
+    assert result["isError"] is True
+    assert "presence response" in result["content"][0]["text"]
+    assert server.HANDSHAKE_READY is True
+
+
+def test_t202_presence_accepts_valid_offline_snapshot_and_metadata(monkeypatch):
+    monkeypatch.setattr(server, "_post", lambda *_args: {"accepted": True, "connector_id": "workbuddy-personal"})
+    monkeypatch.setattr(server, "_get", lambda *_args: {
+        "connector_id": "workbuddy-personal", "online": False, "status": "offline",
+        "last_status": "busy", "current_task_id": None,
+        "first_seen_at": "2026-11-30T11:00:00Z", "last_seen_at": "2026-11-30T11:01:00+00:00",
+        "seconds_since_seen": 120, "ttl_seconds": 90, "capabilities": ["claim", "heartbeat"],
+    })
+    result = server.call_tool("workbuddy_connector_status", {})
+    assert result["isError"] is False
+    assert '"online": false' in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("heartbeat_seq", True), ("heartbeat_seq", 0),
+    ("server_time", "invalid-time"), ("next_heartbeat_seconds", False),
+    ("next_heartbeat_seconds", 0), ("presence_ttl_seconds", 99999),
+])
+def test_t203_heartbeat_rejects_malformed_server_metadata(monkeypatch, field, value):
+    def fake_post(path, payload):
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "accepted": True, "connector_id": payload["connector_id"],
+            "receipt_id": payload["heartbeat_id"], "status": payload["status"],
+            "current_task_id": payload.get("current_task_id"), "cancel_requested": False,
+            "cancel_reason": None, field: value,
+        }
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_heartbeat", {"status": "idle"})
+    assert result["isError"] is True
+    assert "回执" in result["content"][0]["text"]
+
+
+def test_t203_heartbeat_accepts_valid_server_metadata(monkeypatch):
+    def fake_post(path, payload):
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "accepted": True, "connector_id": payload["connector_id"],
+            "receipt_id": payload["heartbeat_id"], "status": payload["status"],
+            "current_task_id": None, "cancel_requested": False, "cancel_reason": None,
+            "heartbeat_seq": 2, "server_time": "2026-11-30T12:00:00Z",
+            "next_heartbeat_seconds": 30, "presence_ttl_seconds": 90,
+        }
+    monkeypatch.setattr(server, "_post", fake_post)
+    assert server.call_tool("workbuddy_heartbeat", {"status": "idle"})["isError"] is False
+
+
+def test_t204_connection_check_rejects_malformed_final_presence_without_claim_or_lease_mutation(monkeypatch):
+    with server.LEASES_LOCK:
+        server.LEASES["preexisting"] = {
+            "lease_token": "local-private-token", "lease_version": 2,
+            "lease_expires_at": time.time() + 120,
+        }
+    posts, gets = [], []
+    def fake_post(path, payload):
+        posts.append(path)
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        return {
+            "accepted": True, "connector_id": payload["connector_id"],
+            "receipt_id": payload["heartbeat_id"], "status": "idle",
+            "current_task_id": None, "cancel_requested": False, "cancel_reason": None,
+        }
+    def fake_get(path):
+        gets.append(path)
+        if len(gets) == 1:
+            return {"connector_id": "workbuddy-personal", "online": False, "status": "offline"}
+        return {"connector_id": "workbuddy-personal", "online": True, "status": "unexpected"}
+    monkeypatch.setattr(server, "_post", fake_post)
+    monkeypatch.setattr(server, "_get", fake_get)
+    result = server.call_tool("workbuddy_connection_check", {})
+    assert result["isError"] is True
+    assert "presence response" in result["content"][0]["text"]
+    assert posts == ["handshake", "heartbeat"]
+    assert gets == ["presence", "presence"]
+    assert set(server.LEASES) == {"preexisting"}
+    assert "local-private-token" not in result["content"][0]["text"]

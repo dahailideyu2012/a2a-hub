@@ -151,6 +151,71 @@ def _invalidate_handshake() -> None:
   LAST_RECOVERY_SNAPSHOT = None
 
 
+def _valid_iso_timestamp(value: Any) -> bool:
+ if not isinstance(value, str) or not 1 <= len(value) <= 64:
+  return False
+ try:
+  parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+ except ValueError:
+  return False
+ return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
+
+def _bounded_positive_int(value: Any, minimum: int, maximum: int) -> bool:
+ return (not isinstance(value, bool) and isinstance(value, int)
+         and minimum <= value <= maximum)
+
+
+def _validate_handshake_receipt(result: Any, connector_id: str) -> dict[str,Any]:
+ """Validate negotiated handshake metadata before caching readiness."""
+ if not isinstance(result, dict) or result.get("accepted") is not True:
+  raise RuntimeError("Hub handshake 未明确接受连接")
+ if result.get("connector_id") != connector_id:
+  raise RuntimeError("Hub handshake 响应与配置的 connector identity 不匹配")
+ if "protocol_version" in result and result["protocol_version"] != "1.0":
+  raise RuntimeError("Hub handshake 协议版本回执不匹配")
+ if "client_version" in result and result["client_version"] != "1.0.0":
+  raise RuntimeError("Hub handshake 客户端版本回执不匹配")
+ if "receipt_id" in result:
+  receipt_id = result["receipt_id"]
+  if (not isinstance(receipt_id, str) or not 1 <= len(receipt_id) <= 128
+      or any(ord(ch) < 32 or ord(ch) == 127 for ch in receipt_id)):
+   raise RuntimeError("Hub handshake receipt ID 格式无效")
+ supported = result.get("supported_protocol_versions")
+ if supported is not None:
+  if (not isinstance(supported, list) or any(not isinstance(v, str) for v in supported)
+      or len(set(supported)) != len(supported) or "1.0" not in supported):
+   raise RuntimeError("Hub handshake supported protocol 列表无效")
+ allowed = result.get("allowed_agent_ids")
+ if allowed is not None:
+  if (not isinstance(allowed, list) or not 1 <= len(allowed) <= 32
+      or any(not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", v) for v in allowed)
+      or len(set(allowed)) != len(allowed)):
+   raise RuntimeError("Hub handshake Agent allowlist 回执无效")
+ capabilities = result.get("capabilities")
+ requested = {"claim", "start", "renew", "progress", "result", "heartbeat"}
+ if capabilities is not None:
+  if (not isinstance(capabilities, list) or any(not isinstance(v, str) for v in capabilities)
+      or len(set(capabilities)) != len(capabilities) or not set(capabilities).issubset(requested)):
+   raise RuntimeError("Hub handshake capabilities 回执无效")
+ unsupported = result.get("unsupported_capabilities")
+ if unsupported is not None:
+  if (not isinstance(unsupported, list) or any(not isinstance(v, str) for v in unsupported)
+      or len(set(unsupported)) != len(unsupported)
+      or set(unsupported).intersection(capabilities or [])):
+   raise RuntimeError("Hub handshake unsupported capabilities 回执无效")
+ for field, low, high in (
+  ("heartbeat_interval_seconds", 5, 300),
+  ("presence_ttl_seconds", 30, 3600),
+  ("lease_seconds", 15, 900),
+ ):
+  if field in result and not _bounded_positive_int(result[field], low, high):
+   raise RuntimeError(f"Hub handshake {field} 回执无效")
+ if "server_time" in result and not _valid_iso_timestamp(result["server_time"]):
+  raise RuntimeError("Hub handshake server_time 回执无效")
+ return result
+
+
 def _ensure_handshake() -> dict[str,Any]:
  global HANDSHAKE_READY, HANDSHAKE_CACHE_KEY
  with HANDSHAKE_LOCK:
@@ -160,8 +225,7 @@ def _ensure_handshake() -> dict[str,Any]:
   HANDSHAKE_READY = False
   HANDSHAKE_CACHE_KEY = None
   result=_post("handshake",{"connector_id":cache_key[1],"protocol_version":"1.0","client_version":"1.0.0","capabilities":["claim","start","renew","progress","result","heartbeat"]})
-  if not isinstance(result, dict) or result.get("accepted") is not True or result.get("connector_id") != cache_key[1]:
-   raise RuntimeError("Hub handshake 响应与配置的 connector identity 不匹配")
+  result = _validate_handshake_receipt(result, cache_key[1])
   HANDSHAKE_CACHE_KEY = cache_key
   HANDSHAKE_READY = True
   return result
@@ -179,6 +243,14 @@ def _validate_heartbeat_receipt(result: dict[str,Any], payload: dict[str,Any]) -
   raise RuntimeError("Hub 心跳回执 ID 不匹配")
  if not isinstance(result.get("cancel_requested"), bool):
   raise RuntimeError("Hub 心跳回执缺少有效 cancel_requested 布尔值")
+ if "heartbeat_seq" in result and not _bounded_positive_int(result["heartbeat_seq"], 1, 2**31 - 1):
+  raise RuntimeError("Hub 心跳回执 sequence 无效")
+ if "server_time" in result and not _valid_iso_timestamp(result["server_time"]):
+  raise RuntimeError("Hub 心跳回执 server_time 无效")
+ if "next_heartbeat_seconds" in result and not _bounded_positive_int(result["next_heartbeat_seconds"], 5, 300):
+  raise RuntimeError("Hub 心跳回执 next_heartbeat_seconds 无效")
+ if "presence_ttl_seconds" in result and not _bounded_positive_int(result["presence_ttl_seconds"], 30, 3600):
+  raise RuntimeError("Hub 心跳回执 presence_ttl_seconds 无效")
  reason = result.get("cancel_reason")
  if reason is not None:
   if (not isinstance(reason, str) or len(reason) > 1000
@@ -205,6 +277,30 @@ def _presence_issue(result: Any, connector_id: str, require_online: bool = False
   return "identity"
  if not isinstance(result.get("online"), bool):
   return "online_type"
+ if "status" in result and result["status"] not in {"idle", "busy", "degraded", "offline"}:
+  return "status"
+ if "last_status" in result and result["last_status"] not in {"idle", "busy", "degraded"}:
+  return "last_status"
+ if "current_task_id" in result and result["current_task_id"] is not None:
+  try:
+   _validated_task_id_value(result["current_task_id"], "presence current_task_id")
+  except RuntimeError:
+   return "task_id"
+ for field in ("first_seen_at", "last_seen_at"):
+  if field in result and not _valid_iso_timestamp(result[field]):
+   return "timestamp"
+ if "ttl_seconds" in result and not _bounded_positive_int(result["ttl_seconds"], 30, 3600):
+  return "ttl"
+ if "seconds_since_seen" in result:
+  age = result["seconds_since_seen"]
+  if (isinstance(age, bool) or not isinstance(age, (int, float))
+      or not math.isfinite(float(age)) or age < 0):
+   return "age"
+ if "capabilities" in result:
+  caps = result["capabilities"]
+  if (not isinstance(caps, list) or any(not isinstance(v, str) for v in caps)
+      or len(set(caps)) != len(caps)):
+   return "capabilities"
  if require_online and result.get("online") is not True:
   return "offline"
  return None
@@ -220,6 +316,8 @@ def tool_status(_args: dict[str,Any]) -> dict[str,Any]:
   raise RuntimeError("Hub presence response must be an object")
  if issue == "online_type":
   raise RuntimeError("Hub presence response lacks a valid online boolean")
+ if issue:
+  raise RuntimeError("Hub presence response contains invalid operational metadata")
  return _ok(result)
 
 def tool_recovery_diagnostics(_args: dict[str,Any]) -> dict[str,Any]:

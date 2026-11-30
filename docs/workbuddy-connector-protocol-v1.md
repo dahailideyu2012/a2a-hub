@@ -277,3 +277,30 @@ change the recovery policy. The response always sets
 network action, task claim, task execution, or background worker is added.
 Diagnostics and decision tools do not expose lease tokens, connector tokens,
 raw exception text, task prompts, or result payloads.
+
+
+## T201–T204 — negotiated connection receipt hardening
+
+The MCP bridge validates optional negotiated handshake metadata before caching
+readiness. When supplied, the protocol/client version must match the request;
+receipt IDs must be bounded safe strings; supported protocol versions must
+include the negotiated version; the Agent allowlist and capability lists must
+be unique, typed, and bounded; timing values must remain within the Hub's
+documented ranges; and server time must be timezone-aware ISO-8601.
+
+Presence snapshots are checked for the configured connector identity, boolean
+online state, supported status values, safe current task IDs, timezone-aware
+timestamps, bounded TTL/age metadata, and a unique string capability list.
+An offline snapshot remains a valid status response; it is not a successful
+connection check.
+
+Heartbeat receipts validate optional sequence, server time, next-heartbeat
+interval, and presence TTL metadata before the bridge accepts the receipt.
+Malformed server metadata fails closed without exposing the raw response.
+
+The explicit connection-check tool retains its task-free sequence:
+handshake, presence read, one idle heartbeat, and final presence read. It does
+not claim a task, execute work, or mutate locally held task leases. These
+checks validate protocol metadata only; they do not prove a WorkBuddy Desktop
+UI session or a production connection. Real Desktop verification remains
+separately authorized and operator-driven.
