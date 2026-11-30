@@ -7,6 +7,7 @@ ROOT=Path(__file__).resolve().parents[1]
 @pytest.fixture(autouse=True)
 def reset_state(monkeypatch):
  with server.LEASES_LOCK: server.LEASES.clear()
+ server.LEASES_CONFIG_KEY=None
  server.HANDSHAKE_READY=False
  server.HANDSHAKE_CACHE_KEY=None
  server.LAST_RECOVERY_SNAPSHOT=None
@@ -982,3 +983,161 @@ def test_t204_connection_check_rejects_malformed_final_presence_without_claim_or
     assert gets == ["presence", "presence"]
     assert set(server.LEASES) == {"preexisting"}
     assert "local-private-token" not in result["content"][0]["text"]
+
+
+# T205–T208 — transport auth invalidation, session isolation and strict stdio envelopes.
+
+@pytest.mark.parametrize(("method", "path", "status"), [
+    ("get", "presence", 401), ("get", "diagnostics", 403),
+    ("post", "claim", 426), ("post", "heartbeat", 409),
+])
+def test_t205_auth_or_protocol_http_rejection_invalidates_cached_handshake(monkeypatch, method, path, status):
+    import io
+    import urllib.error
+    server.HANDSHAKE_READY = True
+    server.HANDSHAKE_CACHE_KEY = server._handshake_cache_key()
+    class FailingOpener:
+        def open(self, *_args, **_kwargs):
+            raise urllib.error.HTTPError("https://hub.example.test/test", status, "rejected", {}, io.BytesIO(b'{"detail":"rejected"}'))
+    monkeypatch.setattr(server.urllib.request, "build_opener", lambda *_args: FailingOpener())
+    with pytest.raises(RuntimeError, match=f"HTTP {status}"):
+        server._get(path) if method == "get" else server._post(path, {})
+    assert server.HANDSHAKE_READY is False
+    assert server.HANDSHAKE_CACHE_KEY is None
+
+
+@pytest.mark.parametrize(("path", "status"), [
+    ("tasks/task-1/progress", 409), ("tasks/task-1/result", 500),
+    ("claim", 503), ("handshake", 401),
+])
+def test_t205_non_auth_conflict_or_handshake_failure_does_not_invalidate_cached_state(monkeypatch, path, status):
+    import io
+    import urllib.error
+    server.HANDSHAKE_READY = True
+    server.HANDSHAKE_CACHE_KEY = server._handshake_cache_key()
+    class FailingOpener:
+        def open(self, *_args, **_kwargs):
+            raise urllib.error.HTTPError("https://hub.example.test/test", status, "rejected", {}, io.BytesIO(b'{"detail":"rejected"}'))
+    monkeypatch.setattr(server.urllib.request, "build_opener", lambda *_args: FailingOpener())
+    with pytest.raises(RuntimeError):
+        server._post(path, {})
+    assert server.HANDSHAKE_READY is True
+    assert server.HANDSHAKE_CACHE_KEY == server._handshake_cache_key()
+
+
+def test_t206_connector_config_change_discards_local_lease_before_network_use(monkeypatch):
+    calls = []
+    task = {"id": "task-bound", "agentId": "codex", "status": {"state": "submitted"}, "history": []}
+    def fake_post(path, payload):
+        calls.append(path)
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        if path == "claim":
+            return {"claimed": True, "task": task, "lease": {
+                "lease_token": "old-hub-private-lease", "lease_version": 3, "lease_expires_at": time.time() + 120}}
+        raise AssertionError("unexpected network call: " + path)
+    monkeypatch.setattr(server, "_post", fake_post)
+    assert server.tool_claim({})["isError"] is False
+    assert server.LEASES_CONFIG_KEY == server._handshake_cache_key()
+    monkeypatch.setenv("A2A_WORKBUDDY_HUB_URL", "https://different-hub.example.test")
+    started = server.call_tool("workbuddy_start_task", {"task_id": "task-bound"})
+    assert started["isError"] is True
+    assert "配置已变化" in started["content"][0]["text"]
+    assert "old-hub-private-lease" not in started["content"][0]["text"]
+    assert calls == ["handshake", "claim"]
+    assert server.LEASES == {}
+    assert server.LEASES_CONFIG_KEY is None
+
+
+def test_t206_claim_does_not_register_lease_if_connector_config_changes_midflight(monkeypatch):
+    task = {"id": "task-race", "agentId": "codex", "status": {"state": "submitted"}, "history": []}
+    def fake_post(path, payload):
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        if path == "claim":
+            monkeypatch.setenv("A2A_WORKBUDDY_CONNECTOR_TOKEN", "y" * 48)
+            return {"claimed": True, "task": task, "lease": {
+                "lease_token": "old-token", "lease_version": 1, "lease_expires_at": time.time() + 120}}
+        raise AssertionError(path)
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_claim_task", {})
+    assert result["isError"] is True
+    assert "配置在领取期间发生变化" in result["content"][0]["text"]
+    assert server.LEASES == {}
+    assert server.LEASES_CONFIG_KEY is None
+
+
+@pytest.mark.parametrize("age", [-1, True, float("nan"), float("inf"), 10**4000, "12", None])
+def test_t207_presence_age_rejects_invalid_or_unrepresentable_numbers(monkeypatch, age):
+    monkeypatch.setattr(server, "_post", lambda *_args: {"accepted": True, "connector_id": "workbuddy-personal"})
+    monkeypatch.setattr(server, "_get", lambda *_args: {"connector_id": "workbuddy-personal", "online": True, "seconds_since_seen": age})
+    result = server.call_tool("workbuddy_connector_status", {})
+    assert result["isError"] is True
+    assert "invalid operational metadata" in result["content"][0]["text"]
+    assert "OverflowError" not in result["content"][0]["text"]
+
+
+def test_t207_presence_age_accepts_safe_integer_and_fractional_values(monkeypatch):
+    monkeypatch.setattr(server, "_post", lambda *_args: {"accepted": True, "connector_id": "workbuddy-personal"})
+    for age in (0, 0.5, 2**53 - 1):
+        monkeypatch.setattr(server, "_get", lambda _path, value=age: {"connector_id": "workbuddy-personal", "online": True, "seconds_since_seen": value})
+        assert server.call_tool("workbuddy_connector_status", {})["isError"] is False
+
+
+@pytest.mark.parametrize("message", [
+    {"id": 1, "jsonrpc": "1.0", "method": "tools/list"},
+    {"id": 1, "jsonrpc": "2.0", "method": "tools/list", "params": []},
+    {"id": 1, "jsonrpc": "2.0", "method": "tools/call", "params": {"name": "workbuddy_claim_task", "arguments": []}},
+    {"id": 1, "jsonrpc": "2.0", "method": "tools/call", "params": {"name": 7, "arguments": {}}},
+    {"id": True, "jsonrpc": "2.0", "method": "ping"},
+])
+def test_t208_malformed_jsonrpc_envelopes_are_rejected_before_tool_dispatch(monkeypatch, message):
+    writes = []
+    monkeypatch.setattr(server, "_write", writes.append)
+    monkeypatch.setattr(server, "call_tool", lambda *_args: pytest.fail("tool dispatch must not run"))
+    server._handle(message)
+    assert len(writes) == 1
+    assert writes[0]["error"]["code"] in {-32600, -32602}
+    assert writes[0]["id"] in {None, 1}
+
+
+def test_t208_initialize_requires_string_protocol_version(monkeypatch):
+    writes = []
+    monkeypatch.setattr(server, "_write", writes.append)
+    server._handle({"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {"protocolVersion": []}})
+    assert writes == [{"jsonrpc": "2.0", "id": 3, "error": {"code": -32602, "message": "Invalid params"}}]
+
+
+def test_t208_notifications_are_silent_and_valid_tool_calls_dispatch(monkeypatch):
+    writes, calls = [], []
+    monkeypatch.setattr(server, "_write", writes.append)
+    monkeypatch.setattr(server, "call_tool", lambda name, args: calls.append((name, args)) or {"isError": False})
+    server._handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert writes == []
+    server._handle({"jsonrpc": "2.0", "id": "req-1", "method": "tools/call",
+                    "params": {"name": "workbuddy_claim_task", "arguments": {}}})
+    assert calls == [("workbuddy_claim_task", {})]
+    assert writes == [{"jsonrpc": "2.0", "id": "req-1", "result": {"isError": False}}]
+
+
+def test_t206_claim_stops_before_network_if_config_changes_after_handshake(monkeypatch):
+    calls = []
+    def fake_post(path, payload):
+        calls.append(path)
+        if path == "handshake":
+            monkeypatch.setenv("A2A_WORKBUDDY_HUB_URL", "https://rotated-hub.example.test")
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        raise AssertionError("claim must not be sent after handshake config changed")
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_claim_task", {})
+    assert result["isError"] is True
+    assert "握手后发生变化" in result["content"][0]["text"]
+    assert calls == ["handshake"]
+    assert server.LEASES == {}
+
+
+def test_t208_jsonrpc_accepts_finite_numeric_request_ids(monkeypatch):
+    writes = []
+    monkeypatch.setattr(server, "_write", writes.append)
+    server._handle({"jsonrpc": "2.0", "id": 1.5, "method": "ping"})
+    assert writes == [{"jsonrpc": "2.0", "id": 1.5, "result": {}}]

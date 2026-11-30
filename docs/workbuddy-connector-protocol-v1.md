@@ -304,3 +304,12 @@ not claim a task, execute work, or mutate locally held task leases. These
 checks validate protocol metadata only; they do not prove a WorkBuddy Desktop
 UI session or a production connection. Real Desktop verification remains
 separately authorized and operator-driven.
+
+
+## T205–T208 — connector session isolation and stdio protocol hardening
+
+- **T205:** Authentication/protocol HTTP rejections invalidate cached handshake readiness across connector GET/POST operations (401, 403, 426; heartbeat 409). Ordinary task lease conflicts and transient server failures do not invalidate unrelated session readiness. Handshake failures do not recursively invalidate while the handshake lock is held.
+- **T206:** A locally held lease is bound to the Hub URL, connector identity, and one-way token fingerprint that created it. If configuration changes, stale local lease material is discarded before it can be sent to the new endpoint. A claim response racing with a configuration change is not registered locally; its remote lease is allowed to expire.
+- **T207:** Presence age metadata accepts only finite, non-negative numeric values representable within the safe integer range. Oversized integers and non-finite values fail closed with the same stable metadata error rather than leaking conversion exceptions.
+- **T208:** JSON-RPC stdio requests require JSON-RPC 2.0, valid request IDs, object params, and correctly typed tools/call name/arguments. Invalid requests/params receive standard -32600/-32602 errors before tool dispatch; notifications remain silent.
+- These checks validate local connector protocol boundaries with stubbed HTTP only. They do not establish a real WorkBuddy Desktop session or production connectivity.
