@@ -883,7 +883,9 @@ def test_t201_handshake_accepts_bounded_negotiated_receipt_and_caches(monkeypatc
 
 @pytest.mark.parametrize("presence", [
     {"connector_id": "workbuddy-personal", "online": True, "status": "unknown"},
+    {"connector_id": "workbuddy-personal", "online": True, "status": []},
     {"connector_id": "workbuddy-personal", "online": True, "last_status": "offline"},
+    {"connector_id": "workbuddy-personal", "online": True, "last_status": {}},
     {"connector_id": "workbuddy-personal", "online": True, "current_task_id": "bad\\nkey"},
     {"connector_id": "workbuddy-personal", "online": True, "last_seen_at": "yesterday"},
     {"connector_id": "workbuddy-personal", "online": True, "ttl_seconds": True},

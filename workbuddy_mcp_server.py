@@ -277,9 +277,15 @@ def _presence_issue(result: Any, connector_id: str, require_online: bool = False
   return "identity"
  if not isinstance(result.get("online"), bool):
   return "online_type"
- if "status" in result and result["status"] not in {"idle", "busy", "degraded", "offline"}:
+ if "status" in result and (
+     not isinstance(result["status"], str)
+     or result["status"] not in {"idle", "busy", "degraded", "offline"}
+ ):
   return "status"
- if "last_status" in result and result["last_status"] not in {"idle", "busy", "degraded"}:
+ if "last_status" in result and (
+     not isinstance(result["last_status"], str)
+     or result["last_status"] not in {"idle", "busy", "degraded"}
+ ):
   return "last_status"
  if "current_task_id" in result and result["current_task_id"] is not None:
   try:
