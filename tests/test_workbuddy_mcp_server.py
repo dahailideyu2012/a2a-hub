@@ -847,7 +847,7 @@ def test_t200_handshake_rejects_malformed_receipts_without_caching_or_claiming(m
 @pytest.mark.parametrize("receipt", [
     {"accepted": True, "connector_id": "workbuddy-personal", "protocol_version": "2.0"},
     {"accepted": True, "connector_id": "workbuddy-personal", "client_version": "9.9"},
-    {"accepted": True, "connector_id": "workbuddy-personal", "receipt_id": "bad\\nreceipt"},
+    {"accepted": True, "connector_id": "workbuddy-personal", "receipt_id": "bad" + chr(10) + "receipt"},
     {"accepted": True, "connector_id": "workbuddy-personal", "supported_protocol_versions": ["2.0"]},
     {"accepted": True, "connector_id": "workbuddy-personal", "allowed_agent_ids": ["echo", "../escape"]},
     {"accepted": True, "connector_id": "workbuddy-personal", "capabilities": ["claim", "claim"]},
@@ -877,7 +877,9 @@ def test_t201_handshake_accepts_bounded_negotiated_receipt_and_caches(monkeypatc
     calls = []
     monkeypatch.setattr(server, "_post", lambda path, payload: calls.append(path) or receipt)
     assert server._ensure_handshake()["receipt_id"] == "hs-001"
-    assert server._ensure_handshake()["receipt_id"] == "hs-001"
+    cached = server._ensure_handshake()
+    assert cached["cached"] is True
+    assert calls == ["handshake"]
     assert calls == ["handshake"]
 
 
@@ -886,7 +888,7 @@ def test_t201_handshake_accepts_bounded_negotiated_receipt_and_caches(monkeypatc
     {"connector_id": "workbuddy-personal", "online": True, "status": []},
     {"connector_id": "workbuddy-personal", "online": True, "last_status": "offline"},
     {"connector_id": "workbuddy-personal", "online": True, "last_status": {}},
-    {"connector_id": "workbuddy-personal", "online": True, "current_task_id": "bad\\nkey"},
+    {"connector_id": "workbuddy-personal", "online": True, "current_task_id": "bad" + chr(10) + "key"},
     {"connector_id": "workbuddy-personal", "online": True, "last_seen_at": "yesterday"},
     {"connector_id": "workbuddy-personal", "online": True, "ttl_seconds": True},
     {"connector_id": "workbuddy-personal", "online": True, "seconds_since_seen": float("nan")},

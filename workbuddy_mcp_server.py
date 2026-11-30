@@ -169,7 +169,7 @@ def _bounded_positive_int(value: Any, minimum: int, maximum: int) -> bool:
 def _validate_handshake_receipt(result: Any, connector_id: str) -> dict[str,Any]:
  """Validate negotiated handshake metadata before caching readiness."""
  if not isinstance(result, dict) or result.get("accepted") is not True:
-  raise RuntimeError("Hub handshake 未明确接受连接")
+  raise RuntimeError("Hub handshake 未明确接受连接或 connector identity 无效")
  if result.get("connector_id") != connector_id:
   raise RuntimeError("Hub handshake 响应与配置的 connector identity 不匹配")
  if "protocol_version" in result and result["protocol_version"] != "1.0":
@@ -243,7 +243,7 @@ def _validate_heartbeat_receipt(result: dict[str,Any], payload: dict[str,Any]) -
   raise RuntimeError("Hub 心跳回执 ID 不匹配")
  if not isinstance(result.get("cancel_requested"), bool):
   raise RuntimeError("Hub 心跳回执缺少有效 cancel_requested 布尔值")
- if "heartbeat_seq" in result and not _bounded_positive_int(result["heartbeat_seq"], 1, 2**31 - 1):
+ if result.get("heartbeat_seq") is not None and not _bounded_positive_int(result["heartbeat_seq"], 1, 2**31 - 1):
   raise RuntimeError("Hub 心跳回执 sequence 无效")
  if "server_time" in result and not _valid_iso_timestamp(result["server_time"]):
   raise RuntimeError("Hub 心跳回执 server_time 无效")
@@ -480,7 +480,7 @@ def tool_connection_check(_args: dict[str,Any]) -> dict[str,Any]:
   "online_type": ("presence_before_online","初始 presence 缺少有效 online 布尔值"),
  }
  if presence_issue:
-  stage,reason=presence_failure[presence_issue]
+  stage,reason=presence_failure.get(presence_issue, ("presence_before_metadata","初始 presence 元数据无效"))
   raise _connection_check_failure(stage,check_id,started_at,observed,reason) from None
  heartbeat_id="hb-"+uuid.uuid4().hex
  heartbeat_payload={"connector_id":_connector_id(),"heartbeat_id":heartbeat_id,"status":"idle","current_task_id":None}
@@ -510,7 +510,7 @@ def tool_connection_check(_args: dict[str,Any]) -> dict[str,Any]:
   "offline": ("final_presence_online","Hub 已接受心跳，但连接 presence 未确认 online"),
  }
  if presence_issue:
-  stage,reason=presence_failure[presence_issue]
+  stage,reason=presence_failure.get(presence_issue, ("final_presence_metadata","最终 presence 元数据无效"))
   raise _connection_check_failure(stage,check_id,started_at,observed,reason) from None
  completed_at=_utc_now()
  return _ok({
