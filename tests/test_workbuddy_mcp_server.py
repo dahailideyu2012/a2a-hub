@@ -899,7 +899,7 @@ def test_t202_presence_rejects_malformed_operational_metadata(monkeypatch, prese
     monkeypatch.setattr(server, "_get", lambda *_args: presence)
     result = server.call_tool("workbuddy_connector_status", {})
     assert result["isError"] is True
-    assert "presence 元数据无效" in result["content"][0]["text"]
+    assert "Hub presence response contains invalid operational metadata" in result["content"][0]["text"]
     assert server.HANDSHAKE_READY is True
 
 
@@ -977,7 +977,7 @@ def test_t204_connection_check_rejects_malformed_final_presence_without_claim_or
     monkeypatch.setattr(server, "_get", fake_get)
     result = server.call_tool("workbuddy_connection_check", {})
     assert result["isError"] is True
-    assert "presence response" in result["content"][0]["text"]
+    assert "最终 presence 元数据无效" in result["content"][0]["text"]
     assert posts == ["handshake", "heartbeat"]
     assert gets == ["presence", "presence"]
     assert set(server.LEASES) == {"preexisting"}
