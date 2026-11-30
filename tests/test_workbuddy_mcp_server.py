@@ -768,6 +768,46 @@ def test_t198_recovery_decision_rejects_non_string_disposition_without_type_erro
     assert calls == []
     assert server.LAST_RECOVERY_SNAPSHOT is None
 
+@pytest.mark.parametrize("disposition", [None, [], {}, 1, True])
+def test_t198_recovery_decision_rejects_malformed_disposition_with_current_snapshot_before_write(
+    monkeypatch, disposition
+):
+    # Seed a valid current snapshot first: without this state, the missing-snapshot
+    # guard can mask removal of the disposition validator.
+    snapshot_id = "e" * 64
+    diagnostics_calls = []
+    write_calls = []
+
+    monkeypatch.setattr(server, "_get", lambda path: diagnostics_calls.append(path) or {
+        "connector_id": "workbuddy-personal",
+        "diagnostics_version": 4,
+        "recovery_snapshot_id": snapshot_id,
+        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "operator_decision": None,
+    })
+    monkeypatch.setattr(
+        server, "_post",
+        lambda path, payload: write_calls.append((path, payload.copy())) or {},
+    )
+
+    diagnostics = server.call_tool("workbuddy_recovery_diagnostics", {})
+    assert diagnostics["isError"] is False
+    assert diagnostics_calls == ["diagnostics"]
+    assert server.LAST_RECOVERY_SNAPSHOT is not None
+    assert server.LAST_RECOVERY_SNAPSHOT[1] == snapshot_id
+
+    result = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": snapshot_id,
+        "disposition": disposition,
+    })
+    assert result["isError"] is True
+    assert "disposition" in result["content"][0]["text"]
+    assert write_calls == []
+    # A rejected input must not consume the operator's still-current snapshot.
+    assert server.LAST_RECOVERY_SNAPSHOT is not None
+    assert server.LAST_RECOVERY_SNAPSHOT[1] == snapshot_id
+
+
 
 @pytest.mark.parametrize("arguments", [None, [], "not-an-object", 1, True])
 def test_t199_call_tool_rejects_non_object_arguments_with_controlled_mcp_error(monkeypatch, arguments):
