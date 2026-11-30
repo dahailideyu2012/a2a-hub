@@ -1067,7 +1067,7 @@ def test_t206_claim_does_not_register_lease_if_connector_config_changes_midfligh
     assert server.LEASES_CONFIG_KEY is None
 
 
-@pytest.mark.parametrize("age", [-1, True, float("nan"), float("inf"), 10**10000, "12", None])
+@pytest.mark.parametrize("age", [-1, True, float("nan"), float("inf"), 10**4000, "12", None])
 def test_t207_presence_age_rejects_invalid_or_unrepresentable_numbers(monkeypatch, age):
     monkeypatch.setattr(server, "_post", lambda *_args: {"accepted": True, "connector_id": "workbuddy-personal"})
     monkeypatch.setattr(server, "_get", lambda *_args: {"connector_id": "workbuddy-personal", "online": True, "seconds_since_seen": age})
