@@ -1025,6 +1025,51 @@ def test_t205_non_auth_conflict_or_handshake_failure_does_not_invalidate_cached_
     assert server.HANDSHAKE_CACHE_KEY == server._handshake_cache_key()
 
 
+def test_t206_connector_status_clears_stale_lease_on_config_rotation_and_prevents_reuse(monkeypatch):
+    calls = []
+    task = {"id": "task-rotation-status", "agentId": "codex", "status": {"state": "submitted"}, "history": []}
+    old_lease_token = "old-hub-private-lease-from-config-a"
+
+    def fake_post(path, payload):
+        calls.append((path, payload))
+        if path == "handshake":
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        if path == "claim":
+            return {"claimed": True, "task": task, "lease": {
+                "lease_token": old_lease_token, "lease_version": 4, "lease_expires_at": time.time() + 120}}
+        if path == "tasks/task-rotation-status/start":
+            return {"id": "task-rotation-status", "status": {"state": "running"}}
+        raise AssertionError("unexpected network call: " + path)
+
+    monkeypatch.setattr(server, "_post", fake_post)
+    monkeypatch.setattr(server, "_get", lambda path: {
+        "connector_id": "workbuddy-personal", "online": True, "status": "idle"
+    } if path == "presence" else (_ for _ in ()).throw(AssertionError(path)))
+
+    claimed = server.call_tool("workbuddy_claim_task", {})
+    assert claimed["isError"] is False
+    assert server.LEASES["task-rotation-status"]["lease_token"] == old_lease_token
+    config_a_key = server._handshake_cache_key()
+    assert server.LEASES_CONFIG_KEY == config_a_key
+
+    # A status-only operation performs a handshake but does not enter _lease().
+    monkeypatch.setenv("A2A_WORKBUDDY_HUB_URL", "https://different-hub.example.test")
+    status = server.call_tool("workbuddy_connector_status", {})
+    assert status["isError"] is False
+    assert server.LEASES == {}
+    assert server.LEASES_CONFIG_KEY is None
+
+    # Returning to config A must not make the old A lease valid again.
+    monkeypatch.setenv("A2A_WORKBUDDY_HUB_URL", "https://hub.example.test")
+    started = server.call_tool("workbuddy_start_task", {"task_id": "task-rotation-status"})
+    assert started["isError"] is True
+    assert "没有该任务的有效租约" in started["content"][0]["text"]
+    assert not any(path == "tasks/task-rotation-status/start" for path, _payload in calls)
+    assert old_lease_token not in repr(calls)
+    assert server.LEASES == {}
+    assert server.LEASES_CONFIG_KEY is None
+
+
 def test_t206_connector_config_change_discards_local_lease_before_network_use(monkeypatch):
     calls = []
     task = {"id": "task-bound", "agentId": "codex", "status": {"state": "submitted"}, "history": []}
