@@ -12,6 +12,7 @@ LEASES: dict[str, dict[str, Any]] = {}
 LEASES_LOCK = threading.Lock()
 CLAIM_LOCK = threading.Lock()
 MAX_ACTIVE_LEASES = 1
+LEASES_CONFIG_KEY: tuple[str, str, str] | None = None
 HANDSHAKE_READY = False
 HANDSHAKE_CACHE_KEY: tuple[str, str, str] | None = None
 HANDSHAKE_LOCK = threading.Lock()
@@ -101,6 +102,15 @@ def _http_error_detail(exc: urllib.error.HTTPError) -> str:
     pass
 
 
+def _invalidate_handshake_for_http_error(path: str, status: int) -> None:
+ """Invalidate cached readiness after auth/protocol rejection, not task conflicts."""
+ route = path.lstrip("/")
+ if route == "handshake":
+  return
+ if status in {401, 403, 426} or (status == 409 and route == "heartbeat"):
+  _invalidate_handshake()
+
+
 def _post(path: str,payload: dict[str,Any]) -> dict[str,Any]:
  base,token=_config()
  request=urllib.request.Request(base+"/integrations/workbuddy/v1/"+path.lstrip("/"),data=json.dumps(payload,ensure_ascii=False).encode("utf-8"),headers={"Content-Type":"application/json","Accept":"application/json","X-WorkBuddy-Connector-Token":token},method="POST")
@@ -111,6 +121,7 @@ def _post(path: str,payload: dict[str,Any]) -> dict[str,Any]:
    if not isinstance(data,dict): raise RuntimeError("Hub 返回了非对象 JSON")
    return data
  except urllib.error.HTTPError as exc:
+  _invalidate_handshake_for_http_error(path, exc.code)
   detail=_http_error_detail(exc)
   raise RuntimeError(f"Hub HTTP {exc.code}: {detail}") from None
  except urllib.error.URLError as exc: raise RuntimeError(f"无法连接 Hub：{type(exc.reason).__name__}") from None
@@ -125,6 +136,7 @@ def _get(path: str) -> dict[str,Any]:
    if not isinstance(data,dict): raise RuntimeError("Hub 返回了非对象 JSON")
    return data
  except urllib.error.HTTPError as exc:
+  _invalidate_handshake_for_http_error(path, exc.code)
   detail=_http_error_detail(exc)
   raise RuntimeError(f"Hub HTTP {exc.code}: {detail}") from None
  except urllib.error.URLError as exc: raise RuntimeError(f"无法连接 Hub：{type(exc.reason).__name__}") from None
@@ -220,6 +232,11 @@ def _ensure_handshake() -> dict[str,Any]:
  global HANDSHAKE_READY, HANDSHAKE_CACHE_KEY
  with HANDSHAKE_LOCK:
   cache_key = _handshake_cache_key()
+  global LEASES_CONFIG_KEY
+  with LEASES_LOCK:
+   if LEASES_CONFIG_KEY is not None and LEASES_CONFIG_KEY != cache_key:
+    LEASES.clear()
+    LEASES_CONFIG_KEY = None
   if HANDSHAKE_READY and HANDSHAKE_CACHE_KEY == cache_key:
    return {"accepted":True,"cached":True,"connector_id":cache_key[1]}
   HANDSHAKE_READY = False
@@ -299,8 +316,13 @@ def _presence_issue(result: Any, connector_id: str, require_online: bool = False
   return "ttl"
  if "seconds_since_seen" in result:
   age = result["seconds_since_seen"]
-  if (isinstance(age, bool) or not isinstance(age, (int, float))
-      or not math.isfinite(float(age)) or age < 0):
+  if isinstance(age, bool) or not isinstance(age, (int, float)):
+   return "age"
+  try:
+   numeric_age = float(age)
+  except (OverflowError, TypeError, ValueError):
+   return "age"
+  if not math.isfinite(numeric_age) or numeric_age < 0 or numeric_age > 2**53 - 1:
    return "age"
  if "capabilities" in result:
   caps = result["capabilities"]
@@ -614,8 +636,10 @@ def _err(message: str) -> dict[str,Any]:
  return {"content":[{"type":"text","text":message}],"isError":True}
 def _cleanup_local_session() -> None:
  """Discard process-local credentials and handshake state during shutdown."""
+ global LEASES_CONFIG_KEY
  with LEASES_LOCK:
   LEASES.clear()
+  LEASES_CONFIG_KEY = None
  _invalidate_handshake()
 
 
@@ -651,8 +675,14 @@ def _prune_expired_leases() -> None:
 
 
 def _lease(task_id: str) -> dict[str,Any]:
+ global LEASES_CONFIG_KEY
  _prune_expired_leases()
+ current_config_key = _handshake_cache_key()
  with LEASES_LOCK:
+  if LEASES_CONFIG_KEY is not None and LEASES_CONFIG_KEY != current_config_key:
+   LEASES.clear()
+   LEASES_CONFIG_KEY = None
+   raise RuntimeError("Connector 配置已变化；旧租约已清理，请重新领取任务")
   value = LEASES.get(task_id)
   if not isinstance(value, dict):
    value = None
@@ -692,8 +722,10 @@ def _validated_claim_args(args: dict[str,Any]) -> dict[str,Any]:
 
 
 def tool_claim(args: dict[str,Any]) -> dict[str,Any]:
+ global LEASES_CONFIG_KEY
  payload = _validated_claim_args(args)
  _ensure_handshake()
+ claim_config_key = _handshake_cache_key()
  # Serialize the full check -> remote claim -> local registration sequence.
  # Never hold LEASES_LOCK while waiting on the network.
  with CLAIM_LOCK:
@@ -763,10 +795,13 @@ def tool_claim(args: dict[str,Any]) -> dict[str,Any]:
      if prompt_chars > 20000:
       raise RuntimeError("Hub claim 响应任务提示超过 20000 字符限制")
   prompt = _task_prompt(task)
+  if _handshake_cache_key() != claim_config_key:
+   raise RuntimeError("Connector 配置在领取期间发生变化；远端租约未保存在本地，请等待其过期")
   with LEASES_LOCK:
    if len(LEASES) >= MAX_ACTIVE_LEASES:
     raise RuntimeError("本地活动租约数量超过限制，拒绝覆盖现有租约")
    LEASES[task_id]={"lease_token":lease_token,"lease_version":lease_version,"lease_expires_at":expires_at}
+   LEASES_CONFIG_KEY = claim_config_key
  return _ok({"claimed":True,"task_id":task_id,"agent_id":agent_id,"state":state,"prompt":prompt,"lease_expires_at":lease.get("lease_expires_at"),"note":"租约凭据由本地 MCP 进程保管，不会返回给模型。"})
 def _validated_task_id_value(value: Any, field: str = "task_id") -> str:
  if not isinstance(value, str):
@@ -876,12 +911,15 @@ def tool_result(args: dict[str,Any]) -> dict[str,Any]:
  payload = {**_lease(task_id), "result_key": result_key, "state": state, "output": output}
  result = _post_idempotent(f"tasks/{urllib.parse.quote(task_id,safe='')}/result", payload)
  result = _validated_lifecycle_envelope(result, task_id, "result", expected_state=state)
+ global LEASES_CONFIG_KEY
  with LEASES_LOCK:
   current = LEASES.get(task_id)
   if (current is None or current.get("lease_token") != payload["lease_token"]
       or current.get("lease_version") != payload["lease_version"]):
    raise RuntimeError("结果回执对应的本地租约已变更；拒绝清理新租约")
   LEASES.pop(task_id, None)
+  if not LEASES:
+   LEASES_CONFIG_KEY = None
  return _ok(result)
 TOOL_FUNCS={"workbuddy_connector_status":tool_status,"workbuddy_heartbeat":tool_heartbeat,"workbuddy_check_task_cancellation":tool_check_task_cancellation,"workbuddy_connection_check":tool_connection_check,"workbuddy_recovery_diagnostics":tool_recovery_diagnostics,"workbuddy_record_recovery_decision":tool_record_recovery_decision,"workbuddy_claim_task":tool_claim,"workbuddy_start_task":tool_start,"workbuddy_renew_task":tool_renew,"workbuddy_progress_task":tool_progress,"workbuddy_submit_result":tool_result}
 def call_tool(name: str,args: dict[str,Any]) -> dict[str,Any]:
@@ -894,16 +932,46 @@ def call_tool(name: str,args: dict[str,Any]) -> dict[str,Any]:
   _log(f"{name} failed: {type(exc).__name__}")
   return _err(f"{type(exc).__name__}: {exc}")
 def _handle(message: dict[str,Any]) -> None:
- method=message.get("method"); request_id=message.get("id")
- if request_id is None: return
- params=message.get("params") or {}
- if method=="initialize":
-  requested=params.get("protocolVersion")
+ if not isinstance(message, dict):
+  return
+ has_id = "id" in message
+ request_id = message.get("id")
+ valid_id = request_id is None or (
+  not isinstance(request_id, bool) and isinstance(request_id, (str, int))
+ )
+ if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str) or not message.get("method"):
+  if has_id:
+   _write({"jsonrpc":"2.0","id":request_id if valid_id else None,"error":{"code":-32600,"message":"Invalid Request"}})
+  return
+ if has_id and not valid_id:
+  _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
+  return
+ if not has_id:
+  return
+ method = message["method"]
+ params = message.get("params", {})
+ if not isinstance(params, dict):
+  _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32602,"message":"Invalid params"}})
+  return
+ if method == "initialize":
+  requested = params.get("protocolVersion", PROTOCOL_VERSION)
+  if not isinstance(requested, str):
+   _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32602,"message":"Invalid params"}})
+   return
   _write({"jsonrpc":"2.0","id":request_id,"result":{"protocolVersion":requested if requested in SUPPORTED else PROTOCOL_VERSION,"capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"a2a-hub-workbuddy-pull","version":"1.0.0"},"instructions":"连接故障时先调用 workbuddy_recovery_diagnostics 只读查看诊断；仅在用户明确选择后调用 workbuddy_record_recovery_decision 记录 acknowledged/deferred/dismissed。该回执不执行恢复动作。任务处理仍须由用户明确要求后才调用 workbuddy_claim_task；随后 start，长任务应在子步骤之间调用 workbuddy_check_task_cancellation 检查取消信号，should_stop=true 时立即停止且不再提交 progress/result；模型可用 progress/renew 更新状态，最后 submit_result。不要后台轮询。"}})
- elif method=="tools/list": _write({"jsonrpc":"2.0","id":request_id,"result":{"tools":TOOLS}})
- elif method=="tools/call": _write({"jsonrpc":"2.0","id":request_id,"result":call_tool(params.get("name",""),params.get("arguments") or {})})
- elif method=="ping": _write({"jsonrpc":"2.0","id":request_id,"result":{}})
- else: _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Method not found"}})
+ elif method == "tools/list":
+  _write({"jsonrpc":"2.0","id":request_id,"result":{"tools":TOOLS}})
+ elif method == "tools/call":
+  name = params.get("name")
+  arguments = params.get("arguments", {})
+  if not isinstance(name, str) or not name or not isinstance(arguments, dict):
+   _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32602,"message":"Invalid params"}})
+   return
+  _write({"jsonrpc":"2.0","id":request_id,"result":call_tool(name, arguments)})
+ elif method == "ping":
+  _write({"jsonrpc":"2.0","id":request_id,"result":{}})
+ else:
+  _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Method not found"}})
 def main() -> None:
  for stream in (sys.stdin,sys.stdout,sys.stderr):
   try: stream.reconfigure(encoding="utf-8",errors="replace")
