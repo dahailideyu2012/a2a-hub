@@ -1118,3 +1118,26 @@ def test_t208_notifications_are_silent_and_valid_tool_calls_dispatch(monkeypatch
                     "params": {"name": "workbuddy_claim_task", "arguments": {}}})
     assert calls == [("workbuddy_claim_task", {})]
     assert writes == [{"jsonrpc": "2.0", "id": "req-1", "result": {"isError": False}}]
+
+
+def test_t206_claim_stops_before_network_if_config_changes_after_handshake(monkeypatch):
+    calls = []
+    def fake_post(path, payload):
+        calls.append(path)
+        if path == "handshake":
+            monkeypatch.setenv("A2A_WORKBUDDY_HUB_URL", "https://rotated-hub.example.test")
+            return {"accepted": True, "connector_id": "workbuddy-personal"}
+        raise AssertionError("claim must not be sent after handshake config changed")
+    monkeypatch.setattr(server, "_post", fake_post)
+    result = server.call_tool("workbuddy_claim_task", {})
+    assert result["isError"] is True
+    assert "握手后发生变化" in result["content"][0]["text"]
+    assert calls == ["handshake"]
+    assert server.LEASES == {}
+
+
+def test_t208_jsonrpc_accepts_finite_numeric_request_ids(monkeypatch):
+    writes = []
+    monkeypatch.setattr(server, "_write", writes.append)
+    server._handle({"jsonrpc": "2.0", "id": 1.5, "method": "ping"})
+    assert writes == [{"jsonrpc": "2.0", "id": 1.5, "result": {}}]

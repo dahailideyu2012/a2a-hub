@@ -733,6 +733,8 @@ def tool_claim(args: dict[str,Any]) -> dict[str,Any]:
   with LEASES_LOCK:
    if len(LEASES) >= MAX_ACTIVE_LEASES:
     return _err("当前 MCP 会话已有未完成任务；请先提交该任务结果，再领取下一项")
+  if _handshake_cache_key() != claim_config_key or HANDSHAKE_CACHE_KEY != claim_config_key:
+   raise RuntimeError("Connector 配置在握手后发生变化；请重新建立连接后领取任务")
   result=_post("claim",payload)
   if not isinstance(result,dict):
    raise RuntimeError("Hub claim 响应格式无效")
@@ -937,7 +939,8 @@ def _handle(message: dict[str,Any]) -> None:
  has_id = "id" in message
  request_id = message.get("id")
  valid_id = request_id is None or (
-  not isinstance(request_id, bool) and isinstance(request_id, (str, int))
+  not isinstance(request_id, bool)
+  and (isinstance(request_id, (str, int)) or (isinstance(request_id, float) and math.isfinite(request_id)))
  )
  if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str) or not message.get("method"):
   if has_id:
