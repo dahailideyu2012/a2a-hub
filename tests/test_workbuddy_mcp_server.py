@@ -899,7 +899,7 @@ def test_t202_presence_rejects_malformed_operational_metadata(monkeypatch, prese
     monkeypatch.setattr(server, "_get", lambda *_args: presence)
     result = server.call_tool("workbuddy_connector_status", {})
     assert result["isError"] is True
-    assert "presence response" in result["content"][0]["text"]
+    assert "presence 元数据无效" in result["content"][0]["text"]
     assert server.HANDSHAKE_READY is True
 
 
