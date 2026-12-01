@@ -947,6 +947,7 @@ def _validate_stdio_json_limits(raw: str) -> None:
  string_chars = 0
  total_string_chars = 0
  depth = 0
+ container_stack: list[str] = []
  structural_tokens = 0
  for char in raw:
   if in_string:
@@ -974,19 +975,24 @@ def _validate_stdio_json_limits(raw: str) -> None:
    string_chars = 0
   elif char in "[{":
    depth += 1
+   container_stack.append("]" if char == "[" else "}")
    structural_tokens += 1
    if depth > MAX_STDIO_JSON_DEPTH:
     raise ValueError("JSON nesting depth exceeds limit")
   elif char in "]}":
+   if not container_stack or container_stack[-1] != char:
+    raise ValueError("JSON container delimiters do not match")
+   container_stack.pop()
    depth -= 1
    structural_tokens += 1
-   if depth < 0:
-    raise ValueError("JSON structural depth is invalid")
   elif char in ",:":
    structural_tokens += 1
   if structural_tokens > MAX_STDIO_JSON_STRUCTURAL_TOKENS:
    raise ValueError("JSON structural token count exceeds limit")
-
+ if in_string:
+  raise ValueError("JSON string is not terminated")
+ if container_stack:
+  raise ValueError("JSON container is not terminated")
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

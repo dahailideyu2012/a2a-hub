@@ -1404,3 +1404,49 @@ def test_t217_t220_stdio_complexity_limits_reject_line_and_recover(raw_json):
         {"jsonrpc": "2.0", "id": "after-complexity", "result": {}},
     ]
     assert proc.returncode == 0
+
+
+
+# T221–T224 — strict scanner structure validation and per-line recovery.
+
+def test_t221_stdio_scanner_rejects_mismatched_container_types():
+    with pytest.raises(ValueError, match="delimiters do not match"):
+        server._validate_stdio_json_limits('{"items":[1,2}}')
+
+
+@pytest.mark.parametrize("raw_json", ["]", "}", "[]]"])
+def test_t222_stdio_scanner_rejects_unmatched_closing_delimiters(raw_json):
+    with pytest.raises(ValueError, match="delimiters do not match"):
+        server._validate_stdio_json_limits(raw_json)
+
+
+@pytest.mark.parametrize("raw_json", [
+    '"unterminated',
+    '"dangling\\',
+    '{"items":[1,2]',
+])
+def test_t223_stdio_scanner_rejects_unterminated_lexical_state(raw_json):
+    with pytest.raises(ValueError, match="not terminated"):
+        server._validate_stdio_json_limits(raw_json)
+
+
+def test_t224_stdio_scanner_recovers_after_consecutive_malformed_lines():
+    payload = (
+        '{"items":[1,2}}\n'
+        + '"unterminated\n'
+        + '{"items":[1,2]\n'
+        + '{"jsonrpc":"2.0","id":"after-malformed-batch","method":"ping"}\n'
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=15, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        {"jsonrpc": "2.0", "id": "after-malformed-batch", "result": {}},
+    ]
+    assert proc.returncode == 0
