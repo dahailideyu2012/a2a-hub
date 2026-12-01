@@ -1330,7 +1330,7 @@ def test_t215_stdio_rejects_oversized_integer_token_and_recovers():
     assert proc.returncode == 0
 
 
-@pytest.mark.parametrize("raw_value", ['"\\\\ud800"', '{"\\\\ud800":"value"}'])
+@pytest.mark.parametrize("raw_value", ['"\\ud800"', '{"\\ud800":"value"}'])
 def test_t216_stdio_rejects_unpaired_surrogate_strings_and_recovers(raw_value):
     payload = (
         '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"value":'
