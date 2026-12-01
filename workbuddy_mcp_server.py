@@ -944,6 +944,42 @@ def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
   result[key] = value
  return result
 
+def _reject_json_constant(value: str) -> Any:
+ """Reject JavaScript-style NaN/Infinity tokens, which are not valid JSON."""
+ raise ValueError("non-standard JSON numeric constant")
+
+
+def _finite_json_float(value: str) -> float:
+ """Reject exponent-form numbers that overflow to infinity."""
+ parsed = float(value)
+ if not math.isfinite(parsed):
+  raise ValueError("non-finite JSON number")
+ return parsed
+
+
+def _bounded_json_int(value: str) -> int:
+ """Bound integer token size before conversion to avoid oversized numeric input."""
+ digits = value[1:] if value.startswith("-") else value
+ if len(digits) > 128:
+  raise ValueError("JSON integer token exceeds 128 digits")
+ return int(value)
+
+
+def _validate_json_unicode_scalars(value: Any) -> None:
+ """Reject unpaired UTF-16 surrogate code points in decoded JSON strings and keys."""
+ pending = [value]
+ while pending:
+  current = pending.pop()
+  if isinstance(current, str):
+   if any(0xD800 <= ord(char) <= 0xDFFF for char in current):
+    raise ValueError("JSON string contains an unpaired surrogate")
+  elif isinstance(current, dict):
+   pending.extend(current.keys())
+   pending.extend(current.values())
+  elif isinstance(current, list):
+   pending.extend(current)
+
+
 
 def _handle(message: dict[str,Any]) -> None:
  if not isinstance(message, dict):
@@ -1002,8 +1038,15 @@ def main() -> None:
   if not raw.strip():
    continue
   try:
-   message = json.loads(raw, object_pairs_hook=_unique_json_object)
-  except (json.JSONDecodeError, ValueError):
+   message = json.loads(
+    raw,
+    object_pairs_hook=_unique_json_object,
+    parse_constant=_reject_json_constant,
+    parse_float=_finite_json_float,
+    parse_int=_bounded_json_int,
+   )
+   _validate_json_unicode_scalars(message)
+  except (json.JSONDecodeError, ValueError, RecursionError):
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}})
    continue
   if not isinstance(message, dict):
