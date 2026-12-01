@@ -344,3 +344,12 @@ separately authorized and operator-driven.
 - **T219:** Limit structural JSON delimiters (container brackets/braces, commas, and colons) to 100,000 per line to bound highly fragmented documents.
 - **T220:** Limit aggregate raw string-token content to 524,288 characters. The preflight scanner ignores delimiters inside quoted strings and honors escaped quotes/backslashes.
 - These limits apply in addition to the 1,048,576-character line cap. Boundary and recovery tests use local stdio subprocesses only; no network or task claim is involved.
+
+
+## Strict scanner structure validation and recovery (T221–T224)
+
+- **T221:** The stdio preflight scanner tracks the expected closing delimiter for every opened JSON array/object and rejects mismatched container types before JSON decoding.
+- **T222:** Unmatched closing delimiters are rejected as a per-line parse error; the scanner never allows container depth to become negative.
+- **T223:** Unterminated JSON strings, dangling escapes, and unclosed containers are rejected as a per-line parse error before decoder dispatch.
+- **T224:** Consecutive malformed input lines each produce one stable `-32700 Parse error`; scanner state is local to each line and a following valid ping is processed normally.
+- These checks preserve the existing complexity budgets and error envelope. They do not perform network requests, claim tasks, or establish real WorkBuddy Desktop connectivity.
