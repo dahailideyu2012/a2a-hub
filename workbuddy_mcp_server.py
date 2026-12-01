@@ -1123,7 +1123,7 @@ def main() -> None:
   if not raw:
    break
   if len(raw) > MAX_STDIO_LINE_CHARS:
-   while raw and not raw.endswith("\\n"):
+   while raw and not raw.endswith("\n"):
     raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 1)
    _record_stdio_line("oversized")
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
