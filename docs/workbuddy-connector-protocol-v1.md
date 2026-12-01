@@ -328,3 +328,11 @@ separately authorized and operator-driven.
   request. This is a per-line bound, not a total-session quota.
 - These are local protocol-boundary checks. They use no network, do not claim tasks, and do not
   establish real WorkBuddy Desktop connectivity.
+
+## Strict stdio JSON parser hardening (T213–T216)
+
+- **T213:** Reject non-standard `NaN` / `Infinity` constants and exponent-form numbers that overflow to infinity. A malformed line returns JSON-RPC `-32700 Parse error`; the next line remains processable.
+- **T214:** Contain parser recursion exhaustion as a per-line parse error. Deeply nested input must not terminate the stdio process or prevent a following valid request.
+- **T215:** Bound JSON integer tokens to 128 decimal digits before integer conversion. Oversized numeric tokens are rejected as parse errors; ordinary protocol integers remain supported.
+- **T216:** Reject unpaired UTF-16 surrogate code points in decoded JSON string values and object keys. Valid Unicode scalar text remains supported.
+- The checks apply at the stdio JSON parsing boundary before JSON-RPC dispatch. They do not perform network requests or claim tasks.
