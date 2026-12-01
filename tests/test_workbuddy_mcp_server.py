@@ -1267,3 +1267,84 @@ def test_t212_stdio_drains_multi_chunk_oversized_line_without_protocol_desync():
         {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}},
         {"jsonrpc": "2.0", "id": "after-multichunk", "result": {}},
     ]
+
+
+# T213–T216 — strict JSON numeric, nesting, integer-size and Unicode-scalar parsing.
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e400", "-1e400"])
+def test_t213_stdio_rejects_non_finite_json_numbers_and_recovers(number):
+    payload = (
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"value":'
+        + number + '}}\n'
+        + '{"jsonrpc":"2.0","id":"after-number","method":"ping"}\n'
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=10, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        {"jsonrpc": "2.0", "id": "after-number", "result": {}},
+    ]
+    assert proc.returncode == 0
+
+
+def test_t214_stdio_contains_deep_json_recursion_error_and_recovers():
+    nested = "[" * 2000 + "0" + "]" * 2000
+    payload = (
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"nested":'
+        + nested + "}}\n"
+        + '{"jsonrpc":"2.0","id":"after-depth","method":"ping"}\n'
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=10, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        {"jsonrpc": "2.0", "id": "after-depth", "result": {}},
+    ]
+    assert proc.returncode == 0
+
+
+def test_t215_stdio_rejects_oversized_integer_token_and_recovers():
+    payload = (
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"value":'
+        + ("9" * 129) + "}}\n"
+        + '{"jsonrpc":"2.0","id":"after-int","method":"ping"}\n'
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=10, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        {"jsonrpc": "2.0", "id": "after-int", "result": {}},
+    ]
+    assert proc.returncode == 0
+
+
+@pytest.mark.parametrize("raw_value", ['"\\\\ud800"', '{"\\\\ud800":"value"}'])
+def test_t216_stdio_rejects_unpaired_surrogate_strings_and_recovers(raw_value):
+    payload = (
+        '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"value":'
+        + raw_value + "}}\n"
+        + '{"jsonrpc":"2.0","id":"after-surrogate","method":"ping"}\n'
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=10, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        {"jsonrpc": "2.0", "id": "after-surrogate", "result": {}},
+    ]
+    assert proc.returncode == 0
