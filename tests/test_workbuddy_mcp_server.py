@@ -1538,8 +1538,14 @@ def test_t227_stdio_diagnostics_are_read_only_and_count_rejections():
 
 def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_payloads():
     malformed_count = 2048
+    diagnostic_call = json.dumps(
+        {"jsonrpc": "2.0", "id": "flood-diag", "method": "tools/call",
+         "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}}},
+        separators=(",", ":"),
+    )
     payload = ("]\\n" * malformed_count
-               + '{"jsonrpc":"2.0","id":"flood-after","method":"ping"}\\n')
+               + '{"jsonrpc":"2.0","id":"flood-after","method":"ping"}\\n'
+               + diagnostic_call + "\\n")
     proc = subprocess.run(
         [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
         input=payload, capture_output=True, text=True, encoding="utf-8",
@@ -1547,11 +1553,20 @@ def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_pay
     )
     lines = [line for line in proc.stdout.splitlines() if line.strip()]
     assert proc.returncode == 0
-    assert len(lines) == malformed_count + 1
+    assert len(lines) == malformed_count + 2
     replies = [json.loads(line) for line in lines]
     assert all(item == {"jsonrpc": "2.0", "id": None,
                         "error": {"code": -32700, "message": "Parse error"}}
-               for item in replies[:-1])
-    assert replies[-1] == {"jsonrpc": "2.0", "id": "flood-after", "result": {}}
-    assert len(proc.stdout.encode("utf-8")) <= malformed_count * 100 + 256
+               for item in replies[:malformed_count])
+    assert replies[-2] == {"jsonrpc": "2.0", "id": "flood-after", "result": {}}
+    snapshot = json.loads(replies[-1]["result"]["content"][0]["text"])
+    assert snapshot["parse_errors"] == malformed_count
+    assert snapshot["max_consecutive_parse_errors"] == malformed_count
+    assert snapshot["consecutive_parse_errors"] == 0
+    assert set(snapshot) == {
+        "total_lines", "parse_errors", "oversized_lines",
+        "consecutive_parse_errors", "max_consecutive_parse_errors",
+        "scope", "automatic_actions_enabled",
+    }
+    assert len(proc.stdout.encode("utf-8")) <= malformed_count * 100 + 2048
     assert "protocol handler failed" not in proc.stderr
