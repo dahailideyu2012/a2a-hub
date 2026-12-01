@@ -336,3 +336,11 @@ separately authorized and operator-driven.
 - **T215:** Bound JSON integer tokens to 128 decimal digits before integer conversion. Oversized numeric tokens are rejected as parse errors; ordinary protocol integers remain supported.
 - **T216:** Reject unpaired UTF-16 surrogate code points in decoded JSON string values and object keys. Valid Unicode scalar text remains supported.
 - The checks apply at the stdio JSON parsing boundary before JSON-RPC dispatch. They do not perform network requests or claim tasks.
+
+## Bounded stdio JSON parser complexity (T217–T220)
+
+- **T217:** Limit JSON container nesting to 64 levels before decoding. Excessive nesting is rejected as a per-line parse error; the stdio process remains available for the next request.
+- **T218:** Limit an individual raw JSON string token to 262,144 characters.
+- **T219:** Limit structural JSON delimiters (container brackets/braces, commas, and colons) to 100,000 per line to bound highly fragmented documents.
+- **T220:** Limit aggregate raw string-token content to 524,288 characters. The preflight scanner ignores delimiters inside quoted strings and honors escaped quotes/backslashes.
+- These limits apply in addition to the 1,048,576-character line cap. Boundary and recovery tests use local stdio subprocesses only; no network or task claim is involved.
