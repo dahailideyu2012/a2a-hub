@@ -958,7 +958,7 @@ def _validate_stdio_json_limits(raw: str) -> None:
     raise ValueError("JSON strings exceed aggregate character limit")
    if escaped:
     escaped = False
-   elif char == "\\\\":
+   elif char == "\\":
     escaped = True
    elif char == '"':
     in_string = False
