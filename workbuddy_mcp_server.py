@@ -19,7 +19,8 @@ HANDSHAKE_LOCK = threading.Lock()
 RECOVERY_SNAPSHOT_LOCK = threading.Lock()
 LAST_RECOVERY_SNAPSHOT: tuple[tuple[str, str, str], str] | None = None
 STDIO_DIAGNOSTICS_LOCK = threading.Lock()
-STDIO_DIAGNOSTICS = {"total_lines": 0, "parse_errors": 0, "oversized_lines": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0}
+MAX_STDIO_DIAGNOSTIC_COUNTER = (1 << 63) - 1
+STDIO_DIAGNOSTICS = {"total_lines": 0, "parse_errors": 0, "oversized_lines": 0, "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0}
 TOOLS = [
  {"name":"workbuddy_connector_status","description":"与 Hub 完成协议握手并读取连接 presence；online 只表示最近收到认证心跳，不代表 Desktop UI 已启动。","inputSchema":{"type":"object","properties":{},"required":[]}},
  {"name":"workbuddy_heartbeat","description":"向 Hub 发送一次认证心跳。status 可为 idle/busy/degraded；只发送单次心跳，不启动后台轮询。","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["idle","busy","degraded"]},"current_task_id":{"type":"string","minLength":1,"maxLength":128}},"required":["status"]}},
@@ -926,21 +927,38 @@ def tool_result(args: dict[str,Any]) -> dict[str,Any]:
   if not LEASES:
    LEASES_CONFIG_KEY = None
  return _ok(result)
+def _saturating_increment(name: str, amount: int = 1) -> int:
+ """Increment one fixed diagnostic counter without exceeding its 63-bit ceiling."""
+ if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+  raise ValueError("diagnostic increment must be a non-negative integer")
+ current = STDIO_DIAGNOSTICS[name]
+ updated = min(MAX_STDIO_DIAGNOSTIC_COUNTER, current + amount)
+ STDIO_DIAGNOSTICS[name] = updated
+ return updated
+
+
 def _record_stdio_line(outcome: str) -> None:
  """Update fixed-size, process-local counters; never retain request data."""
  with STDIO_DIAGNOSTICS_LOCK:
-  STDIO_DIAGNOSTICS["total_lines"] += 1
+  _saturating_increment("total_lines")
   if outcome == "parse_error":
-   STDIO_DIAGNOSTICS["parse_errors"] += 1
-   STDIO_DIAGNOSTICS["consecutive_parse_errors"] += 1
+   _saturating_increment("parse_errors")
+   current = _saturating_increment("consecutive_parse_errors")
    STDIO_DIAGNOSTICS["max_consecutive_parse_errors"] = max(
-    STDIO_DIAGNOSTICS["max_consecutive_parse_errors"],
-    STDIO_DIAGNOSTICS["consecutive_parse_errors"])
+    STDIO_DIAGNOSTICS["max_consecutive_parse_errors"], current)
   elif outcome == "oversized":
-   STDIO_DIAGNOSTICS["oversized_lines"] += 1
+   _saturating_increment("oversized_lines")
    STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
   else:
    STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
+
+
+def _record_stdio_decode_replacements(raw: str) -> None:
+ """Count UTF-8 bytes preserved by surrogateescape instead of silently replacing."""
+ replacements = sum(1 for char in raw if 0xDC80 <= ord(char) <= 0xDCFF)
+ if replacements:
+  with STDIO_DIAGNOSTICS_LOCK:
+   _saturating_increment("decode_replacements", replacements)
 
 
 def _stdio_diagnostics_snapshot() -> dict[str, Any]:
@@ -1115,13 +1133,16 @@ def _handle(message: dict[str,Any]) -> None:
   _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Method not found"}})
 def main() -> None:
  for stream in (sys.stdin,sys.stdout,sys.stderr):
-  try: stream.reconfigure(encoding="utf-8",errors="replace")
-  except Exception: pass
+  try:
+   stream.reconfigure(encoding="utf-8", errors="surrogateescape" if stream is sys.stdin else "replace")
+  except Exception:
+   pass
  _log("stdio MCP bridge started")
  while True:
   raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 1)
   if not raw:
    break
+  _record_stdio_decode_replacements(raw)
   if len(raw) > MAX_STDIO_LINE_CHARS:
    while raw and not raw.endswith("\n"):
     raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 1)
