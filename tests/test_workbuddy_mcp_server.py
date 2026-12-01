@@ -1235,7 +1235,10 @@ def test_t211_stdio_returns_parse_error_and_invalid_root_response():
 
 
 def test_t212_stdio_rejects_oversized_line_and_recovers_for_next_request():
-    oversized = " " * (server.MAX_STDIO_LINE_CHARS + 1) + "\n"
+    # Pin the protocol's normative boundary; do not derive the fixture from the
+    # implementation constant, or a limit-increase regression would self-mask.
+    assert server.MAX_STDIO_LINE_CHARS == 1_048_576
+    oversized = " " * (1_048_576 + 1) + "\n"
     payload = oversized + json.dumps({"jsonrpc": "2.0", "id": "after-limit", "method": "ping"}) + "\n"
     proc = subprocess.run(
         [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
@@ -1246,4 +1249,21 @@ def test_t212_stdio_rejects_oversized_line_and_recovers_for_next_request():
     assert replies == [
         {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}},
         {"jsonrpc": "2.0", "id": "after-limit", "result": {}},
+    ]
+
+
+def test_t212_stdio_drains_multi_chunk_oversized_line_without_protocol_desync():
+    # More than two read chunks ensures the drain loop, not just a trailing
+    # blank line, is exercised. The next valid request must remain aligned.
+    oversized = " " * (2 * 1_048_576 + 257) + "\n"
+    payload = oversized + json.dumps({"jsonrpc": "2.0", "id": "after-multichunk", "method": "ping"}) + "\n"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=20, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}},
+        {"jsonrpc": "2.0", "id": "after-multichunk", "result": {}},
     ]
