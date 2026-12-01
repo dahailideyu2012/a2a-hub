@@ -18,6 +18,8 @@ HANDSHAKE_CACHE_KEY: tuple[str, str, str] | None = None
 HANDSHAKE_LOCK = threading.Lock()
 RECOVERY_SNAPSHOT_LOCK = threading.Lock()
 LAST_RECOVERY_SNAPSHOT: tuple[tuple[str, str, str], str] | None = None
+STDIO_DIAGNOSTICS_LOCK = threading.Lock()
+STDIO_DIAGNOSTICS = {"total_lines": 0, "parse_errors": 0, "oversized_lines": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0}
 TOOLS = [
  {"name":"workbuddy_connector_status","description":"与 Hub 完成协议握手并读取连接 presence；online 只表示最近收到认证心跳，不代表 Desktop UI 已启动。","inputSchema":{"type":"object","properties":{},"required":[]}},
  {"name":"workbuddy_heartbeat","description":"向 Hub 发送一次认证心跳。status 可为 idle/busy/degraded；只发送单次心跳，不启动后台轮询。","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["idle","busy","degraded"]},"current_task_id":{"type":"string","minLength":1,"maxLength":128}},"required":["status"]}},
@@ -29,7 +31,8 @@ TOOLS = [
  {"name":"workbuddy_start_task","description":"领取任务后、开始执行前调用。lease token 由 MCP 客户端内部保管，不要索取或输出 token。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":128}},"required":["task_id"]}},
  {"name":"workbuddy_renew_task","description":"任务执行时间较长、租约即将到期时续租。仅续当前 MCP 进程领取的任务。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":128}},"required":["task_id"]}},
  {"name":"workbuddy_progress_task","description":"向 Hub 回传任务进度。sequence 必须从 1 开始严格递增；重复提交相同 sequence/message 可安全重放。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":128},"sequence":{"type":"integer","minimum":1},"message":{"type":"string","minLength":1,"maxLength":4000}},"required":["task_id","sequence","message"]}},
- {"name":"workbuddy_submit_result","description":"任务执行结束后回传 completed 或 failed 结果。不要回传凭据、token、cookie 或其他秘密。result_key 可省略，省略时客户端使用 task_id 派生稳定幂等键。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":128},"state":{"type":"string","enum":["completed","failed"]},"output":{"type":"string","maxLength":20000},"result_key":{"type":"string","minLength":8,"maxLength":128}},"required":["task_id","state","output"]}}
+ {"name":"workbuddy_submit_result","description":"任务执行结束后回传 completed 或 failed 结果。不要回传凭据、token、cookie 或其他秘密。result_key 可省略，省略时客户端使用 task_id 派生稳定幂等键。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":128},"state":{"type":"string","enum":["completed","failed"]},"output":{"type":"string","maxLength":20000},"result_key":{"type":"string","minLength":8,"maxLength":128}},"required":["task_id","state","output"]}},
+ {"name":"workbuddy_stdio_diagnostics","description":"只读读取当前 MCP stdio 进程的输入行、解析拒绝和超长帧计数；不执行网络请求、恢复动作或任务操作。","inputSchema":{"type":"object","properties":{},"required":[]}}
 ]
 
 def _write(obj: dict[str, Any]) -> None:
@@ -923,7 +926,36 @@ def tool_result(args: dict[str,Any]) -> dict[str,Any]:
   if not LEASES:
    LEASES_CONFIG_KEY = None
  return _ok(result)
-TOOL_FUNCS={"workbuddy_connector_status":tool_status,"workbuddy_heartbeat":tool_heartbeat,"workbuddy_check_task_cancellation":tool_check_task_cancellation,"workbuddy_connection_check":tool_connection_check,"workbuddy_recovery_diagnostics":tool_recovery_diagnostics,"workbuddy_record_recovery_decision":tool_record_recovery_decision,"workbuddy_claim_task":tool_claim,"workbuddy_start_task":tool_start,"workbuddy_renew_task":tool_renew,"workbuddy_progress_task":tool_progress,"workbuddy_submit_result":tool_result}
+def _record_stdio_line(outcome: str) -> None:
+ """Update fixed-size, process-local counters; never retain request data."""
+ with STDIO_DIAGNOSTICS_LOCK:
+  STDIO_DIAGNOSTICS["total_lines"] += 1
+  if outcome == "parse_error":
+   STDIO_DIAGNOSTICS["parse_errors"] += 1
+   STDIO_DIAGNOSTICS["consecutive_parse_errors"] += 1
+   STDIO_DIAGNOSTICS["max_consecutive_parse_errors"] = max(
+    STDIO_DIAGNOSTICS["max_consecutive_parse_errors"],
+    STDIO_DIAGNOSTICS["consecutive_parse_errors"])
+  elif outcome == "oversized":
+   STDIO_DIAGNOSTICS["oversized_lines"] += 1
+   STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
+  else:
+   STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
+
+
+def _stdio_diagnostics_snapshot() -> dict[str, Any]:
+ with STDIO_DIAGNOSTICS_LOCK:
+  snapshot = dict(STDIO_DIAGNOSTICS)
+ snapshot.update({"scope": "current_process", "automatic_actions_enabled": False})
+ return snapshot
+
+
+def tool_stdio_diagnostics(_args: dict[str,Any]) -> dict[str,Any]:
+ """Return local counters only; this tool has no network or recovery side effects."""
+ return _ok(_stdio_diagnostics_snapshot())
+
+
+TOOL_FUNCS={"workbuddy_stdio_diagnostics":tool_stdio_diagnostics,"workbuddy_connector_status":tool_status,"workbuddy_heartbeat":tool_heartbeat,"workbuddy_check_task_cancellation":tool_check_task_cancellation,"workbuddy_connection_check":tool_connection_check,"workbuddy_recovery_diagnostics":tool_recovery_diagnostics,"workbuddy_record_recovery_decision":tool_record_recovery_decision,"workbuddy_claim_task":tool_claim,"workbuddy_start_task":tool_start,"workbuddy_renew_task":tool_renew,"workbuddy_progress_task":tool_progress,"workbuddy_submit_result":tool_result}
 def call_tool(name: str,args: dict[str,Any]) -> dict[str,Any]:
  fn=TOOL_FUNCS.get(name)
  if fn is None: return _err("未知工具")
@@ -1091,8 +1123,9 @@ def main() -> None:
   if not raw:
    break
   if len(raw) > MAX_STDIO_LINE_CHARS:
-   while raw and not raw.endswith("\n"):
+   while raw and not raw.endswith("\\n"):
     raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 1)
+   _record_stdio_line("oversized")
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
    continue
   if not raw.strip():
@@ -1108,8 +1141,10 @@ def main() -> None:
    )
    _validate_json_unicode_scalars(message)
   except (json.JSONDecodeError, ValueError, RecursionError):
+   _record_stdio_line("parse_error")
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}})
    continue
+  _record_stdio_line("accepted")
   if not isinstance(message, dict):
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
    continue
