@@ -313,3 +313,18 @@ separately authorized and operator-driven.
 - **T207:** Presence age metadata accepts only finite, non-negative numeric values representable within the safe integer range. Oversized integers and non-finite values fail closed with the same stable metadata error rather than leaking conversion exceptions.
 - **T208:** JSON-RPC stdio requests require JSON-RPC 2.0, valid request IDs, object params, and correctly typed tools/call name/arguments. Invalid requests/params receive standard -32600/-32602 errors before tool dispatch; notifications remain silent.
 - These checks validate local connector protocol boundaries with stubbed HTTP only. They do not establish a real WorkBuddy Desktop session or production connectivity.
+
+
+## T209–T212 — bounded and unambiguous MCP stdio JSON-RPC input
+
+- **T209:** Request IDs are restricted to non-null strings or integers. Boolean, fractional,
+  null, array, and object IDs are rejected as invalid requests before dispatch.
+- **T210:** The JSON decoder rejects duplicate object keys at every nesting depth. Ambiguous
+  messages return a JSON-RPC parse error instead of silently applying last-key-wins behavior.
+- **T211:** Malformed JSON returns -32700 Parse error; valid JSON with a non-object top-level
+  value returns -32600 Invalid Request. The process continues to handle subsequent lines.
+- **T212:** Each stdio input line is limited to 1,048,576 characters. Oversized lines are
+  drained through their newline, rejected without parsing, and do not desynchronize the next
+  request. This is a per-line bound, not a total-session quota.
+- These are local protocol-boundary checks. They use no network, do not claim tasks, and do not
+  establish real WorkBuddy Desktop connectivity.

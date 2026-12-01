@@ -933,15 +933,25 @@ def call_tool(name: str,args: dict[str,Any]) -> dict[str,Any]:
  except Exception as exc:
   _log(f"{name} failed: {type(exc).__name__}")
   return _err(f"{type(exc).__name__}: {exc}")
+MAX_STDIO_LINE_CHARS = 1_048_576
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+ """Reject duplicate keys at every JSON object depth instead of silently keeping the last value."""
+ result: dict[str, Any] = {}
+ for key, value in pairs:
+  if key in result:
+   raise ValueError("duplicate JSON object key")
+  result[key] = value
+ return result
+
+
 def _handle(message: dict[str,Any]) -> None:
  if not isinstance(message, dict):
+  _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
   return
  has_id = "id" in message
  request_id = message.get("id")
- valid_id = request_id is None or (
-  not isinstance(request_id, bool)
-  and (isinstance(request_id, (str, int)) or (isinstance(request_id, float) and math.isfinite(request_id)))
- )
+ valid_id = request_id is not None and not isinstance(request_id, bool) and isinstance(request_id, (str, int))
  if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str) or not message.get("method"):
   if has_id:
    _write({"jsonrpc":"2.0","id":request_id if valid_id else None,"error":{"code":-32600,"message":"Invalid Request"}})
@@ -980,13 +990,29 @@ def main() -> None:
   try: stream.reconfigure(encoding="utf-8",errors="replace")
   except Exception: pass
  _log("stdio MCP bridge started")
- for raw in sys.stdin:
-  if not raw.strip(): continue
-  try: message=json.loads(raw)
-  except json.JSONDecodeError: _log("ignored malformed JSON-RPC input"); continue
-  if not isinstance(message,dict): _log("ignored non-object JSON-RPC input"); continue
-  try: _handle(message)
+ while True:
+  raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 1)
+  if not raw:
+   break
+  if len(raw) > MAX_STDIO_LINE_CHARS:
+   while raw and not raw.endswith("\n"):
+    raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 1)
+   _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
+   continue
+  if not raw.strip():
+   continue
+  try:
+   message = json.loads(raw, object_pairs_hook=_unique_json_object)
+  except (json.JSONDecodeError, ValueError):
+   _write({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}})
+   continue
+  if not isinstance(message, dict):
+   _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
+   continue
+  try:
+   _handle(message)
   except Exception as exc:
    _log(f"protocol handler failed: {type(exc).__name__}")
-   if message.get("id") is not None: _write({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32603,"message":"Internal MCP error"}})
+   if "id" in message and message.get("id") is not None:
+    _write({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32603,"message":"Internal MCP error"}})
 if __name__=="__main__": main()

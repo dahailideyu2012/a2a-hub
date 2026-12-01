@@ -1181,8 +1181,69 @@ def test_t206_claim_stops_before_network_if_config_changes_after_handshake(monke
     assert server.LEASES == {}
 
 
-def test_t208_jsonrpc_accepts_finite_numeric_request_ids(monkeypatch):
+def test_t208_jsonrpc_rejects_fractional_numeric_request_ids(monkeypatch):
     writes = []
     monkeypatch.setattr(server, "_write", writes.append)
     server._handle({"jsonrpc": "2.0", "id": 1.5, "method": "ping"})
-    assert writes == [{"jsonrpc": "2.0", "id": 1.5, "result": {}}]
+    assert writes == [{"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}]
+
+
+@pytest.mark.parametrize("request_id", [None, True, 1.5, [], {}])
+def test_t209_jsonrpc_rejects_null_fractional_and_non_scalar_request_ids(monkeypatch, request_id):
+    writes = []
+    monkeypatch.setattr(server, "_write", writes.append)
+    server._handle({"jsonrpc": "2.0", "id": request_id, "method": "ping"})
+    assert writes == [{
+        "jsonrpc": "2.0", "id": None,
+        "error": {"code": -32600, "message": "Invalid Request"},
+    }]
+
+
+def test_t209_jsonrpc_accepts_string_and_integer_request_ids(monkeypatch):
+    writes = []
+    monkeypatch.setattr(server, "_write", writes.append)
+    server._handle({"jsonrpc": "2.0", "id": "req-209", "method": "ping"})
+    server._handle({"jsonrpc": "2.0", "id": 209, "method": "ping"})
+    assert [item["id"] for item in writes] == ["req-209", 209]
+    assert all("result" in item for item in writes)
+
+
+def test_t210_stdio_rejects_duplicate_keys_at_any_object_depth():
+    payload = '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":1,"x":2}}\n'
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=10, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [{
+        "jsonrpc": "2.0", "id": None,
+        "error": {"code": -32700, "message": "Parse error"},
+    }]
+
+
+def test_t211_stdio_returns_parse_error_and_invalid_root_response():
+    payload = '{"jsonrpc":\n[]\n'
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=10, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert [item["error"]["code"] for item in replies] == [-32700, -32600]
+    assert all(item["id"] is None for item in replies)
+
+
+def test_t212_stdio_rejects_oversized_line_and_recovers_for_next_request():
+    oversized = " " * (server.MAX_STDIO_LINE_CHARS + 1) + "\n"
+    payload = oversized + json.dumps({"jsonrpc": "2.0", "id": "after-limit", "method": "ping"}) + "\n"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=15, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}},
+        {"jsonrpc": "2.0", "id": "after-limit", "result": {}},
+    ]
