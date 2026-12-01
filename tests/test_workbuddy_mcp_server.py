@@ -1537,7 +1537,7 @@ def test_t227_stdio_diagnostics_are_read_only_and_count_rejections():
     snapshot = json.loads(replies[2]["result"]["content"][0]["text"])
     assert snapshot == {
         "total_lines": 3, "parse_errors": 2, "oversized_lines": 0,
-        "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 2,
+        "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 2,
         "scope": "current_process", "automatic_actions_enabled": False,
     }
 
@@ -1570,7 +1570,7 @@ def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_pay
     assert snapshot["max_consecutive_parse_errors"] == malformed_count
     assert snapshot["consecutive_parse_errors"] == 0
     assert set(snapshot) == {
-        "total_lines", "parse_errors", "oversized_lines",
+        "total_lines", "parse_errors", "oversized_lines", "decode_replacements",
         "consecutive_parse_errors", "max_consecutive_parse_errors",
         "scope", "automatic_actions_enabled",
     }
@@ -1598,6 +1598,7 @@ def test_t229_stdio_diagnostic_snapshots_are_consistent_during_concurrent_update
 
     def reader():
         start.wait()
+        snapshots.append(server._stdio_diagnostics_snapshot())
         while not done.is_set():
             snap = server._stdio_diagnostics_snapshot()
             assert snap["total_lines"] >= snap["parse_errors"] + snap["oversized_lines"]
@@ -1678,8 +1679,8 @@ def test_t232_invalid_utf8_bytes_are_counted_without_silent_replacement():
         "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}},
     }, separators=(",", ":")).encode("utf-8")
     payload = (
-        b'{"jsonrpc":"2.0","id":"bad-\xff","method":"ping"}\\n'
-        + diagnostic + b"\\n"
+        b'{"jsonrpc":"2.0","id":"bad-\xff","method":"ping"}\n'
+        + diagnostic + b"\n"
     )
     proc = subprocess.run(
         [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
