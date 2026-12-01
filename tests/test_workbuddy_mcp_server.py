@@ -1499,8 +1499,8 @@ def test_t226_stdio_preserves_multibyte_utf8_ids_and_drains_oversized_unicode_fr
         ensure_ascii=False, separators=(",", ":"),
     )
     oversized = '{"jsonrpc":"2.0","id":"超长' + ("界🙂" * (server.MAX_STDIO_LINE_CHARS // 2)) + '"}'
-    payload = (valid + "\\n" + oversized + "\\n"
-               + '{"jsonrpc":"2.0","id":"after-utf8","method":"ping"}\\n').encode("utf-8")
+    payload = (valid + "\n" + oversized + "\n"
+               + '{"jsonrpc":"2.0","id":"after-utf8","method":"ping"}\n').encode("utf-8")
     proc = subprocess.run(
         [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
         input=payload, capture_output=True, timeout=30, cwd=str(ROOT), env=os.environ.copy(),
@@ -1516,9 +1516,9 @@ def test_t226_stdio_preserves_multibyte_utf8_ids_and_drains_oversized_unicode_fr
 
 def test_t227_stdio_diagnostics_are_read_only_and_count_rejections():
     payload = (
-        ']\\n' + '"unterminated\\n'
+        ']\n' + '"unterminated\n'
         + json.dumps({"jsonrpc": "2.0", "id": "diag", "method": "tools/call",
-                      "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}}}) + "\\n"
+                      "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}}}) + "\n"
     )
     proc = subprocess.run(
         [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
@@ -1543,9 +1543,9 @@ def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_pay
          "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}}},
         separators=(",", ":"),
     )
-    payload = ("]\\n" * malformed_count
-               + '{"jsonrpc":"2.0","id":"flood-after","method":"ping"}\\n'
-               + diagnostic_call + "\\n")
+    payload = ("]\n" * malformed_count
+               + '{"jsonrpc":"2.0","id":"flood-after","method":"ping"}\n'
+               + diagnostic_call + "\n")
     proc = subprocess.run(
         [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
         input=payload, capture_output=True, text=True, encoding="utf-8",
