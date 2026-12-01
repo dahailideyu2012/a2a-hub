@@ -1292,7 +1292,7 @@ def test_t213_stdio_rejects_non_finite_json_numbers_and_recovers(number):
 
 
 def test_t214_stdio_contains_deep_json_recursion_error_and_recovers():
-    nested = "[" * 2000 + "0" + "]" * 2000
+    nested = "[" * 10000 + "0" + "]" * 10000
     payload = (
         '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"nested":'
         + nested + "}}\n"
