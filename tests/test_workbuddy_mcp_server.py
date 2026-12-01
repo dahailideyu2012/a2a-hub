@@ -1585,11 +1585,14 @@ def test_t229_stdio_diagnostic_snapshots_are_consistent_during_concurrent_update
     import threading
 
     worker_count = 8
-    iterations = 750
+    # A deliberately short switch interval makes the read/modify/write race
+    # observable when the production diagnostics lock is removed.
+    iterations = 5_000
     start = threading.Barrier(worker_count + 2)
     done = threading.Event()
     read_count = [0]
     last_snapshot = [None]
+    previous_switch_interval = sys.getswitchinterval()
 
     def writer():
         start.wait()
@@ -1609,16 +1612,27 @@ def test_t229_stdio_diagnostic_snapshots_are_consistent_during_concurrent_update
 
     reader_thread = threading.Thread(target=reader)
     writers = [threading.Thread(target=writer) for _ in range(worker_count)]
-    reader_thread.start()
-    for thread in writers:
-        thread.start()
-    start.wait()
-    for thread in writers:
-        thread.join(timeout=10)
-        assert not thread.is_alive()
-    done.set()
-    reader_thread.join(timeout=10)
-    assert not reader_thread.is_alive()
+    try:
+        sys.setswitchinterval(1e-6)
+        reader_thread.start()
+        for thread in writers:
+            thread.start()
+        start.wait()
+        for thread in writers:
+            thread.join(timeout=20)
+            assert not thread.is_alive()
+        done.set()
+        reader_thread.join(timeout=20)
+        assert not reader_thread.is_alive()
+    finally:
+        done.set()
+        sys.setswitchinterval(previous_switch_interval)
+        for thread in writers:
+            if thread.ident is not None:
+                thread.join(timeout=2)
+        if reader_thread.ident is not None:
+            reader_thread.join(timeout=2)
+
     final = server._stdio_diagnostics_snapshot()
     assert final["total_lines"] == worker_count * iterations * 2
     assert final["parse_errors"] == worker_count * iterations
