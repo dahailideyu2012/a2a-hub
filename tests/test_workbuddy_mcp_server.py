@@ -11,6 +11,12 @@ def reset_state(monkeypatch):
  server.HANDSHAKE_READY=False
  server.HANDSHAKE_CACHE_KEY=None
  server.LAST_RECOVERY_SNAPSHOT=None
+ with server.STDIO_DIAGNOSTICS_LOCK:
+  server.STDIO_DIAGNOSTICS.update({
+   "total_lines": 0, "parse_errors": 0, "oversized_lines": 0,
+   "decode_replacements": 0, "consecutive_parse_errors": 0,
+   "max_consecutive_parse_errors": 0,
+  })
  monkeypatch.setenv("A2A_WORKBUDDY_CONNECTOR_ID","workbuddy-personal")
  monkeypatch.setenv("A2A_WORKBUDDY_HUB_URL","https://hub.example.test")
  monkeypatch.setenv("A2A_WORKBUDDY_CONNECTOR_TOKEN","x"*48)
@@ -1570,3 +1576,119 @@ def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_pay
     }
     assert len(proc.stdout.encode("utf-8")) <= malformed_count * 100 + 2048
     assert "protocol handler failed" not in proc.stderr
+
+
+
+# T229–T232 — bounded process-local stdio diagnostics.
+
+def test_t229_stdio_diagnostic_snapshots_are_consistent_during_concurrent_updates():
+    import threading
+
+    worker_count = 8
+    iterations = 750
+    start = threading.Barrier(worker_count + 1)
+    done = threading.Event()
+    snapshots = []
+
+    def writer():
+        start.wait()
+        for _ in range(iterations):
+            server._record_stdio_line("parse_error")
+            server._record_stdio_line("accepted")
+
+    def reader():
+        start.wait()
+        while not done.is_set():
+            snap = server._stdio_diagnostics_snapshot()
+            assert snap["total_lines"] >= snap["parse_errors"] + snap["oversized_lines"]
+            assert snap["max_consecutive_parse_errors"] >= snap["consecutive_parse_errors"]
+            assert snap["max_consecutive_parse_errors"] <= snap["parse_errors"]
+            snapshots.append(snap)
+
+    reader_thread = threading.Thread(target=reader)
+    writers = [threading.Thread(target=writer) for _ in range(worker_count)]
+    reader_thread.start()
+    for thread in writers:
+        thread.start()
+    start.wait()
+    for thread in writers:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    done.set()
+    reader_thread.join(timeout=10)
+    assert not reader_thread.is_alive()
+    final = server._stdio_diagnostics_snapshot()
+    assert final["total_lines"] == worker_count * iterations * 2
+    assert final["parse_errors"] == worker_count * iterations
+    assert final["consecutive_parse_errors"] <= final["max_consecutive_parse_errors"]
+    assert snapshots
+
+
+def test_t230_stdio_diagnostic_counters_saturate_at_signed_63_bit_maximum():
+    maximum = server.MAX_STDIO_DIAGNOSTIC_COUNTER
+    with server.STDIO_DIAGNOSTICS_LOCK:
+        server.STDIO_DIAGNOSTICS.update({
+            "total_lines": maximum - 1,
+            "parse_errors": maximum - 1,
+            "oversized_lines": maximum - 1,
+            "decode_replacements": maximum - 1,
+            "consecutive_parse_errors": maximum - 1,
+            "max_consecutive_parse_errors": maximum - 1,
+        })
+        server._saturating_increment("decode_replacements", 9)
+    server._record_stdio_line("parse_error")
+    snap = server._stdio_diagnostics_snapshot()
+    assert snap["total_lines"] == maximum
+    assert snap["parse_errors"] == maximum
+    assert snap["consecutive_parse_errors"] == maximum
+    assert snap["max_consecutive_parse_errors"] == maximum
+    with server.STDIO_DIAGNOSTICS_LOCK:
+        server._saturating_increment("oversized_lines", 10)
+    assert server._stdio_diagnostics_snapshot()["oversized_lines"] == maximum
+    with pytest.raises(ValueError):
+        server._saturating_increment("total_lines", -1)
+
+
+def test_t231_stdio_diagnostic_updates_retain_constant_memory():
+    import gc
+    import tracemalloc
+
+    gc.collect()
+    tracemalloc.start()
+    try:
+        for index in range(100_000):
+            server._record_stdio_line("parse_error" if index % 2 else "accepted")
+        gc.collect()
+        current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert current < 16 * 1024
+    assert peak < 64 * 1024
+    snapshot = server._stdio_diagnostics_snapshot()
+    assert set(snapshot) == {
+        "total_lines", "parse_errors", "oversized_lines", "decode_replacements",
+        "consecutive_parse_errors", "max_consecutive_parse_errors",
+        "scope", "automatic_actions_enabled",
+    }
+
+
+def test_t232_invalid_utf8_bytes_are_counted_without_silent_replacement():
+    diagnostic = json.dumps({
+        "jsonrpc": "2.0", "id": "encoding-diag", "method": "tools/call",
+        "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}},
+    }, separators=(",", ":")).encode("utf-8")
+    payload = (
+        b'{"jsonrpc":"2.0","id":"bad-\xff","method":"ping"}\\n'
+        + diagnostic + b"\\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, timeout=15, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    assert proc.returncode == 0
+    replies = [json.loads(line) for line in proc.stdout.decode("utf-8", errors="strict").splitlines() if line.strip()]
+    assert replies[0]["error"]["code"] == -32700
+    snapshot = json.loads(replies[1]["result"]["content"][0]["text"])
+    assert snapshot["decode_replacements"] == 1
+    assert snapshot["parse_errors"] == 1
+    assert snapshot["total_lines"] == 2
