@@ -1348,3 +1348,59 @@ def test_t216_stdio_rejects_unpaired_surrogate_strings_and_recovers(raw_value):
         {"jsonrpc": "2.0", "id": "after-surrogate", "result": {}},
     ]
     assert proc.returncode == 0
+
+
+# T217–T220 — bounded JSON parser complexity and scanner correctness.
+
+def test_t217_stdio_json_nesting_limit_has_exact_boundary():
+    server._validate_stdio_json_limits("[" * 64 + "0" + "]" * 64)
+    with pytest.raises(ValueError, match="nesting depth"):
+        server._validate_stdio_json_limits("[" * 65 + "0" + "]" * 65)
+
+
+def test_t218_stdio_json_string_limit_has_exact_boundary():
+    server._validate_stdio_json_limits('"' + ("a" * 262_144) + '"')
+    with pytest.raises(ValueError, match="string exceeds"):
+        server._validate_stdio_json_limits('"' + ("a" * 262_145) + '"')
+
+
+def test_t219_stdio_json_structural_token_limit_has_exact_boundary():
+    # Two brackets plus 99,998 commas equals the 100,000-token budget.
+    server._validate_stdio_json_limits("[" + ("," * 99_998) + "]")
+    with pytest.raises(ValueError, match="structural token count"):
+        server._validate_stdio_json_limits("[" + ("," * 99_999) + "]")
+
+
+def test_t220_stdio_json_aggregate_string_budget_and_escaped_delimiters():
+    # Quotes, escaped backslashes, braces and commas inside strings are not
+    # structural tokens and must not alter nesting accounting.
+    server._validate_stdio_json_limits(r'{"value":"quote: \\" ] } , and slash \\\\ ok"}')
+    aggregate_at_limit = '["' + ("a" * 200_000) + '","' + ("b" * 200_000) + '","' + ("c" * 124_288) + '"]'
+    server._validate_stdio_json_limits(aggregate_at_limit)
+    aggregate_over = '["' + ("a" * 200_000) + '","' + ("b" * 200_000) + '","' + ("c" * 124_289) + '"]'
+    with pytest.raises(ValueError, match="aggregate character limit"):
+        server._validate_stdio_json_limits(aggregate_over)
+
+
+@pytest.mark.parametrize("raw_json", [
+    '{"value":' + ('[' * 65) + '0' + (']' * 65) + '}',
+    '{"value":"' + ('x' * 262_145) + '"}',
+    '[' + (',' * 99_999) + ']',
+    '["' + ('a' * 200_000) + '","' + ('b' * 200_000) + '","' + ('c' * 124_289) + '"]',
+])
+def test_t217_t220_stdio_complexity_limits_reject_line_and_recover(raw_json):
+    payload = (
+        raw_json + "\n"
+        + '{"jsonrpc":"2.0","id":"after-complexity","method":"ping"}\n'
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=15, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        {"jsonrpc": "2.0", "id": "after-complexity", "result": {}},
+    ]
+    assert proc.returncode == 0
