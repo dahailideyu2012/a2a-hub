@@ -1586,7 +1586,7 @@ def test_t229_stdio_diagnostic_snapshots_are_consistent_during_concurrent_update
 
     worker_count = 8
     iterations = 750
-    start = threading.Barrier(worker_count + 1)
+    start = threading.Barrier(worker_count + 2)
     done = threading.Event()
     read_count = [0]
     last_snapshot = [None]
