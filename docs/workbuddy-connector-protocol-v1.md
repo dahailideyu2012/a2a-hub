@@ -353,3 +353,22 @@ separately authorized and operator-driven.
 - **T223:** Unterminated JSON strings, dangling escapes, and unclosed containers are rejected as a per-line parse error before decoder dispatch.
 - **T224:** Consecutive malformed input lines each produce one stable `-32700 Parse error`; scanner state is local to each line and a following valid ping is processed normally.
 - These checks preserve the existing complexity budgets and error envelope. They do not perform network requests, claim tasks, or establish real WorkBuddy Desktop connectivity.
+
+
+## T225–T228 — stdio decoder agreement, UTF-8 framing, and bounded rejection
+
+- **T225:** The preflight scanner is checked against the strict JSON decoder over an exhaustive short structural alphabet and a valid Unicode/numeric corpus. Any scanner rejection must also be rejected by the strict decoder; the scanner remains a resource preflight, not a replacement JSON grammar parser.
+- **T226:** Multibyte UTF-8 request IDs survive text-stream buffer boundaries without replacement or corruption. Oversized Unicode frames are drained as one frame and the following valid request remains synchronized.
+- **T227:** A local read-only `workbuddy_stdio_diagnostics` tool exposes fixed-size process-local counters for total lines, parse errors, oversized frames, current/max consecutive parse errors. It performs no network request and explicitly reports that automatic actions are disabled.
+- **T228:** A 2,048-line malformed-input flood produces exactly one fixed-size parse-error response per line, retains no request payload history, stays within a linear response-byte budget, and continues to process a valid ping.
+- These counters are process-local diagnostics only; they do not trigger recovery, retry, heartbeat, or task operations and do not claim production/WorkBuddy Desktop observability.
+
+
+
+## T229–T232 — bounded and observable stdio diagnostics
+
+- **T229:** Diagnostic snapshots copy the fixed counter set while holding the same lock used by writers. Concurrent updates and reads must preserve counter invariants and return internally consistent snapshots.
+- **T230:** Every monotonic diagnostic counter uses saturating arithmetic with a signed 63-bit maximum; counters never wrap negative or lose monotonicity after long process lifetimes.
+- **T231:** Diagnostic updates retain no per-line or per-request history. A tracemalloc regression test exercises 100,000 updates and enforces a bounded peak/current allocation budget.
+- **T232:** stdin uses UTF-8 `surrogateescape` so malformed input bytes remain distinguishable from a legitimate U+FFFD character. The process-local `decode_replacements` counter records the number of invalid UTF-8 bytes observed; malformed requests still fail closed and no raw input is retained.
+- These counters remain process-local diagnostics only. They do not initiate network requests, retries, recovery, heartbeat, task claims, or background work, and do not represent Hub/production telemetry.
