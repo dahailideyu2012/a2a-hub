@@ -934,6 +934,55 @@ def call_tool(name: str,args: dict[str,Any]) -> dict[str,Any]:
   _log(f"{name} failed: {type(exc).__name__}")
   return _err(f"{type(exc).__name__}: {exc}")
 MAX_STDIO_LINE_CHARS = 1_048_576
+MAX_STDIO_JSON_DEPTH = 64
+MAX_STDIO_JSON_STRING_CHARS = 262_144
+MAX_STDIO_JSON_TOTAL_STRING_CHARS = 524_288
+MAX_STDIO_JSON_STRUCTURAL_TOKENS = 100_000
+
+
+def _validate_stdio_json_limits(raw: str) -> None:
+ """Bound JSON parser work before decoding an otherwise size-bounded line."""
+ in_string = False
+ escaped = False
+ string_chars = 0
+ total_string_chars = 0
+ depth = 0
+ structural_tokens = 0
+ for char in raw:
+  if in_string:
+   string_chars += 1
+   total_string_chars += 1
+   if string_chars > MAX_STDIO_JSON_STRING_CHARS:
+    raise ValueError("JSON string exceeds character limit")
+   if total_string_chars > MAX_STDIO_JSON_TOTAL_STRING_CHARS:
+    raise ValueError("JSON strings exceed aggregate character limit")
+   if escaped:
+    escaped = False
+   elif char == "\\\\":
+    escaped = True
+   elif char == '"':
+    in_string = False
+    string_chars = 0
+   continue
+  if char == '"':
+   in_string = True
+   string_chars = 0
+  elif char in "[{":
+   depth += 1
+   structural_tokens += 1
+   if depth > MAX_STDIO_JSON_DEPTH:
+    raise ValueError("JSON nesting depth exceeds limit")
+  elif char in "]}":
+   depth -= 1
+   structural_tokens += 1
+   if depth < 0:
+    raise ValueError("JSON structural depth is invalid")
+  elif char in ",:":
+   structural_tokens += 1
+  if structural_tokens > MAX_STDIO_JSON_STRUCTURAL_TOKENS:
+   raise ValueError("JSON structural token count exceeds limit")
+
+
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
  """Reject duplicate keys at every JSON object depth instead of silently keeping the last value."""
@@ -1038,6 +1087,7 @@ def main() -> None:
   if not raw.strip():
    continue
   try:
+   _validate_stdio_json_limits(raw)
    message = json.loads(
     raw,
     object_pairs_hook=_unique_json_object,
