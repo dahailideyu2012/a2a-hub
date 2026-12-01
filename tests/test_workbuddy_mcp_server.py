@@ -1450,3 +1450,123 @@ def test_t224_stdio_scanner_recovers_after_consecutive_malformed_lines():
         {"jsonrpc": "2.0", "id": "after-malformed-batch", "result": {}},
     ]
     assert proc.returncode == 0
+
+
+# T225–T228: scanner/decoder agreement, UTF-8 framing, diagnostics, and bounded rejects.
+
+def _strict_stdlib_decode_for_t225(raw_json):
+    value = json.loads(
+        raw_json,
+        object_pairs_hook=server._unique_json_object,
+        parse_constant=server._reject_json_constant,
+        parse_float=server._finite_json_float,
+        parse_int=server._bounded_json_int,
+    )
+    server._validate_json_unicode_scalars(value)
+    return value
+
+
+def test_t225_scanner_rejections_are_always_rejected_by_strict_decoder():
+    from itertools import product
+
+    alphabet = '[]{}:,"\\\\01atf nul'
+    checked = 0
+    for length in range(5):
+        for chars in product(alphabet, repeat=length):
+            raw_json = ''.join(chars)
+            try:
+                server._validate_stdio_json_limits(raw_json)
+            except ValueError:
+                with pytest.raises((json.JSONDecodeError, ValueError, RecursionError)):
+                    _strict_stdlib_decode_for_t225(raw_json)
+            checked += 1
+    assert checked > 10_000
+
+    valid_corpus = [
+        '{}', '[]', '{"a":[1,2,{"b":"quoted"}]}',
+        '{"unicode":"中文🙂","number":1.25,"bool":true,"nil":null}',
+        '[true,false,null,-12,0,3.5]',
+    ]
+    for raw_json in valid_corpus:
+        server._validate_stdio_json_limits(raw_json)
+        _strict_stdlib_decode_for_t225(raw_json)
+
+
+def test_t226_stdio_preserves_multibyte_utf8_ids_and_drains_oversized_unicode_frame():
+    large_id = "界🙂" * 30_000
+    valid = json.dumps(
+        {"jsonrpc": "2.0", "id": large_id, "method": "ping"},
+        ensure_ascii=False, separators=(",", ":"),
+    )
+    oversized = '{"jsonrpc":"2.0","id":"超长' + ("界🙂" * (server.MAX_STDIO_LINE_CHARS // 2)) + '"}'
+    payload = (valid + "\n" + oversized + "\n"
+               + '{"jsonrpc":"2.0","id":"after-utf8","method":"ping"}\n').encode("utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, timeout=30, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    assert proc.returncode == 0
+    stdout = proc.stdout.decode("utf-8", errors="strict")
+    replies = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    assert replies[0] == {"jsonrpc": "2.0", "id": large_id, "result": {}}
+    assert replies[1] == {"jsonrpc": "2.0", "id": None,
+                         "error": {"code": -32600, "message": "Invalid Request"}}
+    assert replies[2] == {"jsonrpc": "2.0", "id": "after-utf8", "result": {}}
+
+
+def test_t227_stdio_diagnostics_are_read_only_and_count_rejections():
+    payload = (
+        ']\n' + '"unterminated\n'
+        + json.dumps({"jsonrpc": "2.0", "id": "diag", "method": "tools/call",
+                      "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}}}) + "\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=15, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert proc.returncode == 0
+    assert [item["error"]["code"] for item in replies[:2]] == [-32700, -32700]
+    snapshot = json.loads(replies[2]["result"]["content"][0]["text"])
+    assert snapshot == {
+        "total_lines": 3, "parse_errors": 2, "oversized_lines": 0,
+        "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 2,
+        "scope": "current_process", "automatic_actions_enabled": False,
+    }
+
+
+def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_payloads():
+    malformed_count = 2048
+    diagnostic_call = json.dumps(
+        {"jsonrpc": "2.0", "id": "flood-diag", "method": "tools/call",
+         "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}}},
+        separators=(",", ":"),
+    )
+    payload = ("]\n" * malformed_count
+               + '{"jsonrpc":"2.0","id":"flood-after","method":"ping"}\n'
+               + diagnostic_call + "\n")
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8",
+        timeout=20, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    assert proc.returncode == 0
+    assert len(lines) == malformed_count + 2
+    replies = [json.loads(line) for line in lines]
+    assert all(item == {"jsonrpc": "2.0", "id": None,
+                        "error": {"code": -32700, "message": "Parse error"}}
+               for item in replies[:malformed_count])
+    assert replies[-2] == {"jsonrpc": "2.0", "id": "flood-after", "result": {}}
+    snapshot = json.loads(replies[-1]["result"]["content"][0]["text"])
+    assert snapshot["parse_errors"] == malformed_count
+    assert snapshot["max_consecutive_parse_errors"] == malformed_count
+    assert snapshot["consecutive_parse_errors"] == 0
+    assert set(snapshot) == {
+        "total_lines", "parse_errors", "oversized_lines",
+        "consecutive_parse_errors", "max_consecutive_parse_errors",
+        "scope", "automatic_actions_enabled",
+    }
+    assert len(proc.stdout.encode("utf-8")) <= malformed_count * 100 + 2048
+    assert "protocol handler failed" not in proc.stderr
