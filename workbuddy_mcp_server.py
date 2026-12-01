@@ -950,19 +950,24 @@ def _validate_stdio_json_limits(raw: str) -> None:
  structural_tokens = 0
  for char in raw:
   if in_string:
-   string_chars += 1
-   total_string_chars += 1
-   if string_chars > MAX_STDIO_JSON_STRING_CHARS:
-    raise ValueError("JSON string exceeds character limit")
-   if total_string_chars > MAX_STDIO_JSON_TOTAL_STRING_CHARS:
-    raise ValueError("JSON strings exceed aggregate character limit")
    if escaped:
+    string_chars += 1
+    total_string_chars += 1
     escaped = False
    elif char == "\\":
+    string_chars += 1
+    total_string_chars += 1
     escaped = True
    elif char == '"':
     in_string = False
     string_chars = 0
+   else:
+    string_chars += 1
+    total_string_chars += 1
+   if string_chars > MAX_STDIO_JSON_STRING_CHARS:
+    raise ValueError("JSON string exceeds character limit")
+   if total_string_chars > MAX_STDIO_JSON_TOTAL_STRING_CHARS:
+    raise ValueError("JSON strings exceed aggregate character limit")
    continue
   if char == '"':
    in_string = True
