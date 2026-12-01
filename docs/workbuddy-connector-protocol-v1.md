@@ -353,3 +353,12 @@ separately authorized and operator-driven.
 - **T223:** Unterminated JSON strings, dangling escapes, and unclosed containers are rejected as a per-line parse error before decoder dispatch.
 - **T224:** Consecutive malformed input lines each produce one stable `-32700 Parse error`; scanner state is local to each line and a following valid ping is processed normally.
 - These checks preserve the existing complexity budgets and error envelope. They do not perform network requests, claim tasks, or establish real WorkBuddy Desktop connectivity.
+
+
+## T225–T228 — stdio decoder agreement, UTF-8 framing, and bounded rejection
+
+- **T225:** The preflight scanner is checked against the strict JSON decoder over an exhaustive short structural alphabet and a valid Unicode/numeric corpus. Any scanner rejection must also be rejected by the strict decoder; the scanner remains a resource preflight, not a replacement JSON grammar parser.
+- **T226:** Multibyte UTF-8 request IDs survive text-stream buffer boundaries without replacement or corruption. Oversized Unicode frames are drained as one frame and the following valid request remains synchronized.
+- **T227:** A local read-only `workbuddy_stdio_diagnostics` tool exposes fixed-size process-local counters for total lines, parse errors, oversized frames, current/max consecutive parse errors. It performs no network request and explicitly reports that automatic actions are disabled.
+- **T228:** A 2,048-line malformed-input flood produces exactly one fixed-size parse-error response per line, retains no request payload history, stays within a linear response-byte budget, and continues to process a valid ping.
+- These counters are process-local diagnostics only; they do not trigger recovery, retry, heartbeat, or task operations and do not claim production/WorkBuddy Desktop observability.
