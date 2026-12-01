@@ -1588,7 +1588,8 @@ def test_t229_stdio_diagnostic_snapshots_are_consistent_during_concurrent_update
     iterations = 750
     start = threading.Barrier(worker_count + 1)
     done = threading.Event()
-    snapshots = []
+    read_count = [0]
+    last_snapshot = [None]
 
     def writer():
         start.wait()
@@ -1598,13 +1599,13 @@ def test_t229_stdio_diagnostic_snapshots_are_consistent_during_concurrent_update
 
     def reader():
         start.wait()
-        snapshots.append(server._stdio_diagnostics_snapshot())
         while not done.is_set():
             snap = server._stdio_diagnostics_snapshot()
             assert snap["total_lines"] >= snap["parse_errors"] + snap["oversized_lines"]
             assert snap["max_consecutive_parse_errors"] >= snap["consecutive_parse_errors"]
             assert snap["max_consecutive_parse_errors"] <= snap["parse_errors"]
-            snapshots.append(snap)
+            last_snapshot[0] = snap
+            read_count[0] += 1
 
     reader_thread = threading.Thread(target=reader)
     writers = [threading.Thread(target=writer) for _ in range(worker_count)]
@@ -1622,7 +1623,8 @@ def test_t229_stdio_diagnostic_snapshots_are_consistent_during_concurrent_update
     assert final["total_lines"] == worker_count * iterations * 2
     assert final["parse_errors"] == worker_count * iterations
     assert final["consecutive_parse_errors"] <= final["max_consecutive_parse_errors"]
-    assert snapshots
+    assert read_count[0] > 0
+    assert last_snapshot[0] is not None
 
 
 def test_t230_stdio_diagnostic_counters_saturate_at_signed_63_bit_maximum():
