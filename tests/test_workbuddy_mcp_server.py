@@ -1374,7 +1374,7 @@ def test_t219_stdio_json_structural_token_limit_has_exact_boundary():
 def test_t220_stdio_json_aggregate_string_budget_and_escaped_delimiters():
     # Quotes, escaped backslashes, braces and commas inside strings are not
     # structural tokens and must not alter nesting accounting.
-    server._validate_stdio_json_limits(r'{"value":"quote: \\" ] } , and slash \\\\ ok"}')
+    server._validate_stdio_json_limits(r'{"value":"quote: \" ] } , and slash \\ ok"}')
     aggregate_at_limit = '["' + ("a" * 200_000) + '","' + ("b" * 200_000) + '","' + ("c" * 124_288) + '"]'
     server._validate_stdio_json_limits(aggregate_at_limit)
     aggregate_over = '["' + ("a" * 200_000) + '","' + ("b" * 200_000) + '","' + ("c" * 124_289) + '"]'
