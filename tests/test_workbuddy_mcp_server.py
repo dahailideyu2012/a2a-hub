@@ -1904,13 +1904,18 @@ def test_t243_stdio_oversized_crlf_drain_counts_one_physical_line_end_to_end():
         "method": "tools/call",
         "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}},
     }) + "\n"
+    # Pass raw bytes so Windows text-mode newline translation cannot turn CRLF into CRCRLF.
     proc = subprocess.run(
         [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
-        input=oversized + following + diagnostic,
-        capture_output=True, text=True, encoding="utf-8", timeout=20,
+        input=(oversized + following + diagnostic).encode("utf-8"),
+        capture_output=True, text=False, timeout=20,
         cwd=str(ROOT), env=os.environ.copy(),
     )
-    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    replies = [
+        json.loads(line)
+        for line in proc.stdout.decode("utf-8").splitlines()
+        if line.strip()
+    ]
     assert proc.returncode == 0
     assert replies[0] == {
         "jsonrpc": "2.0", "id": None,
