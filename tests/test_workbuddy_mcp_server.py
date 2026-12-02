@@ -17,7 +17,7 @@ def reset_state(monkeypatch):
    "parse_errors": 0, "oversized_lines": 0,
    "decode_replacements": 0, "consecutive_parse_errors": 0,
    "max_consecutive_parse_errors": 0,
-   "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0,
+   "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0, "input_errors": 0,
   })
  monkeypatch.setenv("A2A_WORKBUDDY_CONNECTOR_ID","workbuddy-personal")
  monkeypatch.setenv("A2A_WORKBUDDY_HUB_URL","https://hub.example.test")
@@ -1576,7 +1576,7 @@ def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_pay
     assert set(snapshot) == {
         "total_lines", "blank_lines", "unterminated_lines", "parse_errors", "oversized_lines", "decode_replacements",
         "consecutive_parse_errors", "max_consecutive_parse_errors",
-        "invalid_requests", "notifications", "unknown_methods", "tool_errors",
+        "invalid_requests", "notifications", "unknown_methods", "tool_errors", "input_errors",
         "scope", "automatic_actions_enabled",
     }
     assert len(proc.stdout.encode("utf-8")) <= malformed_count * 100 + 2048
@@ -1690,7 +1690,7 @@ def test_t231_stdio_diagnostic_updates_retain_constant_memory():
     assert set(snapshot) == {
         "total_lines", "blank_lines", "unterminated_lines", "parse_errors", "oversized_lines", "decode_replacements",
         "consecutive_parse_errors", "max_consecutive_parse_errors",
-        "invalid_requests", "notifications", "unknown_methods", "tool_errors",
+        "invalid_requests", "notifications", "unknown_methods", "tool_errors", "input_errors",
         "scope", "automatic_actions_enabled",
     }
 
@@ -1951,3 +1951,124 @@ def test_t244_main_classifies_oversized_eof_as_unterminated(monkeypatch):
         "jsonrpc": "2.0", "id": None,
         "error": {"code": -32600, "message": "Invalid Request"},
     }]
+
+
+# T245–T248 — diagnostics lifecycle, snapshot isolation, input failure boundaries and bounded state.
+
+def test_t245_stdio_diagnostics_reset_starts_a_new_process_epoch(monkeypatch):
+    import io
+
+    server._record_stdio_line("parse_error")
+    server._record_stdio_event("input_errors")
+    monkeypatch.setattr(server.sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(server.sys, "stdout", io.StringIO())
+    monkeypatch.setattr(server.sys, "stderr", io.StringIO())
+
+    server.main()
+
+    snapshot = server._stdio_diagnostics_snapshot()
+    assert snapshot["total_lines"] == 0
+    assert snapshot["parse_errors"] == 0
+    assert snapshot["input_errors"] == 0
+    assert snapshot["scope"] == "current_process"
+
+
+def test_t246_stdio_diagnostic_snapshots_are_detached_and_schema_stable():
+    server._record_stdio_line("parse_error")
+    first = server._stdio_diagnostics_snapshot()
+    expected_keys = set(server.STDIO_DIAGNOSTIC_COUNTERS) | {
+        "scope", "automatic_actions_enabled",
+    }
+    assert set(first) == expected_keys
+    first["parse_errors"] = -1
+    first["input_errors"] = -1
+
+    second = server._stdio_diagnostics_snapshot()
+    assert second["parse_errors"] == 1
+    assert second["input_errors"] == 0
+    assert set(second) == expected_keys
+    assert second["automatic_actions_enabled"] is False
+
+
+def test_t247_stdio_initial_read_failure_is_counted_and_contained(monkeypatch):
+    import io
+
+    class BrokenInput:
+        def reconfigure(self, **_kwargs):
+            pass
+
+        def readline(self, _limit):
+            raise OSError("sensitive stream detail must not be logged")
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    monkeypatch.setattr(server.sys, "stdin", BrokenInput())
+    monkeypatch.setattr(server.sys, "stdout", stdout)
+    monkeypatch.setattr(server.sys, "stderr", stderr)
+
+    server.main()
+
+    snapshot = server._stdio_diagnostics_snapshot()
+    assert snapshot["input_errors"] == 1
+    assert snapshot["total_lines"] == 0
+    assert stdout.getvalue() == ""
+    assert "OSError" in stderr.getvalue()
+    assert "sensitive stream detail" not in stderr.getvalue()
+
+
+def test_t247_stdio_oversized_drain_read_failure_counts_unterminated_once(monkeypatch):
+    import io
+
+    class BrokenAfterOversizedChunk:
+        def __init__(self):
+            self.calls = 0
+
+        def reconfigure(self, **_kwargs):
+            pass
+
+        def readline(self, _limit):
+            self.calls += 1
+            if self.calls == 1:
+                return "x" * (server.MAX_STDIO_LINE_CHARS + 2)
+            raise OSError("private read failure")
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    monkeypatch.setattr(server.sys, "stdin", BrokenAfterOversizedChunk())
+    monkeypatch.setattr(server.sys, "stdout", stdout)
+    monkeypatch.setattr(server.sys, "stderr", stderr)
+
+    server.main()
+
+    snapshot = server._stdio_diagnostics_snapshot()
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines() if line.strip()]
+    assert snapshot["input_errors"] == 1
+    assert snapshot["total_lines"] == 1
+    assert snapshot["oversized_lines"] == 1
+    assert snapshot["unterminated_lines"] == 1
+    assert len(replies) == 1
+    assert replies[0]["error"]["code"] == -32600
+    assert "private read failure" not in stderr.getvalue()
+
+
+def test_t248_stdio_input_error_counter_memory_remains_constant():
+    import gc
+    import tracemalloc
+
+    gc.collect()
+    tracemalloc.start()
+    try:
+        for _ in range(100_000):
+            server._record_stdio_event("input_errors")
+        gc.collect()
+        current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert current < 16 * 1024
+    assert peak < 64 * 1024
+    snapshot = server._stdio_diagnostics_snapshot()
+    assert snapshot["input_errors"] == 100_000
+    assert set(snapshot) == set(server.STDIO_DIAGNOSTIC_COUNTERS) | {
+        "scope", "automatic_actions_enabled",
+    }
