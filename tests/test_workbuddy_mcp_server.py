@@ -16,6 +16,7 @@ def reset_state(monkeypatch):
    "total_lines": 0, "parse_errors": 0, "oversized_lines": 0,
    "decode_replacements": 0, "consecutive_parse_errors": 0,
    "max_consecutive_parse_errors": 0,
+   "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0,
   })
  monkeypatch.setenv("A2A_WORKBUDDY_CONNECTOR_ID","workbuddy-personal")
  monkeypatch.setenv("A2A_WORKBUDDY_HUB_URL","https://hub.example.test")
@@ -1709,3 +1710,42 @@ def test_t232_invalid_utf8_bytes_are_counted_without_silent_replacement():
     assert snapshot["decode_replacements"] == 1
     assert snapshot["parse_errors"] == 1
     assert snapshot["total_lines"] == 2
+
+
+def test_t233_t236_stdio_protocol_outcome_counters_are_observable_without_payload_retention():
+    payload = "\\n".join([
+        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json.dumps({"jsonrpc": "1.0", "id": 1, "method": "ping"}),
+        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "unknown/method"}),
+        json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "missing_tool", "arguments": {}}}),
+        json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}}}),
+        "",
+    ])
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")], input=payload,
+        capture_output=True, text=True, encoding="utf-8", timeout=10,
+        cwd=str(ROOT), env=os.environ.copy(),
+    )
+    assert proc.returncode == 0
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert [item["id"] for item in replies] == [1, 2, 3, 4]
+    assert replies[0]["error"]["code"] == -32600
+    assert replies[1]["error"]["code"] == -32601
+    assert replies[2]["result"]["isError"] is True
+    counters = replies[3]["result"]["content"][0]["text"]
+    snapshot = json.loads(counters)
+    assert snapshot["invalid_requests"] == 1
+    assert snapshot["notifications"] == 1
+    assert snapshot["unknown_methods"] == 1
+    assert snapshot["tool_errors"] == 1
+    assert snapshot["automatic_actions_enabled"] is False
+    assert "missing_tool" not in proc.stdout
+
+
+@pytest.mark.parametrize("counter", ["invalid_requests", "notifications", "unknown_methods", "tool_errors"])
+def test_t233_t236_protocol_outcome_counters_saturate(counter):
+    with server.STDIO_DIAGNOSTICS_LOCK:
+        server.STDIO_DIAGNOSTICS[counter] = server.MAX_STDIO_DIAGNOSTIC_COUNTER - 1
+    server._record_stdio_event(counter)
+    server._record_stdio_event(counter)
+    assert server._stdio_diagnostics_snapshot()[counter] == server.MAX_STDIO_DIAGNOSTIC_COUNTER

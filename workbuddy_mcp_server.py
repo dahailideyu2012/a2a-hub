@@ -20,7 +20,7 @@ RECOVERY_SNAPSHOT_LOCK = threading.Lock()
 LAST_RECOVERY_SNAPSHOT: tuple[tuple[str, str, str], str] | None = None
 STDIO_DIAGNOSTICS_LOCK = threading.Lock()
 MAX_STDIO_DIAGNOSTIC_COUNTER = (1 << 63) - 1
-STDIO_DIAGNOSTICS = {"total_lines": 0, "parse_errors": 0, "oversized_lines": 0, "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0}
+STDIO_DIAGNOSTICS = {"total_lines": 0, "parse_errors": 0, "oversized_lines": 0, "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0, "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0}
 TOOLS = [
  {"name":"workbuddy_connector_status","description":"与 Hub 完成协议握手并读取连接 presence；online 只表示最近收到认证心跳，不代表 Desktop UI 已启动。","inputSchema":{"type":"object","properties":{},"required":[]}},
  {"name":"workbuddy_heartbeat","description":"向 Hub 发送一次认证心跳。status 可为 idle/busy/degraded；只发送单次心跳，不启动后台轮询。","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["idle","busy","degraded"]},"current_task_id":{"type":"string","minLength":1,"maxLength":128}},"required":["status"]}},
@@ -953,6 +953,14 @@ def _record_stdio_line(outcome: str) -> None:
    STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
 
 
+def _record_stdio_event(name: str) -> None:
+ """Increment one allowlisted protocol outcome counter without retaining request data."""
+ if name not in {"invalid_requests", "notifications", "unknown_methods", "tool_errors"}:
+  raise ValueError("unknown stdio diagnostic event")
+ with STDIO_DIAGNOSTICS_LOCK:
+  _saturating_increment(name)
+
+
 def _record_stdio_decode_replacements(raw: str) -> None:
  """Count UTF-8 bytes preserved by surrogateescape instead of silently replacing."""
  replacements = sum(1 for char in raw if 0xDC80 <= ord(char) <= 0xDCFF)
@@ -1093,28 +1101,34 @@ def _validate_json_unicode_scalars(value: Any) -> None:
 
 def _handle(message: dict[str,Any]) -> None:
  if not isinstance(message, dict):
+  _record_stdio_event("invalid_requests")
   _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
   return
  has_id = "id" in message
  request_id = message.get("id")
  valid_id = request_id is not None and not isinstance(request_id, bool) and isinstance(request_id, (str, int))
  if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str) or not message.get("method"):
+  _record_stdio_event("invalid_requests")
   if has_id:
    _write({"jsonrpc":"2.0","id":request_id if valid_id else None,"error":{"code":-32600,"message":"Invalid Request"}})
   return
  if has_id and not valid_id:
+  _record_stdio_event("invalid_requests")
   _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
   return
  if not has_id:
+  _record_stdio_event("notifications")
   return
  method = message["method"]
  params = message.get("params", {})
  if not isinstance(params, dict):
+  _record_stdio_event("invalid_requests")
   _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32602,"message":"Invalid params"}})
   return
  if method == "initialize":
   requested = params.get("protocolVersion", PROTOCOL_VERSION)
   if not isinstance(requested, str):
+   _record_stdio_event("invalid_requests")
    _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32602,"message":"Invalid params"}})
    return
   _write({"jsonrpc":"2.0","id":request_id,"result":{"protocolVersion":requested if requested in SUPPORTED else PROTOCOL_VERSION,"capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"a2a-hub-workbuddy-pull","version":"1.0.0"},"instructions":"连接故障时先调用 workbuddy_recovery_diagnostics 只读查看诊断；仅在用户明确选择后调用 workbuddy_record_recovery_decision 记录 acknowledged/deferred/dismissed。该回执不执行恢复动作。任务处理仍须由用户明确要求后才调用 workbuddy_claim_task；随后 start，长任务应在子步骤之间调用 workbuddy_check_task_cancellation 检查取消信号，should_stop=true 时立即停止且不再提交 progress/result；模型可用 progress/renew 更新状态，最后 submit_result。不要后台轮询。"}})
@@ -1124,12 +1138,17 @@ def _handle(message: dict[str,Any]) -> None:
   name = params.get("name")
   arguments = params.get("arguments", {})
   if not isinstance(name, str) or not name or not isinstance(arguments, dict):
+   _record_stdio_event("invalid_requests")
    _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32602,"message":"Invalid params"}})
    return
-  _write({"jsonrpc":"2.0","id":request_id,"result":call_tool(name, arguments)})
+  tool_result = call_tool(name, arguments)
+  if tool_result.get("isError") is True:
+   _record_stdio_event("tool_errors")
+  _write({"jsonrpc":"2.0","id":request_id,"result":tool_result})
  elif method == "ping":
   _write({"jsonrpc":"2.0","id":request_id,"result":{}})
  else:
+  _record_stdio_event("unknown_methods")
   _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Method not found"}})
 def main() -> None:
  for stream in (sys.stdin,sys.stdout,sys.stderr):
@@ -1169,6 +1188,7 @@ def main() -> None:
    continue
   _record_stdio_line("accepted")
   if not isinstance(message, dict):
+   _record_stdio_event("invalid_requests")
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
    continue
   try:
