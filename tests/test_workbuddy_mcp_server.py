@@ -1897,7 +1897,7 @@ def test_t244_oversized_unterminated_frame_counts_both_conditions_and_resets_err
 
 def test_t243_stdio_oversized_crlf_drain_counts_one_physical_line_end_to_end():
     request = json.dumps({"jsonrpc": "2.0", "id": "over-limit", "method": "ping"}, separators=(",", ":"))
-    oversized = request + (" " * (server.MAX_STDIO_LINE_CHARS + 1 - len(request))) + "\r\n"
+    oversized = request + (" " * (server.MAX_STDIO_LINE_CHARS + 8 - len(request))) + "\r\n"
     following = json.dumps({"jsonrpc": "2.0", "id": "after-over-limit", "method": "ping"}) + "\n"
     diagnostic = json.dumps({
         "jsonrpc": "2.0", "id": "stdio-diagnostics",
