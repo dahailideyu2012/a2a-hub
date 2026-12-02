@@ -372,3 +372,12 @@ separately authorized and operator-driven.
 - **T231:** Diagnostic updates retain no per-line or per-request history. A tracemalloc regression test exercises 100,000 updates and enforces a bounded peak/current allocation budget.
 - **T232:** stdin uses UTF-8 `surrogateescape` so malformed input bytes remain distinguishable from a legitimate U+FFFD character. The process-local `decode_replacements` counter records the number of invalid UTF-8 bytes observed; malformed requests still fail closed and no raw input is retained.
 - These counters remain process-local diagnostics only. They do not initiate network requests, retries, recovery, heartbeat, task claims, or background work, and do not represent Hub/production telemetry.
+
+
+## T233–T236 — bounded stdio protocol outcome diagnostics
+
+- **T233:** Count structurally invalid JSON-RPC request envelopes and invalid params in a fixed process-local counter; do not retain request IDs, payloads, or error text.
+- **T234:** Count valid JSON-RPC notifications that are intentionally handled without a response. Notifications remain silent on the wire.
+- **T235:** Count unknown JSON-RPC methods while preserving the standard `-32601 Method not found` response.
+- **T236:** Count MCP tool-call failures (including unknown tool names) without changing tool error envelopes or exposing tool arguments. All four counters use the existing diagnostics lock and saturating 63-bit increment helper.
+- The counters are read-only, fixed-size, process-local observability. They do not trigger network requests, retries, recovery, heartbeat, claims, or background work; subprocess tests use local synthetic protocol messages only.
