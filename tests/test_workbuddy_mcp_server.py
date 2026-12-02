@@ -1859,7 +1859,7 @@ def test_t242_t243_stdio_accepts_exact_maximum_content_with_lf_or_crlf(terminato
 
 def test_t243_stdio_rejects_one_character_over_limit_and_recovers_after_crlf():
     request = json.dumps({"jsonrpc": "2.0", "id": "over-limit", "method": "ping"}, separators=(",", ":"))
-    oversized = request + (" " * (server.MAX_STDIO_LINE_CHARS + 1 - len(request))) + "\r\n"
+    oversized = request + (" " * (server.MAX_STDIO_LINE_CHARS + 8 - len(request))) + "\r\n"
     following = json.dumps({"jsonrpc": "2.0", "id": "after-over-limit", "method": "ping"}) + "\n"
     proc = subprocess.run(
         [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
@@ -1927,6 +1927,7 @@ def test_t243_stdio_oversized_crlf_drain_counts_one_physical_line_end_to_end():
     assert snapshot["blank_lines"] == 0
     assert snapshot["oversized_lines"] == 1
     assert snapshot["unterminated_lines"] == 0
+    assert snapshot["parse_errors"] == 0
 
 
 def test_t244_main_classifies_oversized_eof_as_unterminated(monkeypatch):
