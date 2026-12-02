@@ -1539,6 +1539,7 @@ def test_t227_stdio_diagnostics_are_read_only_and_count_rejections():
     assert snapshot == {
         "total_lines": 3, "parse_errors": 2, "oversized_lines": 0,
         "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 2,
+        "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0,
         "scope": "current_process", "automatic_actions_enabled": False,
     }
 
@@ -1573,6 +1574,7 @@ def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_pay
     assert set(snapshot) == {
         "total_lines", "parse_errors", "oversized_lines", "decode_replacements",
         "consecutive_parse_errors", "max_consecutive_parse_errors",
+        "invalid_requests", "notifications", "unknown_methods", "tool_errors",
         "scope", "automatic_actions_enabled",
     }
     assert len(proc.stdout.encode("utf-8")) <= malformed_count * 100 + 2048
@@ -1686,6 +1688,7 @@ def test_t231_stdio_diagnostic_updates_retain_constant_memory():
     assert set(snapshot) == {
         "total_lines", "parse_errors", "oversized_lines", "decode_replacements",
         "consecutive_parse_errors", "max_consecutive_parse_errors",
+        "invalid_requests", "notifications", "unknown_methods", "tool_errors",
         "scope", "automatic_actions_enabled",
     }
 
@@ -1713,7 +1716,7 @@ def test_t232_invalid_utf8_bytes_are_counted_without_silent_replacement():
 
 
 def test_t233_t236_stdio_protocol_outcome_counters_are_observable_without_payload_retention():
-    payload = "\\n".join([
+    payload = "\n".join([
         json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
         json.dumps({"jsonrpc": "1.0", "id": 1, "method": "ping"}),
         json.dumps({"jsonrpc": "2.0", "id": 2, "method": "unknown/method"}),
