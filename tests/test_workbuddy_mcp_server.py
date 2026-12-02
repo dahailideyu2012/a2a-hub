@@ -1892,3 +1892,56 @@ def test_t244_oversized_unterminated_frame_counts_both_conditions_and_resets_err
     final = server._stdio_diagnostics_snapshot()
     assert final["unterminated_lines"] == maximum
     assert final["oversized_lines"] == maximum
+
+
+
+def test_t243_stdio_oversized_crlf_drain_counts_one_physical_line_end_to_end():
+    request = json.dumps({"jsonrpc": "2.0", "id": "over-limit", "method": "ping"}, separators=(",", ":"))
+    oversized = request + (" " * (server.MAX_STDIO_LINE_CHARS + 1 - len(request))) + "\r\n"
+    following = json.dumps({"jsonrpc": "2.0", "id": "after-over-limit", "method": "ping"}) + "\n"
+    diagnostic = json.dumps({
+        "jsonrpc": "2.0", "id": "stdio-diagnostics",
+        "method": "tools/call",
+        "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}},
+    }) + "\n"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=oversized + following + diagnostic,
+        capture_output=True, text=True, encoding="utf-8", timeout=20,
+        cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert proc.returncode == 0
+    assert replies[0] == {
+        "jsonrpc": "2.0", "id": None,
+        "error": {"code": -32600, "message": "Invalid Request"},
+    }
+    assert replies[1] == {"jsonrpc": "2.0", "id": "after-over-limit", "result": {}}
+    snapshot = json.loads(replies[2]["result"]["content"][0]["text"])
+    assert snapshot["total_lines"] == 3
+    assert snapshot["blank_lines"] == 0
+    assert snapshot["oversized_lines"] == 1
+    assert snapshot["unterminated_lines"] == 0
+
+
+def test_t244_main_classifies_oversized_eof_as_unterminated(monkeypatch):
+    import io
+
+    stdin = io.StringIO("x" * (server.MAX_STDIO_LINE_CHARS + 1))
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    monkeypatch.setattr(server.sys, "stdin", stdin)
+    monkeypatch.setattr(server.sys, "stdout", stdout)
+    monkeypatch.setattr(server.sys, "stderr", stderr)
+
+    server.main()
+
+    snapshot = server._stdio_diagnostics_snapshot()
+    assert snapshot["total_lines"] == 1
+    assert snapshot["oversized_lines"] == 1
+    assert snapshot["unterminated_lines"] == 1
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines() if line.strip()]
+    assert replies == [{
+        "jsonrpc": "2.0", "id": None,
+        "error": {"code": -32600, "message": "Invalid Request"},
+    }]
