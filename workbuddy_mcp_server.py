@@ -20,7 +20,8 @@ RECOVERY_SNAPSHOT_LOCK = threading.Lock()
 LAST_RECOVERY_SNAPSHOT: tuple[tuple[str, str, str], str] | None = None
 STDIO_DIAGNOSTICS_LOCK = threading.Lock()
 MAX_STDIO_DIAGNOSTIC_COUNTER = (1 << 63) - 1
-STDIO_DIAGNOSTICS = {"total_lines": 0, "blank_lines": 0, "unterminated_lines": 0, "parse_errors": 0, "oversized_lines": 0, "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0, "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0}
+STDIO_DIAGNOSTICS = {"total_lines": 0, "blank_lines": 0, "unterminated_lines": 0, "parse_errors": 0, "oversized_lines": 0, "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0, "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0, "input_errors": 0}
+STDIO_DIAGNOSTIC_COUNTERS = tuple(STDIO_DIAGNOSTICS)
 TOOLS = [
  {"name":"workbuddy_connector_status","description":"与 Hub 完成协议握手并读取连接 presence；online 只表示最近收到认证心跳，不代表 Desktop UI 已启动。","inputSchema":{"type":"object","properties":{},"required":[]}},
  {"name":"workbuddy_heartbeat","description":"向 Hub 发送一次认证心跳。status 可为 idle/busy/degraded；只发送单次心跳，不启动后台轮询。","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["idle","busy","degraded"]},"current_task_id":{"type":"string","minLength":1,"maxLength":128}},"required":["status"]}},
@@ -33,7 +34,7 @@ TOOLS = [
  {"name":"workbuddy_renew_task","description":"任务执行时间较长、租约即将到期时续租。仅续当前 MCP 进程领取的任务。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":128}},"required":["task_id"]}},
  {"name":"workbuddy_progress_task","description":"向 Hub 回传任务进度。sequence 必须从 1 开始严格递增；重复提交相同 sequence/message 可安全重放。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":128},"sequence":{"type":"integer","minimum":1},"message":{"type":"string","minLength":1,"maxLength":4000}},"required":["task_id","sequence","message"]}},
  {"name":"workbuddy_submit_result","description":"任务执行结束后回传 completed 或 failed 结果。不要回传凭据、token、cookie 或其他秘密。result_key 可省略，省略时客户端使用 task_id 派生稳定幂等键。","inputSchema":{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":128},"state":{"type":"string","enum":["completed","failed"]},"output":{"type":"string","maxLength":20000},"result_key":{"type":"string","minLength":8,"maxLength":128}},"required":["task_id","state","output"]}},
- {"name":"workbuddy_stdio_diagnostics","description":"只读读取当前 MCP stdio 进程的输入行、解析拒绝和超长帧计数；不执行网络请求、恢复动作或任务操作。","inputSchema":{"type":"object","properties":{},"required":[]}}
+ {"name":"workbuddy_stdio_diagnostics","description":"只读读取当前 MCP stdio 进程的输入行、解析拒绝、超长帧及输入流异常计数；不执行网络请求、恢复动作或任务操作。","inputSchema":{"type":"object","properties":{},"required":[]}}
 ]
 
 def _write(obj: dict[str, Any]) -> None:
@@ -962,7 +963,7 @@ def _record_stdio_line(outcome: str) -> None:
 
 def _record_stdio_event(name: str) -> None:
  """Increment one allowlisted protocol outcome counter without retaining request data."""
- if name not in {"invalid_requests", "notifications", "unknown_methods", "tool_errors"}:
+ if name not in {"invalid_requests", "notifications", "unknown_methods", "tool_errors", "input_errors"}:
   raise ValueError("unknown stdio diagnostic event")
  with STDIO_DIAGNOSTICS_LOCK:
   _saturating_increment(name)
@@ -976,9 +977,17 @@ def _record_stdio_decode_replacements(raw: str) -> None:
    _saturating_increment("decode_replacements", replacements)
 
 
-def _stdio_diagnostics_snapshot() -> dict[str, Any]:
+def _reset_stdio_diagnostics() -> None:
+ """Start a fresh process-local diagnostics epoch without retaining prior state."""
  with STDIO_DIAGNOSTICS_LOCK:
-  snapshot = dict(STDIO_DIAGNOSTICS)
+  for name in STDIO_DIAGNOSTIC_COUNTERS:
+   STDIO_DIAGNOSTICS[name] = 0
+
+
+def _stdio_diagnostics_snapshot() -> dict[str, Any]:
+ """Copy the complete fixed counter schema atomically; callers own the returned dict."""
+ with STDIO_DIAGNOSTICS_LOCK:
+  snapshot = {name: STDIO_DIAGNOSTICS[name] for name in STDIO_DIAGNOSTIC_COUNTERS}
  snapshot.update({"scope": "current_process", "automatic_actions_enabled": False})
  return snapshot
 
@@ -1166,7 +1175,18 @@ def _handle(message: dict[str,Any]) -> None:
  else:
   _record_stdio_event("unknown_methods")
   _write({"jsonrpc":"2.0","id":request_id,"error":{"code":-32601,"message":"Method not found"}})
+def _read_stdio_line(stream: Any, limit: int) -> str | None:
+ """Read one bounded chunk; record and contain input-stream failures without leaking details."""
+ try:
+  return stream.readline(limit)
+ except (OSError, ValueError) as exc:
+  _record_stdio_event("input_errors")
+  _log(f"stdio input failed: {type(exc).__name__}")
+  return None
+
+
 def main() -> None:
+ _reset_stdio_diagnostics()
  for stream in (sys.stdin,sys.stdout,sys.stderr):
   try:
    stream.reconfigure(encoding="utf-8", errors="surrogateescape" if stream is sys.stdin else "replace")
@@ -1174,18 +1194,24 @@ def main() -> None:
    pass
  _log("stdio MCP bridge started")
  while True:
-  raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 2)
-  if not raw:
+  raw = _read_stdio_line(sys.stdin, MAX_STDIO_LINE_CHARS + 2)
+  if raw is None or not raw:
    break
   _record_stdio_decode_replacements(raw)
   content_length, _ = _stdio_line_content_length(raw)
   if content_length > MAX_STDIO_LINE_CHARS:
+   drain_failed = False
    while raw and not raw.endswith("\n"):
-    raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 2)
+    raw = _read_stdio_line(sys.stdin, MAX_STDIO_LINE_CHARS + 2)
+    if raw is None:
+     drain_failed = True
+     break
     if raw:
      _record_stdio_decode_replacements(raw)
-   _record_stdio_line("oversized" if raw.endswith("\n") else "oversized_unterminated")
+   _record_stdio_line("oversized" if raw and raw.endswith("\n") else "oversized_unterminated")
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
+   if drain_failed:
+    break
    continue
   if not raw.strip():
    _record_stdio_line("blank")
