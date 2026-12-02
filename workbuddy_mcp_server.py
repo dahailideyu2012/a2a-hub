@@ -1200,14 +1200,18 @@ def main() -> None:
   _record_stdio_decode_replacements(raw)
   content_length, _ = _stdio_line_content_length(raw)
   if content_length > MAX_STDIO_LINE_CHARS:
+   drain_failed = False
    while raw and not raw.endswith("\n"):
     raw = _read_stdio_line(sys.stdin, MAX_STDIO_LINE_CHARS + 2)
     if raw is None:
+     drain_failed = True
      break
     if raw:
      _record_stdio_decode_replacements(raw)
    _record_stdio_line("oversized" if raw and raw.endswith("\n") else "oversized_unterminated")
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
+   if drain_failed:
+    break
    continue
   if not raw.strip():
    _record_stdio_line("blank")
