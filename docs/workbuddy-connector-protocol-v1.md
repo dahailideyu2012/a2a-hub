@@ -381,3 +381,12 @@ separately authorized and operator-driven.
 - **T235:** Count unknown JSON-RPC methods while preserving the standard `-32601 Method not found` response.
 - **T236:** Count MCP tool-call failures (including unknown tool names) without changing tool error envelopes or exposing tool arguments. All four counters use the existing diagnostics lock and saturating 63-bit increment helper.
 - The counters are read-only, fixed-size, process-local observability. They do not trigger network requests, retries, recovery, heartbeat, claims, or background work; subprocess tests use local synthetic protocol messages only.
+
+
+## T237–T240 — complete stdio frame accounting and newline enforcement
+
+- **T237:** Count every physical stdin line, including empty and whitespace-only lines, in the fixed-size process-local diagnostics. Blank frames increment `blank_lines`, remain silent on stdout, and reset the consecutive parse-error streak.
+- **T238:** Enforce the MCP stdio newline delimiter. A final non-empty JSON value that reaches EOF without a terminating LF is rejected as one `-32700 Parse error`; it is never dispatched as a request.
+- **T239:** Expose a saturating `unterminated_lines` counter and include unterminated frames in `parse_errors` and consecutive-error accounting. No frame contents or IDs are retained.
+- **T240:** Cover LF/CRLF, blank frames, EOF without LF, exact response count, clean process exit, and diagnostic counter saturation in deterministic local tests.
+- These changes affect only local stdio framing and diagnostics. They perform no network request, handshake, heartbeat, recovery, claim, or task operation; they do not establish real WorkBuddy Desktop connectivity.

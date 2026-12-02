@@ -20,7 +20,7 @@ RECOVERY_SNAPSHOT_LOCK = threading.Lock()
 LAST_RECOVERY_SNAPSHOT: tuple[tuple[str, str, str], str] | None = None
 STDIO_DIAGNOSTICS_LOCK = threading.Lock()
 MAX_STDIO_DIAGNOSTIC_COUNTER = (1 << 63) - 1
-STDIO_DIAGNOSTICS = {"total_lines": 0, "parse_errors": 0, "oversized_lines": 0, "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0, "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0}
+STDIO_DIAGNOSTICS = {"total_lines": 0, "blank_lines": 0, "unterminated_lines": 0, "parse_errors": 0, "oversized_lines": 0, "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 0, "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0}
 TOOLS = [
  {"name":"workbuddy_connector_status","description":"与 Hub 完成协议握手并读取连接 presence；online 只表示最近收到认证心跳，不代表 Desktop UI 已启动。","inputSchema":{"type":"object","properties":{},"required":[]}},
  {"name":"workbuddy_heartbeat","description":"向 Hub 发送一次认证心跳。status 可为 idle/busy/degraded；只发送单次心跳，不启动后台轮询。","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["idle","busy","degraded"]},"current_task_id":{"type":"string","minLength":1,"maxLength":128}},"required":["status"]}},
@@ -938,16 +938,21 @@ def _saturating_increment(name: str, amount: int = 1) -> int:
 
 
 def _record_stdio_line(outcome: str) -> None:
- """Update fixed-size, process-local counters; never retain request data."""
+ """Update fixed-size counters for every physical input line; never retain request data."""
  with STDIO_DIAGNOSTICS_LOCK:
   _saturating_increment("total_lines")
-  if outcome == "parse_error":
+  if outcome in {"parse_error", "unterminated"}:
    _saturating_increment("parse_errors")
+   if outcome == "unterminated":
+    _saturating_increment("unterminated_lines")
    current = _saturating_increment("consecutive_parse_errors")
    STDIO_DIAGNOSTICS["max_consecutive_parse_errors"] = max(
     STDIO_DIAGNOSTICS["max_consecutive_parse_errors"], current)
   elif outcome == "oversized":
    _saturating_increment("oversized_lines")
+   STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
+  elif outcome == "blank":
+   _saturating_increment("blank_lines")
    STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
   else:
    STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
@@ -1171,6 +1176,13 @@ def main() -> None:
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
    continue
   if not raw.strip():
+   _record_stdio_line("blank")
+   continue
+  # MCP stdio is newline-delimited: a valid JSON value without its frame
+  # terminator is not a complete message and must never be dispatched.
+  if not raw.endswith("\n"):
+   _record_stdio_line("unterminated")
+   _write({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}})
    continue
   try:
    _validate_stdio_json_limits(raw)
