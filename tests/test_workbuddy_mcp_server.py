@@ -1831,3 +1831,64 @@ def test_t240_stdio_crlf_blank_and_unterminated_eof_frames_keep_wire_framing():
         {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
     ]
     assert b"protocol handler failed" not in proc.stderr
+
+
+# T241–T244 — exact stdio line-size boundaries and oversized EOF accounting.
+
+def test_t241_stdio_line_content_length_excludes_lf_and_crlf_terminators():
+    assert server._stdio_line_content_length("x" * server.MAX_STDIO_LINE_CHARS + "\n") == (server.MAX_STDIO_LINE_CHARS, True)
+    assert server._stdio_line_content_length("x" * server.MAX_STDIO_LINE_CHARS + "\r\n") == (server.MAX_STDIO_LINE_CHARS, True)
+    assert server._stdio_line_content_length("x" * server.MAX_STDIO_LINE_CHARS) == (server.MAX_STDIO_LINE_CHARS, False)
+    assert server._stdio_line_content_length("x" * (server.MAX_STDIO_LINE_CHARS + 1) + "\n") == (server.MAX_STDIO_LINE_CHARS + 1, True)
+
+
+@pytest.mark.parametrize("terminator", ["\n", "\r\n"])
+def test_t242_t243_stdio_accepts_exact_maximum_content_with_lf_or_crlf(terminator):
+    request = json.dumps({"jsonrpc": "2.0", "id": "exact-limit", "method": "ping"}, separators=(",", ":"))
+    assert len(request) < server.MAX_STDIO_LINE_CHARS
+    payload = request + (" " * (server.MAX_STDIO_LINE_CHARS - len(request))) + terminator
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=payload, capture_output=True, text=True, encoding="utf-8", timeout=20,
+        cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert proc.returncode == 0
+    assert replies == [{"jsonrpc": "2.0", "id": "exact-limit", "result": {}}]
+
+
+def test_t243_stdio_rejects_one_character_over_limit_and_recovers_after_crlf():
+    request = json.dumps({"jsonrpc": "2.0", "id": "over-limit", "method": "ping"}, separators=(",", ":"))
+    oversized = request + (" " * (server.MAX_STDIO_LINE_CHARS + 1 - len(request))) + "\r\n"
+    following = json.dumps({"jsonrpc": "2.0", "id": "after-over-limit", "method": "ping"}) + "\n"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=oversized + following, capture_output=True, text=True, encoding="utf-8", timeout=20,
+        cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert proc.returncode == 0
+    assert replies == [
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}},
+        {"jsonrpc": "2.0", "id": "after-over-limit", "result": {}},
+    ]
+
+
+def test_t244_oversized_unterminated_frame_counts_both_conditions_and_resets_error_streak():
+    server._record_stdio_line("parse_error")
+    server._record_stdio_line("oversized_unterminated")
+    snapshot = server._stdio_diagnostics_snapshot()
+    assert snapshot["total_lines"] == 2
+    assert snapshot["parse_errors"] == 1
+    assert snapshot["oversized_lines"] == 1
+    assert snapshot["unterminated_lines"] == 1
+    assert snapshot["consecutive_parse_errors"] == 0
+    assert snapshot["max_consecutive_parse_errors"] == 1
+    maximum = server.MAX_STDIO_DIAGNOSTIC_COUNTER
+    with server.STDIO_DIAGNOSTICS_LOCK:
+        server.STDIO_DIAGNOSTICS["unterminated_lines"] = maximum - 1
+        server.STDIO_DIAGNOSTICS["oversized_lines"] = maximum - 1
+    server._record_stdio_line("oversized_unterminated")
+    final = server._stdio_diagnostics_snapshot()
+    assert final["unterminated_lines"] == maximum
+    assert final["oversized_lines"] == maximum

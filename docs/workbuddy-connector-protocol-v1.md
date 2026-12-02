@@ -390,3 +390,12 @@ separately authorized and operator-driven.
 - **T239:** Expose a saturating `unterminated_lines` counter and include unterminated frames in `parse_errors` and consecutive-error accounting. No frame contents or IDs are retained.
 - **T240:** Cover LF/CRLF, blank frames, EOF without LF, exact response count, clean process exit, and diagnostic counter saturation in deterministic local tests.
 - These changes affect only local stdio framing and diagnostics. They perform no network request, handshake, heartbeat, recovery, claim, or task operation; they do not establish real WorkBuddy Desktop connectivity.
+
+
+## T241–T244 — exact stdio line-size boundaries and EOF accounting
+
+- **T241:** Define the 1,048,576-character limit over frame content, excluding the LF or CRLF delimiter; expose a deterministic helper for boundary classification.
+- **T242:** Accept a frame whose content is exactly at the limit when terminated by LF.
+- **T243:** Apply the same exact content boundary to CRLF, reject one character over the limit, drain the complete oversized frame, and process the following frame without desynchronization.
+- **T244:** When an oversized frame reaches EOF without LF, count it as both oversized and unterminated while incrementing the physical-line total only once; preserve saturating counters and reset the consecutive parse-error streak.
+- These are local framing and process-local diagnostics changes only; no network, heartbeat, recovery, task claim, or Desktop integration is added.

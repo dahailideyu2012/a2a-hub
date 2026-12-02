@@ -948,8 +948,10 @@ def _record_stdio_line(outcome: str) -> None:
    current = _saturating_increment("consecutive_parse_errors")
    STDIO_DIAGNOSTICS["max_consecutive_parse_errors"] = max(
     STDIO_DIAGNOSTICS["max_consecutive_parse_errors"], current)
-  elif outcome == "oversized":
+  elif outcome in {"oversized", "oversized_unterminated"}:
    _saturating_increment("oversized_lines")
+   if outcome == "oversized_unterminated":
+    _saturating_increment("unterminated_lines")
    STDIO_DIAGNOSTICS["consecutive_parse_errors"] = 0
   elif outcome == "blank":
    _saturating_increment("blank_lines")
@@ -1001,6 +1003,15 @@ MAX_STDIO_JSON_DEPTH = 64
 MAX_STDIO_JSON_STRING_CHARS = 262_144
 MAX_STDIO_JSON_TOTAL_STRING_CHARS = 524_288
 MAX_STDIO_JSON_STRUCTURAL_TOKENS = 100_000
+
+
+def _stdio_line_content_length(raw: str) -> tuple[int, bool]:
+ """Return frame content length excluding LF/CRLF and whether LF terminated it."""
+ terminated = raw.endswith("\n")
+ content = raw[:-1] if terminated else raw
+ if terminated and content.endswith("\r"):
+  content = content[:-1]
+ return len(content), terminated
 
 
 def _validate_stdio_json_limits(raw: str) -> None:
@@ -1163,16 +1174,17 @@ def main() -> None:
    pass
  _log("stdio MCP bridge started")
  while True:
-  raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 1)
+  raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 2)
   if not raw:
    break
   _record_stdio_decode_replacements(raw)
-  if len(raw) > MAX_STDIO_LINE_CHARS:
+  content_length, _ = _stdio_line_content_length(raw)
+  if content_length > MAX_STDIO_LINE_CHARS:
    while raw and not raw.endswith("\n"):
-    raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 1)
+    raw = sys.stdin.readline(MAX_STDIO_LINE_CHARS + 2)
     if raw:
      _record_stdio_decode_replacements(raw)
-   _record_stdio_line("oversized")
+   _record_stdio_line("oversized" if raw.endswith("\n") else "oversized_unterminated")
    _write({"jsonrpc":"2.0","id":None,"error":{"code":-32600,"message":"Invalid Request"}})
    continue
   if not raw.strip():
