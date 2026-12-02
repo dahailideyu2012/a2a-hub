@@ -13,7 +13,8 @@ def reset_state(monkeypatch):
  server.LAST_RECOVERY_SNAPSHOT=None
  with server.STDIO_DIAGNOSTICS_LOCK:
   server.STDIO_DIAGNOSTICS.update({
-   "total_lines": 0, "parse_errors": 0, "oversized_lines": 0,
+   "total_lines": 0, "blank_lines": 0, "unterminated_lines": 0,
+   "parse_errors": 0, "oversized_lines": 0,
    "decode_replacements": 0, "consecutive_parse_errors": 0,
    "max_consecutive_parse_errors": 0,
    "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0,
@@ -1537,7 +1538,8 @@ def test_t227_stdio_diagnostics_are_read_only_and_count_rejections():
     assert [item["error"]["code"] for item in replies[:2]] == [-32700, -32700]
     snapshot = json.loads(replies[2]["result"]["content"][0]["text"])
     assert snapshot == {
-        "total_lines": 3, "parse_errors": 2, "oversized_lines": 0,
+        "total_lines": 3, "blank_lines": 0, "unterminated_lines": 0,
+        "parse_errors": 2, "oversized_lines": 0,
         "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 2,
         "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0,
         "scope": "current_process", "automatic_actions_enabled": False,
@@ -1572,7 +1574,7 @@ def test_t228_malformed_flood_has_one_bounded_reply_per_line_and_no_retained_pay
     assert snapshot["max_consecutive_parse_errors"] == malformed_count
     assert snapshot["consecutive_parse_errors"] == 0
     assert set(snapshot) == {
-        "total_lines", "parse_errors", "oversized_lines", "decode_replacements",
+        "total_lines", "blank_lines", "unterminated_lines", "parse_errors", "oversized_lines", "decode_replacements",
         "consecutive_parse_errors", "max_consecutive_parse_errors",
         "invalid_requests", "notifications", "unknown_methods", "tool_errors",
         "scope", "automatic_actions_enabled",
@@ -1686,7 +1688,7 @@ def test_t231_stdio_diagnostic_updates_retain_constant_memory():
     assert peak < 64 * 1024
     snapshot = server._stdio_diagnostics_snapshot()
     assert set(snapshot) == {
-        "total_lines", "parse_errors", "oversized_lines", "decode_replacements",
+        "total_lines", "blank_lines", "unterminated_lines", "parse_errors", "oversized_lines", "decode_replacements",
         "consecutive_parse_errors", "max_consecutive_parse_errors",
         "invalid_requests", "notifications", "unknown_methods", "tool_errors",
         "scope", "automatic_actions_enabled",
@@ -1752,3 +1754,80 @@ def test_t233_t236_protocol_outcome_counters_saturate(counter):
     server._record_stdio_event(counter)
     server._record_stdio_event(counter)
     assert server._stdio_diagnostics_snapshot()[counter] == server.MAX_STDIO_DIAGNOSTIC_COUNTER
+
+
+
+# T237–T240 — complete newline-delimited frame accounting and EOF safety.
+
+def test_t237_stdio_blank_physical_lines_are_counted_but_remain_silent():
+    diagnostic = json.dumps({
+        "jsonrpc": "2.0", "id": "blank-diag", "method": "tools/call",
+        "params": {"name": "workbuddy_stdio_diagnostics", "arguments": {}},
+    }, separators=(",", ":"))
+    payload = "\n  \t\n" + json.dumps({"jsonrpc": "2.0", "id": "after-blanks", "method": "ping"}) + "\n" + diagnostic + "\n"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")], input=payload,
+        capture_output=True, text=True, encoding="utf-8", timeout=10,
+        cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert proc.returncode == 0
+    assert [item["id"] for item in replies] == ["after-blanks", "blank-diag"]
+    snapshot = json.loads(replies[-1]["result"]["content"][0]["text"])
+    assert snapshot["total_lines"] == 4
+    assert snapshot["blank_lines"] == 2
+    assert snapshot["unterminated_lines"] == 0
+    assert snapshot["parse_errors"] == 0
+
+
+def test_t238_stdio_rejects_valid_json_without_required_newline_terminator():
+    payload = json.dumps({"jsonrpc": "2.0", "id": "missing-lf", "method": "ping"})
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")], input=payload,
+        capture_output=True, text=True, encoding="utf-8", timeout=10,
+        cwd=str(ROOT), env=os.environ.copy(),
+    )
+    replies = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    assert proc.returncode == 0
+    assert replies == [{
+        "jsonrpc": "2.0", "id": None,
+        "error": {"code": -32700, "message": "Parse error"},
+    }]
+    assert "protocol handler failed" not in proc.stderr
+
+
+def test_t239_unterminated_frame_updates_fixed_counters_with_saturation():
+    server._record_stdio_line("unterminated")
+    snapshot = server._stdio_diagnostics_snapshot()
+    assert snapshot["total_lines"] == 1
+    assert snapshot["unterminated_lines"] == 1
+    assert snapshot["parse_errors"] == 1
+    assert snapshot["consecutive_parse_errors"] == 1
+    assert snapshot["max_consecutive_parse_errors"] == 1
+
+    maximum = server.MAX_STDIO_DIAGNOSTIC_COUNTER
+    with server.STDIO_DIAGNOSTICS_LOCK:
+        server.STDIO_DIAGNOSTICS["blank_lines"] = maximum - 1
+        server.STDIO_DIAGNOSTICS["unterminated_lines"] = maximum - 1
+    server._record_stdio_line("blank")
+    server._record_stdio_line("unterminated")
+    final = server._stdio_diagnostics_snapshot()
+    assert final["blank_lines"] == maximum
+    assert final["unterminated_lines"] == maximum
+
+
+def test_t240_stdio_crlf_blank_and_unterminated_eof_frames_keep_wire_framing():
+    ping = json.dumps({"jsonrpc": "2.0", "id": "crlf-ping", "method": "ping"}, separators=(",", ":")).encode()
+    incomplete = b'{"jsonrpc":"2.0","id":"eof-no-lf","method":"ping"}'
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "workbuddy_mcp_server.py")],
+        input=b"\r\n \t\r\n" + ping + b"\r\n" + incomplete,
+        capture_output=True, timeout=10, cwd=str(ROOT), env=os.environ.copy(),
+    )
+    assert proc.returncode == 0
+    replies = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.strip()]
+    assert replies == [
+        {"jsonrpc": "2.0", "id": "crlf-ping", "result": {}},
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+    ]
+    assert b"protocol handler failed" not in proc.stderr
