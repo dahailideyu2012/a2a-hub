@@ -1541,7 +1541,7 @@ def test_t227_stdio_diagnostics_are_read_only_and_count_rejections():
         "total_lines": 3, "blank_lines": 0, "unterminated_lines": 0,
         "parse_errors": 2, "oversized_lines": 0,
         "decode_replacements": 0, "consecutive_parse_errors": 0, "max_consecutive_parse_errors": 2,
-        "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0,
+        "invalid_requests": 0, "notifications": 0, "unknown_methods": 0, "tool_errors": 0, "input_errors": 0,
         "scope": "current_process", "automatic_actions_enabled": False,
     }
 
@@ -1747,7 +1747,7 @@ def test_t233_t236_stdio_protocol_outcome_counters_are_observable_without_payloa
     assert "missing_tool" not in proc.stdout
 
 
-@pytest.mark.parametrize("counter", ["invalid_requests", "notifications", "unknown_methods", "tool_errors"])
+@pytest.mark.parametrize("counter", ["invalid_requests", "notifications", "unknown_methods", "tool_errors", "input_errors"])
 def test_t233_t236_protocol_outcome_counters_saturate(counter):
     with server.STDIO_DIAGNOSTICS_LOCK:
         server.STDIO_DIAGNOSTICS[counter] = server.MAX_STDIO_DIAGNOSTIC_COUNTER - 1
