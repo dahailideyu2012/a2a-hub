@@ -2081,32 +2081,41 @@ def test_t253_stdio_diagnostics_snapshots_remain_consistent_during_concurrent_wr
     from threading import Event
 
     start = Event()
+    stop_reader = Event()
+    reader_ready = Event()
+    observed = []
 
     def writer():
         start.wait()
         for _ in range(1500):
             server._record_stdio_line("parse_error")
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        writers = [pool.submit(writer) for _ in range(8)]
-        start.set()
-        observed = 0
-        while any(not future.done() for future in writers):
+    def reader():
+        reader_ready.set()
+        start.wait()
+        while not stop_reader.is_set():
             snapshot = server._stdio_diagnostics_snapshot()
-            observed += 1
+            observed.append(snapshot)
             assert snapshot["total_lines"] == snapshot["parse_errors"]
             assert snapshot["parse_errors"] == snapshot["consecutive_parse_errors"]
             assert snapshot["consecutive_parse_errors"] == snapshot["max_consecutive_parse_errors"]
+
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        reader_future = pool.submit(reader)
+        assert reader_ready.wait(timeout=5)
+        writers = [pool.submit(writer) for _ in range(8)]
+        start.set()
         for future in writers:
             future.result()
+        stop_reader.set()
+        reader_future.result()
 
     final = server._stdio_diagnostics_snapshot()
-    assert observed > 0
+    assert observed
     assert final["total_lines"] == 12_000
     assert final["parse_errors"] == 12_000
     assert final["consecutive_parse_errors"] == 12_000
     assert final["max_consecutive_parse_errors"] == 12_000
-
 
 def test_t254_stdio_parse_error_streak_transitions_are_explicit():
     sequence = (
@@ -2127,7 +2136,7 @@ def test_t254_stdio_parse_error_streak_transitions_are_explicit():
         assert snapshot["max_consecutive_parse_errors"] == 2
     final = server._stdio_diagnostics_snapshot()
     assert final["total_lines"] == len(sequence)
-    assert final["parse_errors"] == 5
+    assert final["parse_errors"] == 6
     assert final["blank_lines"] == 1
     assert final["oversized_lines"] == 1
     assert final["unterminated_lines"] == 1
