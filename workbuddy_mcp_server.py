@@ -382,6 +382,29 @@ def tool_recovery_diagnostics(_args: dict[str,Any]) -> dict[str,Any]:
  return _ok(result)
 
 
+def _validate_recovery_decision_receipt(
+ result: Any, connector_id: str, snapshot_id: str, disposition: str
+) -> dict[str, Any]:
+ """Validate the complete, non-secret receipt returned by the decision endpoint."""
+ expected_fields = {
+  "accepted", "connector_id", "snapshot_id", "disposition", "recorded_at",
+  "action_executed", "automatic_actions_enabled",
+ }
+ if not isinstance(result, dict):
+  raise RuntimeError("Hub recovery decision receipt must be an object")
+ if set(result) != expected_fields:
+  raise RuntimeError("Hub recovery decision receipt schema mismatch")
+ if (result["accepted"] is not True
+     or result["connector_id"] != connector_id
+     or result["snapshot_id"] != snapshot_id
+     or result["disposition"] != disposition
+     or result["action_executed"] is not False
+     or result["automatic_actions_enabled"] is not False
+     or not _valid_iso_timestamp(result["recorded_at"])):
+  raise RuntimeError("Hub recovery decision receipt failed closed validation")
+ return result
+
+
 def tool_record_recovery_decision(args: dict[str,Any]) -> dict[str,Any]:
  global LAST_RECOVERY_SNAPSHOT
  snapshot_id=args.get("snapshot_id")
@@ -404,13 +427,9 @@ def tool_record_recovery_decision(args: dict[str,Any]) -> dict[str,Any]:
   "snapshot_id":snapshot_id,
   "disposition":disposition,
  })
- if (result.get("accepted") is not True
-     or result.get("connector_id") != _connector_id()
-     or result.get("snapshot_id") != snapshot_id
-     or result.get("disposition") != disposition
-     or result.get("action_executed") is not False
-     or result.get("automatic_actions_enabled") is not False):
-  raise RuntimeError("Hub recovery decision receipt failed closed validation")
+ result = _validate_recovery_decision_receipt(
+  result, _connector_id(), snapshot_id, disposition
+ )
  return _ok(result)
 
 
