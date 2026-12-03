@@ -481,3 +481,12 @@ All diagnostics reads remain local and side-effect-free.
 - **T255:** Concurrent updates to the five protocol-event counters (invalid_requests, notifications, unknown_methods, tool_errors, and input_errors) remain independent and exact; event updates do not change physical-line counters.
 - **T256:** Saturating increments remain race-safe when multiple writers approach the 2^63 - 1 ceiling. The counter must never wrap, become negative, or exceed the documented maximum.
 - Snapshot readers and all diagnostic writers share the diagnostics lock. These guarantees cover only in-process synchronization and bounded counters; they do not add persistence, cross-process aggregation, network telemetry, automatic recovery, or WorkBuddy Desktop connectivity.
+
+
+## T257–T260 — recovery decision lifecycle and race safety
+
+- **T257:** A later diagnostics read supersedes the earlier recovery snapshot. A decision submitted against the superseded ID is rejected locally; only the latest snapshot can be acknowledged, deferred, or dismissed.
+- **T258:** Recovery snapshots are bound to the Hub URL, connector identity, and one-way connector-token fingerprint that were active when diagnostics was read. A configuration change requires a fresh diagnostics read before a decision can be recorded.
+- **T259:** A decision write consumes its local snapshot before the network request. If the request fails or its receipt is unavailable, the bridge does not silently replay the write; the operator must read fresh diagnostics before deciding whether to retry.
+- **T260:** A diagnostics refresh that completes while an earlier decision write is in flight must remain available for a subsequent decision. Completion of the earlier write must not erase the newer snapshot.
+- These guarantees concern the MCP process-local snapshot and receipt workflow. Hub-side compare-and-set remains authoritative for stale snapshots; no automatic recovery action, retry loop, heartbeat, task claim, or Desktop connection is introduced.
