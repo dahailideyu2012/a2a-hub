@@ -399,3 +399,76 @@ separately authorized and operator-driven.
 - **T243:** Apply the same exact content boundary to CRLF, reject one character over the limit, drain the complete oversized frame, and process the following frame without desynchronization.
 - **T244:** When an oversized frame reaches EOF without LF, count it as both oversized and unterminated while incrementing the physical-line total only once; preserve saturating counters and reset the consecutive parse-error streak.
 - These are local framing and process-local diagnostics changes only; no network, heartbeat, recovery, task claim, or Desktop integration is added.
+
+
+## MCP stdio diagnostics contract (T245–T252)
+
+The `workbuddy_stdio_diagnostics` MCP tool is a local, read-only snapshot of the
+current stdio bridge process. It does not perform a Hub request, handshake,
+heartbeat, reconnect, recovery decision, task claim, task start, progress
+report, result submission, or any other task/network action. Its values are
+process-local telemetry, not a durable Hub record and not evidence that a
+WorkBuddy Desktop session is online.
+
+### Counter schema and semantics
+
+The response contains exactly these 13 counters, plus the two metadata fields
+shown below. Counters are non-negative integers, saturate at
+`2^63 - 1`, and are reset atomically when `main()` starts a new process epoch.
+
+| Counter | Meaning |
+|---|---|
+| `total_lines` | Physical stdin lines consumed, including blank and rejected lines; an oversized unterminated final frame is counted once. |
+| `blank_lines` | Empty or whitespace-only physical lines. |
+| `unterminated_lines` | Non-empty final input frames without LF. |
+| `parse_errors` | Stdio frames rejected by the JSON/JSON-RPC parser. |
+| `oversized_lines` | Physical lines whose frame content exceeds the configured stdio line limit. |
+| `decode_replacements` | Invalid UTF-8 byte sequences represented by replacement characters during input decoding. |
+| `consecutive_parse_errors` | Current consecutive parser-error streak. |
+| `max_consecutive_parse_errors` | Maximum parser-error streak observed in this process epoch. |
+| `invalid_requests` | Invalid JSON-RPC request envelopes or invalid request parameters. |
+| `notifications` | Valid JSON-RPC notifications received without a response. |
+| `unknown_methods` | Requests rejected because the JSON-RPC method is unknown. |
+| `tool_errors` | MCP tool calls that return a tool-level error. |
+| `input_errors` | Stdin read failures, including failures while draining an oversized frame; one failed read call increments this counter once. |
+
+A diagnostics response has this fixed shape (counter values are illustrative):
+
+```json
+{
+  "total_lines": 0,
+  "blank_lines": 0,
+  "unterminated_lines": 0,
+  "parse_errors": 0,
+  "oversized_lines": 0,
+  "decode_replacements": 0,
+  "consecutive_parse_errors": 0,
+  "max_consecutive_parse_errors": 0,
+  "invalid_requests": 0,
+  "notifications": 0,
+  "unknown_methods": 0,
+  "tool_errors": 0,
+  "input_errors": 0,
+  "scope": "current_process",
+  "automatic_actions_enabled": false
+}
+```
+
+The implementation obtains all counter values under one lock and returns a
+detached snapshot; modifying a caller-owned response object cannot mutate the
+live counters. The schema is fixed for this protocol version. Consumers should
+treat missing or additional fields as a version/contract mismatch rather than
+silently assuming a partial snapshot is complete.
+
+### Input failure and privacy behavior
+
+A failed stdin read is counted once and terminates the current read loop. If the
+failure occurs while draining an oversized frame, the bridge still records that
+physical frame as oversized and unterminated and emits at most one bounded
+`Invalid Request` response before stopping. It must not retry the failed stream
+read from the outer loop.
+
+Diagnostics retain only bounded counters. Logs may include the exception type
+(for example, `OSError`) but must not include exception messages, raw input,
+JSON-RPC IDs, request arguments, task prompts, credentials, or response bodies.
+All diagnostics reads remain local and side-effect-free.
