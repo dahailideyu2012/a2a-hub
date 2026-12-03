@@ -2354,3 +2354,79 @@ def test_t260_recovery_snapshot_refresh_during_decision_write_is_not_lost(monkey
     })
     assert second["isError"] is False
     assert [item[1]["snapshot_id"] for item in posts] == [old_id, new_id]
+
+
+# T261–T264 — strict recovery decision receipt contract.
+
+def _t261_receipt(snapshot_id="a" * 64):
+    return {
+        "accepted": True,
+        "connector_id": "workbuddy-personal",
+        "snapshot_id": snapshot_id,
+        "disposition": "deferred",
+        "recorded_at": "2026-12-04T00:00:00+00:00",
+        "action_executed": False,
+        "automatic_actions_enabled": False,
+    }
+
+
+def _t261_record_decision_with_receipt(monkeypatch, receipt, snapshot_id="a" * 64):
+    monkeypatch.setattr(server, "_get", lambda _path: {
+        "connector_id": "workbuddy-personal",
+        "diagnostics_version": 4,
+        "recovery_snapshot_id": snapshot_id,
+        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "operator_decision": None,
+    })
+    monkeypatch.setattr(server, "_post", lambda _path, _payload: receipt)
+    assert server.tool_recovery_diagnostics({})["isError"] is False
+    return server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": snapshot_id, "disposition": "deferred",
+    })
+
+
+@pytest.mark.parametrize("receipt", [None, [], "accepted", 1])
+def test_t261_recovery_decision_receipt_must_be_an_object(monkeypatch, receipt):
+    result = _t261_record_decision_with_receipt(monkeypatch, receipt)
+    assert result["isError"] is True
+    assert "must be an object" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("recorded_at", [
+    None,
+    "not-a-timestamp",
+    "2026-12-04T00:00:00",
+    "2026-12-04T00:00:00Z" + "x" * 64,
+])
+def test_t262_recovery_decision_receipt_requires_timezone_aware_timestamp(monkeypatch, recorded_at):
+    receipt = _t261_receipt()
+    receipt["recorded_at"] = recorded_at
+    result = _t261_record_decision_with_receipt(monkeypatch, receipt)
+    assert result["isError"] is True
+    assert "failed closed validation" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("mutation", ["missing", "unexpected"])
+def test_t263_recovery_decision_receipt_has_exact_field_set(monkeypatch, mutation):
+    receipt = _t261_receipt()
+    if mutation == "missing":
+        receipt.pop("recorded_at")
+    else:
+        receipt["debug"] = "must-not-be-forwarded"
+    result = _t261_record_decision_with_receipt(monkeypatch, receipt)
+    assert result["isError"] is True
+    assert "schema mismatch" in result["content"][0]["text"]
+    assert "must-not-be-forwarded" not in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("accepted", 1),
+    ("action_executed", 0),
+    ("automatic_actions_enabled", None),
+])
+def test_t264_recovery_decision_receipt_requires_exact_boolean_flags(monkeypatch, field, value):
+    receipt = _t261_receipt()
+    receipt[field] = value
+    result = _t261_record_decision_with_receipt(monkeypatch, receipt)
+    assert result["isError"] is True
+    assert "failed closed validation" in result["content"][0]["text"]
