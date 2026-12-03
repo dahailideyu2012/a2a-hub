@@ -2129,11 +2129,13 @@ def test_t254_stdio_parse_error_streak_transitions_are_explicit():
         ("parse_error", 1),
         ("unterminated", 2),
     )
+    expected_max = 0
     for outcome, expected_streak in sequence:
         server._record_stdio_line(outcome)
+        expected_max = max(expected_max, expected_streak)
         snapshot = server._stdio_diagnostics_snapshot()
         assert snapshot["consecutive_parse_errors"] == expected_streak
-        assert snapshot["max_consecutive_parse_errors"] == 2
+        assert snapshot["max_consecutive_parse_errors"] == expected_max
     final = server._stdio_diagnostics_snapshot()
     assert final["total_lines"] == len(sequence)
     assert final["parse_errors"] == 6
