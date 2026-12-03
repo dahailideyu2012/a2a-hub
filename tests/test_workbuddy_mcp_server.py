@@ -638,6 +638,7 @@ def test_record_recovery_decision_fails_closed_on_mismatched_receipt(monkeypatch
         "connector_id": "another-connector",
         "snapshot_id": snapshot_id,
         "disposition": "acknowledged",
+        "recorded_at": "2026-12-04T00:00:00+00:00",
         "action_executed": False,
         "automatic_actions_enabled": False,
     })
@@ -2212,6 +2213,7 @@ def test_t257_recovery_decision_rejects_superseded_snapshot_and_accepts_latest(m
         "connector_id": "workbuddy-personal",
         "snapshot_id": payload["snapshot_id"],
         "disposition": payload["disposition"],
+        "recorded_at": "2026-12-04T00:00:00+00:00",
         "action_executed": False,
         "automatic_actions_enabled": False,
     })
@@ -2246,6 +2248,7 @@ def test_t258_recovery_snapshot_is_bound_to_connector_configuration(monkeypatch)
     monkeypatch.setattr(server, "_post", lambda path, payload: posts.append((path, payload.copy())) or {
         "accepted": True, "connector_id": payload["connector_id"],
         "snapshot_id": payload["snapshot_id"], "disposition": payload["disposition"],
+        "recorded_at": "2026-12-04T00:00:00+00:00",
         "action_executed": False, "automatic_actions_enabled": False,
     })
 
@@ -2332,6 +2335,7 @@ def test_t260_recovery_snapshot_refresh_during_decision_write_is_not_lost(monkey
             "connector_id": payload["connector_id"],
             "snapshot_id": payload["snapshot_id"],
             "disposition": payload["disposition"],
+            "recorded_at": "2026-12-04T00:00:00+00:00",
             "action_executed": False,
             "automatic_actions_enabled": False,
         }
