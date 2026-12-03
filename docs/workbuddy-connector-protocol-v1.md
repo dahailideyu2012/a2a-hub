@@ -472,3 +472,12 @@ Diagnostics retain only bounded counters. Logs may include the exception type
 (for example, `OSError`) but must not include exception messages, raw input,
 JSON-RPC IDs, request arguments, task prompts, credentials, or response bodies.
 All diagnostics reads remain local and side-effect-free.
+
+
+## T253–T256 — concurrent diagnostics consistency and counter safety
+
+- **T253:** Concurrent stdio line writers and diagnostics readers must observe an internally consistent snapshot. While the workload contains only parser errors, total_lines, parse_errors, consecutive_parse_errors, and max_consecutive_parse_errors advance together; no reader may observe a partially applied line update.
+- **T254:** The consecutive parser-error streak is reset by blank, accepted, and oversized frames; parser errors (including unterminated frames) extend the streak, while the epoch maximum remains monotonic.
+- **T255:** Concurrent updates to the five protocol-event counters (invalid_requests, notifications, unknown_methods, tool_errors, and input_errors) remain independent and exact; event updates do not change physical-line counters.
+- **T256:** Saturating increments remain race-safe when multiple writers approach the 2^63 - 1 ceiling. The counter must never wrap, become negative, or exceed the documented maximum.
+- Snapshot readers and all diagnostic writers share the diagnostics lock. These guarantees cover only in-process synchronization and bounded counters; they do not add persistence, cross-process aggregation, network telemetry, automatic recovery, or WorkBuddy Desktop connectivity.
