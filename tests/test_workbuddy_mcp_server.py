@@ -2072,3 +2072,112 @@ def test_t248_stdio_input_error_counter_memory_remains_constant():
     assert set(snapshot) == set(server.STDIO_DIAGNOSTIC_COUNTERS) | {
         "scope", "automatic_actions_enabled",
     }
+
+
+# T253–T256 — concurrent diagnostics snapshots, streak transitions and saturation.
+
+def test_t253_stdio_diagnostics_snapshots_remain_consistent_during_concurrent_writes():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    start = Event()
+
+    def writer():
+        start.wait()
+        for _ in range(1500):
+            server._record_stdio_line("parse_error")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        writers = [pool.submit(writer) for _ in range(8)]
+        start.set()
+        observed = 0
+        while any(not future.done() for future in writers):
+            snapshot = server._stdio_diagnostics_snapshot()
+            observed += 1
+            assert snapshot["total_lines"] == snapshot["parse_errors"]
+            assert snapshot["parse_errors"] == snapshot["consecutive_parse_errors"]
+            assert snapshot["consecutive_parse_errors"] == snapshot["max_consecutive_parse_errors"]
+        for future in writers:
+            future.result()
+
+    final = server._stdio_diagnostics_snapshot()
+    assert observed > 0
+    assert final["total_lines"] == 12_000
+    assert final["parse_errors"] == 12_000
+    assert final["consecutive_parse_errors"] == 12_000
+    assert final["max_consecutive_parse_errors"] == 12_000
+
+
+def test_t254_stdio_parse_error_streak_transitions_are_explicit():
+    sequence = (
+        ("parse_error", 1),
+        ("parse_error", 2),
+        ("blank", 0),
+        ("parse_error", 1),
+        ("accepted", 0),
+        ("parse_error", 1),
+        ("oversized", 0),
+        ("parse_error", 1),
+        ("unterminated", 2),
+    )
+    for outcome, expected_streak in sequence:
+        server._record_stdio_line(outcome)
+        snapshot = server._stdio_diagnostics_snapshot()
+        assert snapshot["consecutive_parse_errors"] == expected_streak
+        assert snapshot["max_consecutive_parse_errors"] == 2
+    final = server._stdio_diagnostics_snapshot()
+    assert final["total_lines"] == len(sequence)
+    assert final["parse_errors"] == 5
+    assert final["blank_lines"] == 1
+    assert final["oversized_lines"] == 1
+    assert final["unterminated_lines"] == 1
+
+
+def test_t255_stdio_event_counters_update_independently_under_concurrency():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    names = ("invalid_requests", "notifications", "unknown_methods", "tool_errors", "input_errors")
+    start = Event()
+
+    def writer(name):
+        start.wait()
+        for _ in range(2000):
+            server._record_stdio_event(name)
+
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        writers = [pool.submit(writer, name) for name in names]
+        start.set()
+        for future in writers:
+            future.result()
+
+    snapshot = server._stdio_diagnostics_snapshot()
+    for name in names:
+        assert snapshot[name] == 2000
+    assert snapshot["total_lines"] == 0
+    assert snapshot["parse_errors"] == 0
+
+
+def test_t256_stdio_counter_saturation_is_race_safe():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    maximum = server.MAX_STDIO_DIAGNOSTIC_COUNTER
+    with server.STDIO_DIAGNOSTICS_LOCK:
+        server.STDIO_DIAGNOSTICS["input_errors"] = maximum - 250
+    start = Event()
+
+    def writer():
+        start.wait()
+        for _ in range(1000):
+            server._record_stdio_event("input_errors")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        writers = [pool.submit(writer) for _ in range(8)]
+        start.set()
+        for future in writers:
+            future.result()
+
+    snapshot = server._stdio_diagnostics_snapshot()
+    assert snapshot["input_errors"] == maximum
+    assert 0 <= snapshot["input_errors"] <= maximum
