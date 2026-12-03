@@ -2192,3 +2192,165 @@ def test_t256_stdio_counter_saturation_is_race_safe():
     snapshot = server._stdio_diagnostics_snapshot()
     assert snapshot["input_errors"] == maximum
     assert 0 <= snapshot["input_errors"] <= maximum
+
+
+# T257–T260 — recovery snapshot lifecycle and connection fault isolation.
+
+def test_t257_recovery_decision_rejects_superseded_snapshot_and_accepts_latest(monkeypatch):
+    snapshots = iter(("a" * 64, "b" * 64))
+    posts = []
+
+    monkeypatch.setattr(server, "_get", lambda _path: {
+        "connector_id": "workbuddy-personal",
+        "diagnostics_version": 4,
+        "recovery_snapshot_id": next(snapshots),
+        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "operator_decision": None,
+    })
+    monkeypatch.setattr(server, "_post", lambda path, payload: posts.append((path, payload.copy())) or {
+        "accepted": True,
+        "connector_id": "workbuddy-personal",
+        "snapshot_id": payload["snapshot_id"],
+        "disposition": payload["disposition"],
+        "action_executed": False,
+        "automatic_actions_enabled": False,
+    })
+
+    assert server.tool_recovery_diagnostics({})["isError"] is False
+    assert server.tool_recovery_diagnostics({})["isError"] is False
+    stale = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": "a" * 64, "disposition": "acknowledged",
+    })
+    assert stale["isError"] is True
+    assert "过期" in stale["content"][0]["text"]
+    assert posts == []
+
+    latest = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": "b" * 64, "disposition": "acknowledged",
+    })
+    assert latest["isError"] is False
+    assert len(posts) == 1
+    assert posts[0][1]["snapshot_id"] == "b" * 64
+
+
+def test_t258_recovery_snapshot_is_bound_to_connector_configuration(monkeypatch):
+    snapshot_id = "c" * 64
+    posts = []
+    monkeypatch.setattr(server, "_get", lambda _path: {
+        "connector_id": "workbuddy-personal",
+        "diagnostics_version": 4,
+        "recovery_snapshot_id": snapshot_id,
+        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "operator_decision": None,
+    })
+    monkeypatch.setattr(server, "_post", lambda path, payload: posts.append((path, payload.copy())) or {
+        "accepted": True, "connector_id": payload["connector_id"],
+        "snapshot_id": payload["snapshot_id"], "disposition": payload["disposition"],
+        "action_executed": False, "automatic_actions_enabled": False,
+    })
+
+    assert server.tool_recovery_diagnostics({})["isError"] is False
+    monkeypatch.setenv("A2A_WORKBUDDY_CONNECTOR_TOKEN", "z" * 48)
+    stale = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": snapshot_id, "disposition": "deferred",
+    })
+    assert stale["isError"] is True
+    assert posts == []
+
+    assert server.tool_recovery_diagnostics({})["isError"] is False
+    fresh = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": snapshot_id, "disposition": "deferred",
+    })
+    assert fresh["isError"] is False
+    assert len(posts) == 1
+    assert posts[0][1]["connector_id"] == "workbuddy-personal"
+
+
+def test_t259_failed_recovery_receipt_consumes_snapshot_without_implicit_retry(monkeypatch):
+    snapshot_id = "d" * 64
+    diagnostics_reads = []
+    posts = []
+
+    def fake_get(_path):
+        diagnostics_reads.append(snapshot_id)
+        return {
+            "connector_id": "workbuddy-personal",
+            "diagnostics_version": 4,
+            "recovery_snapshot_id": snapshot_id,
+            "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+            "operator_decision": None,
+        }
+
+    def fake_post(path, payload):
+        posts.append((path, payload.copy()))
+        raise RuntimeError("Hub HTTP 503: synthetic transient failure")
+
+    monkeypatch.setattr(server, "_get", fake_get)
+    monkeypatch.setattr(server, "_post", fake_post)
+    assert server.tool_recovery_diagnostics({})["isError"] is False
+
+    failed = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": snapshot_id, "disposition": "dismissed",
+    })
+    assert failed["isError"] is True
+    assert len(posts) == 1
+    assert server.LAST_RECOVERY_SNAPSHOT is None
+
+    retry_without_read = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": snapshot_id, "disposition": "dismissed",
+    })
+    assert retry_without_read["isError"] is True
+    assert len(posts) == 1
+    assert len(diagnostics_reads) == 1
+
+
+def test_t260_recovery_snapshot_refresh_during_decision_write_is_not_lost(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    old_id, new_id = "e" * 64, "f" * 64
+    reads = iter((old_id, new_id))
+    write_started = Event()
+    allow_write = Event()
+    posts = []
+
+    monkeypatch.setattr(server, "_get", lambda _path: {
+        "connector_id": "workbuddy-personal",
+        "diagnostics_version": 4,
+        "recovery_snapshot_id": next(reads),
+        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "operator_decision": None,
+    })
+
+    def fake_post(path, payload):
+        posts.append((path, payload.copy()))
+        if payload["snapshot_id"] == old_id:
+            write_started.set()
+            assert allow_write.wait(timeout=5)
+        return {
+            "accepted": True,
+            "connector_id": payload["connector_id"],
+            "snapshot_id": payload["snapshot_id"],
+            "disposition": payload["disposition"],
+            "action_executed": False,
+            "automatic_actions_enabled": False,
+        }
+
+    monkeypatch.setattr(server, "_post", fake_post)
+    assert server.tool_recovery_diagnostics({})["isError"] is False
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(server.call_tool, "workbuddy_record_recovery_decision", {
+            "snapshot_id": old_id, "disposition": "acknowledged",
+        })
+        assert write_started.wait(timeout=5)
+        assert server.tool_recovery_diagnostics({})["isError"] is False
+        allow_write.set()
+        first = pending.result(timeout=5)
+
+    assert first["isError"] is False
+    second = server.call_tool("workbuddy_record_recovery_decision", {
+        "snapshot_id": new_id, "disposition": "deferred",
+    })
+    assert second["isError"] is False
+    assert [item[1]["snapshot_id"] for item in posts] == [old_id, new_id]
