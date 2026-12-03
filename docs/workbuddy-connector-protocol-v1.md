@@ -490,3 +490,29 @@ All diagnostics reads remain local and side-effect-free.
 - **T259:** A decision write consumes its local snapshot before the network request. If the request fails or its receipt is unavailable, the bridge does not silently replay the write; the operator must read fresh diagnostics before deciding whether to retry.
 - **T260:** A diagnostics refresh that completes while an earlier decision write is in flight must remain available for a subsequent decision. Completion of the earlier write must not erase the newer snapshot.
 - These guarantees concern the MCP process-local snapshot and receipt workflow. Hub-side compare-and-set remains authoritative for stale snapshots; no automatic recovery action, retry loop, heartbeat, task claim, or Desktop connection is introduced.
+
+
+## T261–T264 — strict recovery decision receipt contract
+
+The MCP bridge accepts a recovery-decision response only when it is a JSON
+object with the exact seven-field receipt schema: `accepted`,
+`connector_id`, `snapshot_id`, `disposition`, `recorded_at`,
+`action_executed`, and `automatic_actions_enabled`. Missing or additional
+fields are rejected rather than silently forwarded.
+
+- **T261:** A non-object response is rejected with a stable protocol error; it
+  must not leak an implementation-level attribute/type exception.
+- **T262:** `recorded_at` is mandatory and must be a timezone-aware ISO-8601
+  timestamp. Naive, malformed, absent, or overlong timestamps fail closed.
+- **T263:** The receipt field set is exact. Missing fields and unexpected
+  extension/debug fields are rejected to prevent ambiguous or unintended data
+  from being passed through the MCP tool result.
+- **T264:** The acknowledgement and safety flags require exact JSON booleans:
+  `accepted=true`, `action_executed=false`, and
+  `automatic_actions_enabled=false`. Integer lookalikes and null values are
+  not accepted.
+
+The Hub endpoint's receipt fields are validated against the configured
+connector, the submitted snapshot ID, and the operator-selected disposition.
+This remains a receipt-only operation: it does not execute reconnect,
+heartbeat, task claim, or task work.
