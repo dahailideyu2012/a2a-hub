@@ -563,9 +563,16 @@ def test_recovery_diagnostics_is_read_only_and_does_not_trigger_handshake(monkey
     monkeypatch.setattr(server, "_get", lambda path: calls.append(path) or {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
         "connection_state": "offline",
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
 
@@ -597,8 +604,15 @@ def test_record_recovery_decision_posts_only_receipt_and_validates_response(monk
     monkeypatch.setattr(server, "_get", lambda path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     assert server.tool_recovery_diagnostics({})["isError"] is False
@@ -645,8 +659,15 @@ def test_record_recovery_decision_fails_closed_on_mismatched_receipt(monkeypatch
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     assert server.tool_recovery_diagnostics({})["isError"] is False
@@ -791,8 +812,15 @@ def test_t198_recovery_decision_rejects_malformed_disposition_with_current_snaps
     monkeypatch.setattr(server, "_get", lambda path: diagnostics_calls.append(path) or {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     monkeypatch.setattr(
@@ -2204,8 +2232,15 @@ def test_t257_recovery_decision_rejects_superseded_snapshot_and_accepts_latest(m
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": next(snapshots),
-        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     monkeypatch.setattr(server, "_post", lambda path, payload: posts.append((path, payload.copy())) or {
@@ -2241,8 +2276,15 @@ def test_t258_recovery_snapshot_is_bound_to_connector_configuration(monkeypatch)
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     monkeypatch.setattr(server, "_post", lambda path, payload: posts.append((path, payload.copy())) or {
@@ -2280,7 +2322,12 @@ def test_t259_failed_recovery_receipt_consumes_snapshot_without_implicit_retry(m
             "connector_id": "workbuddy-personal",
             "diagnostics_version": 4,
             "recovery_snapshot_id": snapshot_id,
-            "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+            "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
             "operator_decision": None,
         }
 
@@ -2320,8 +2367,15 @@ def test_t260_recovery_snapshot_refresh_during_decision_write_is_not_lost(monkey
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": next(reads),
-        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
 
@@ -2378,8 +2432,15 @@ def _t261_record_decision_with_receipt(monkeypatch, receipt, snapshot_id="a" * 6
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     monkeypatch.setattr(server, "_post", lambda _path, _payload: receipt)
