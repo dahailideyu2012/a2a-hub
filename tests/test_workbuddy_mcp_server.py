@@ -2434,3 +2434,116 @@ def test_t264_recovery_decision_receipt_requires_exact_boolean_flags(monkeypatch
     result = _t261_record_decision_with_receipt(monkeypatch, receipt)
     assert result["isError"] is True
     assert "failed closed validation" in result["content"][0]["text"]
+
+
+# T265–T268: strict recovery diagnostics envelope and operator decision contract.
+
+def _t265_diagnostics(action="reconnect", state="offline", online=False):
+    retry_allowed = action == "reconnect"
+    delay = 2 if action == "reconnect" else (0 if action == "none" else None)
+    retry_at = 1764806402.0 if action == "reconnect" else None
+    reason = {
+        "none": "connection_healthy",
+        "reconnect": "network_unreachable",
+        "heartbeat_probe": "heartbeat_late_but_within_presence_ttl",
+        "operator_intervention": "retry_budget_exhausted",
+    }[action]
+    return {
+        "connector_id": "workbuddy-personal",
+        "diagnostics_version": 4,
+        "connection_state": state,
+        "online": online,
+        "recovery_snapshot_id": "e" * 64,
+        "recovery": {
+            "action": action,
+            "retry_allowed": retry_allowed,
+            "retry_after_seconds": delay,
+            "retry_at": retry_at,
+            "attempts_remaining": 7,
+            "reason": reason,
+            "automatic_actions_enabled": False,
+        },
+        "operator_decision": None,
+    }
+
+
+def _t265_call_diagnostics(monkeypatch, payload):
+    monkeypatch.setattr(server, "_post", lambda *_args: (_ for _ in ()).throw(AssertionError("diagnostics must not POST")))
+    monkeypatch.setattr(server, "_get", lambda _path: payload)
+    return server.call_tool("workbuddy_recovery_diagnostics", {})
+
+
+@pytest.mark.parametrize("action,state,online", [
+    ("none", "online", True),
+    ("reconnect", "offline", False),
+    ("heartbeat_probe", "degraded", False),
+    ("operator_intervention", "offline", False),
+])
+def test_t265_recovery_diagnostics_accepts_only_documented_action_envelopes(monkeypatch, action, state, online):
+    result = _t265_call_diagnostics(monkeypatch, _t265_diagnostics(action, state, online))
+    assert result["isError"] is False
+
+
+@pytest.mark.parametrize("field,value", [
+    ("action", "execute_reconnect"),
+    ("retry_allowed", 1),
+    ("automatic_actions_enabled", True),
+    ("attempts_remaining", True),
+    ("attempts_remaining", -1),
+    ("reason", "raw exception: secret"),
+])
+def test_t266_recovery_diagnostics_rejects_malformed_recovery_metadata(monkeypatch, field, value):
+    payload = _t265_diagnostics()
+    payload["recovery"][field] = value
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("delay,retry_at", [
+    (True, 1764806402.0),
+    (float("nan"), 1764806402.0),
+    (301, 1764806402.0),
+    (2, float("inf")),
+    (None, 1764806402.0),
+])
+def test_t267_reconnect_timing_must_be_finite_and_bounded(monkeypatch, delay, retry_at):
+    payload = _t265_diagnostics()
+    payload["recovery"]["retry_after_seconds"] = delay
+    payload["recovery"]["retry_at"] = retry_at
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("mutation", ["retry_flag", "retry_delay", "retry_at"])
+def test_t267_recovery_action_timing_relationship_is_consistent(monkeypatch, mutation):
+    payload = _t265_diagnostics("reconnect", "offline", False)
+    if mutation == "retry_flag":
+        payload["recovery"]["retry_allowed"] = False
+    elif mutation == "retry_delay":
+        payload["recovery"]["retry_after_seconds"] = None
+    else:
+        payload["recovery"]["retry_at"] = None
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("mutation", ["extra", "missing", "bad_disposition", "bad_timestamp", "action_executed"])
+def test_t268_operator_decision_receipt_is_strict_and_non_executing(monkeypatch, mutation):
+    payload = _t265_diagnostics("none", "online", True)
+    payload["operator_decision"] = {
+        "disposition": "deferred",
+        "recorded_at": "2026-12-04T00:00:00+00:00",
+        "action_executed": False,
+    }
+    if mutation == "extra":
+        payload["operator_decision"]["debug"] = "must-not-escape"
+    elif mutation == "missing":
+        payload["operator_decision"].pop("recorded_at")
+    elif mutation == "bad_disposition":
+        payload["operator_decision"]["disposition"] = "execute"
+    elif mutation == "bad_timestamp":
+        payload["operator_decision"]["recorded_at"] = "2026-12-04T00:00:00"
+    else:
+        payload["operator_decision"]["action_executed"] = True
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True

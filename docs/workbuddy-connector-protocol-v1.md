@@ -516,3 +516,27 @@ The Hub endpoint's receipt fields are validated against the configured
 connector, the submitted snapshot ID, and the operator-selected disposition.
 This remains a receipt-only operation: it does not execute reconnect,
 heartbeat, task claim, or task work.
+
+
+## T265–T268 — strict recovery diagnostics and operator decision contract
+
+The MCP bridge validates the complete version-4 diagnostics recovery envelope
+before returning it to the caller or retaining its snapshot identifier.
+
+- **T265:** The recovery object has an exact seven-field schema and a documented
+  action enum (none, reconnect, heartbeat_probe, operator_intervention).
+- **T266:** Retry flags, remaining-attempt counts, safety flags, and reason codes
+  are strictly typed and bounded. Boolean values cannot masquerade as integers,
+  and unrecognized reason text is rejected.
+- **T267:** Retry timing must agree with the selected action. Reconnect requires
+  a finite delay from 1 through 300 seconds and a finite non-negative retry
+  timestamp; non-retry actions cannot carry retry timing. Healthy state reports
+  zero delay and no retry timestamp.
+- **T268:** A prior operator decision, when present, must contain exactly
+  disposition, timezone-aware recorded_at, and action_executed=false.
+  Extra fields, malformed timestamps, unknown dispositions, and any indication
+  that an action executed are rejected.
+
+The root online flag must agree with the connection state. These checks remain
+read-only: diagnostics performs one GET, never sends a handshake or heartbeat,
+never claims a task, and never executes the suggested recovery action.

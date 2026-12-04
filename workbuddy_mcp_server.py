@@ -353,29 +353,81 @@ def tool_status(_args: dict[str,Any]) -> dict[str,Any]:
   raise RuntimeError("Hub presence response contains invalid operational metadata")
  return _ok(result)
 
+def _validate_recovery_diagnostics(result: Any, connector_id: str) -> dict[str, Any]:
+ """Validate the complete recovery guidance before exposing it to the MCP caller."""
+ if not isinstance(result, dict):
+  raise RuntimeError("Hub diagnostics response must be an object")
+ if result.get("connector_id") != connector_id:
+  raise RuntimeError("Hub diagnostics connector identity mismatch")
+ if type(result.get("diagnostics_version")) is not int or result["diagnostics_version"] != 4:
+  raise RuntimeError("Hub diagnostics version 4 is required for recovery decisions")
+ state = result.get("connection_state")
+ if state not in {"online", "degraded", "offline"}:
+  raise RuntimeError("Hub diagnostics connection state is invalid")
+ online = result.get("online")
+ if type(online) is not bool or online is not (state == "online"):
+  raise RuntimeError("Hub diagnostics online flag conflicts with connection state")
+ snapshot_id = result.get("recovery_snapshot_id")
+ if not isinstance(snapshot_id, str) or not re.fullmatch(r"[0-9a-f]{64}", snapshot_id):
+  raise RuntimeError("Hub diagnostics response lacks a valid recovery snapshot ID")
+ recovery = result.get("recovery")
+ expected_recovery_fields = {
+  "action", "retry_allowed", "retry_after_seconds", "retry_at",
+  "attempts_remaining", "reason", "automatic_actions_enabled",
+ }
+ if not isinstance(recovery, dict) or set(recovery) != expected_recovery_fields:
+  raise RuntimeError("Hub diagnostics recovery schema mismatch")
+ action = recovery["action"]
+ if action not in {"none", "reconnect", "heartbeat_probe", "operator_intervention"}:
+  raise RuntimeError("Hub diagnostics recovery action is invalid")
+ if type(recovery["retry_allowed"]) is not bool:
+  raise RuntimeError("Hub diagnostics retry_allowed must be a boolean")
+ if recovery["automatic_actions_enabled"] is not False:
+  raise RuntimeError("Hub diagnostics must confirm automatic recovery actions are disabled")
+ if not _bounded_positive_int(recovery["attempts_remaining"], 0, 8):
+  raise RuntimeError("Hub diagnostics attempts_remaining is invalid")
+ reason = recovery["reason"]
+ allowed_reasons = {
+  "connection_healthy", "heartbeat_late_but_within_presence_ttl",
+  "retry_budget_exhausted", "network_unreachable", "timeout",
+  "authentication_failed", "protocol_mismatch", "hub_unavailable", "unknown",
+ }
+ if not isinstance(reason, str) or reason not in allowed_reasons:
+  raise RuntimeError("Hub diagnostics recovery reason is invalid")
+ delay = recovery["retry_after_seconds"]
+ retry_at = recovery["retry_at"]
+ if action == "none":
+  if recovery["retry_allowed"] is not False or type(delay) not in (int, float) or isinstance(delay, bool) or delay != 0 or retry_at is not None:
+   raise RuntimeError("Hub diagnostics healthy recovery timing is inconsistent")
+ elif action == "reconnect":
+  if (recovery["retry_allowed"] is not True
+      or isinstance(delay, bool) or not isinstance(delay, (int, float))
+      or not math.isfinite(delay) or not 0 < delay <= 300
+      or isinstance(retry_at, bool) or not isinstance(retry_at, (int, float))
+      or not math.isfinite(retry_at) or retry_at < 0):
+   raise RuntimeError("Hub diagnostics reconnect timing is invalid")
+ else:
+  if recovery["retry_allowed"] is not False or delay is not None or retry_at is not None:
+   raise RuntimeError("Hub diagnostics non-retry recovery timing is inconsistent")
+ decision = result.get("operator_decision")
+ if decision is not None:
+  if not isinstance(decision, dict) or set(decision) != {"disposition", "recorded_at", "action_executed"}:
+   raise RuntimeError("Hub diagnostics operator decision schema mismatch")
+  if (decision["disposition"] not in {"acknowledged", "deferred", "dismissed"}
+      or not _valid_iso_timestamp(decision["recorded_at"])
+      or decision["action_executed"] is not False):
+   raise RuntimeError("Hub diagnostics operator decision is invalid")
+ return result
+
+
 def tool_recovery_diagnostics(_args: dict[str,Any]) -> dict[str,Any]:
  global LAST_RECOVERY_SNAPSHOT
  # Diagnostics must not handshake: a handshake intentionally clears prior error/retry
  # history, which would hide the state this read-only tool is meant to inspect.
  result=_get("diagnostics")
- if not isinstance(result,dict):
-  raise RuntimeError("Hub diagnostics response must be an object")
  connector_id=_connector_id()
- if result.get("connector_id") != connector_id:
-  raise RuntimeError("Hub diagnostics connector identity mismatch")
- snapshot_id=result.get("recovery_snapshot_id")
- if not isinstance(snapshot_id,str) or not re.fullmatch(r"[0-9a-f]{64}",snapshot_id):
-  raise RuntimeError("Hub diagnostics response lacks a valid recovery snapshot ID")
- if result.get("diagnostics_version") != 4:
-  raise RuntimeError("Hub diagnostics version 4 is required for recovery decisions")
- recovery=result.get("recovery")
- if not isinstance(recovery,dict) or not isinstance(recovery.get("action"),str):
-  raise RuntimeError("Hub diagnostics recovery section is invalid")
- if recovery.get("automatic_actions_enabled") is not False:
-  raise RuntimeError("Hub diagnostics must confirm automatic recovery actions are disabled")
- operator_decision=result.get("operator_decision")
- if operator_decision is not None and not isinstance(operator_decision,dict):
-  raise RuntimeError("Hub diagnostics operator decision section is invalid")
+ result = _validate_recovery_diagnostics(result, connector_id)
+ snapshot_id=result["recovery_snapshot_id"]
  snapshot_key=_handshake_cache_key()
  with RECOVERY_SNAPSHOT_LOCK:
   LAST_RECOVERY_SNAPSHOT=(snapshot_key,snapshot_id)
