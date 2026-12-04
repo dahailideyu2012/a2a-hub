@@ -540,3 +540,12 @@ before returning it to the caller or retaining its snapshot identifier.
 The root online flag must agree with the connection state. These checks remain
 read-only: diagnostics performs one GET, never sends a handshake or heartbeat,
 never claims a task, and never executes the suggested recovery action.
+
+
+## T269–T272 — recovery snapshot race and cross-instance compare-and-set
+
+- **T269:** If the Hub recovery revision changes during all three bounded diagnostics snapshot attempts, the API returns a stable 503 response instead of exposing a mixed snapshot.
+- **T270:** A state mutation between diagnostics snapshot calculation and operator-decision persistence must fail the revision compare-and-set with HTTP 409; no stale decision receipt is returned or persisted.
+- **T271:** Two independent SQLite store instances concurrently recording conflicting dispositions for the same snapshot must have exactly one winner.
+- **T272:** Two independent SQLite store instances concurrently replaying the same disposition for the same snapshot must return the same durable receipt timestamp.
+- These tests exercise local temporary SQLite databases and mocked race windows only. They do not enable automatic recovery, background retries, real WorkBuddy Desktop connectivity, or task claims.
