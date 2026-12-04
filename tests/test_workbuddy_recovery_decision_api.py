@@ -176,3 +176,51 @@ def test_recovery_decision_audit_is_closed_and_redacted(client, monkeypatch, tmp
     assert any('"event":"recovery_decision"' in item for item in records)
     assert all(TOKEN not in item and "lease_token" not in item for item in records)
     assert all(snapshot_id not in item for item in records)
+
+
+def test_t269_diagnostics_fails_closed_when_recovery_revision_never_stabilizes(
+    client, monkeypatch, tmp_path
+):
+    from a2a_hub.workbuddy_presence import WorkBuddyPresenceStore
+
+    configure(monkeypatch, tmp_path)
+    revisions = iter(range(6))
+    monkeypatch.setattr(
+        WorkBuddyPresenceStore,
+        "get_runtime_events",
+        lambda _self, _connector_id: {"recovery_revision": next(revisions)},
+    )
+    monkeypatch.setattr(WorkBuddyPresenceStore, "get_presence", lambda *_args: None)
+
+    response = diagnostics(client)
+
+    assert response.status_code == 503
+    assert "state is changing" in response.json()["detail"]
+
+
+def test_t270_decision_compare_and_set_rejects_state_change_during_write(
+    client, monkeypatch, tmp_path
+):
+    from a2a_hub.workbuddy_presence import WorkBuddyPresenceStore
+
+    configure(monkeypatch, tmp_path)
+    snapshot_id = diagnostics(client).json()["recovery_snapshot_id"]
+    original = WorkBuddyPresenceStore.record_recovery_decision
+
+    def mutate_before_compare_and_set(store, connector_id, expected_revision, supplied_id, disposition):
+        store.record_error(connector_id, "timeout")
+        return original(store, connector_id, expected_revision, supplied_id, disposition)
+
+    monkeypatch.setattr(
+        WorkBuddyPresenceStore,
+        "record_recovery_decision",
+        mutate_before_compare_and_set,
+    )
+
+    response = decide(client, snapshot_id, "acknowledged")
+
+    assert response.status_code == 409
+    current = diagnostics(client)
+    assert current.status_code == 200
+    assert current.json()["operator_decision"] is None
+    assert current.json()["last_error_code"] == "timeout"
