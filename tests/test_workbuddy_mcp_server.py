@@ -2633,8 +2633,10 @@ def test_t265_recovery_diagnostics_rejects_online_state_mismatch(monkeypatch, st
 def test_t265_recovery_diagnostics_rejects_unknown_action_with_valid_none_timing(monkeypatch):
     payload = _t265_diagnostics("none", "online", True)
     payload["recovery"]["action"] = "unsupported_action"
-    # Keep the rest of the envelope valid for the "none" timing branch so the
+    # Use timing and reason values accepted by the fallback branch too, so the
     # action allowlist itself is the only reason this payload must be rejected.
+    payload["recovery"]["retry_after_seconds"] = None
+    payload["recovery"]["reason"] = "unknown"
     result = _t265_call_diagnostics(monkeypatch, payload)
     assert result["isError"] is True
 
