@@ -2613,3 +2613,58 @@ def test_t268_operator_decision_receipt_is_strict_and_non_executing(monkeypatch,
         payload["operator_decision"]["action_executed"] = True
     result = _t265_call_diagnostics(monkeypatch, payload)
     assert result["isError"] is True
+
+
+# Mutation-driven regression tests for the five T265–T268 contract gaps found
+# by independent WorkBuddy acceptance. Product validation was already correct;
+# these tests ensure each invariant is directly asserted rather than rejected
+# accidentally by a different validation branch.
+
+@pytest.mark.parametrize(("state", "online"), [
+    ("online", False),
+    ("offline", True),
+])
+def test_t265_recovery_diagnostics_rejects_online_state_mismatch(monkeypatch, state, online):
+    payload = _t265_diagnostics("none", state, online)
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+def test_t265_recovery_diagnostics_rejects_unknown_action_with_valid_none_timing(monkeypatch):
+    payload = _t265_diagnostics("none", "online", True)
+    payload["recovery"]["action"] = "unsupported_action"
+    # Keep the rest of the envelope valid for the "none" timing branch so the
+    # action allowlist itself is the only reason this payload must be rejected.
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+def test_t265_recovery_diagnostics_rejects_extra_recovery_field(monkeypatch):
+    payload = _t265_diagnostics()
+    payload["recovery"]["unexpected"] = "must-not-be-accepted"
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("attempts_remaining", [-1, 9])
+def test_t266_recovery_diagnostics_enforces_attempts_remaining_upper_and_lower_bounds(
+    monkeypatch, attempts_remaining
+):
+    payload = _t265_diagnostics()
+    payload["recovery"]["attempts_remaining"] = attempts_remaining
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("mutation", ["retry_allowed", "retry_delay", "retry_at"])
+def test_t267_none_action_rejects_retry_timing_fields(monkeypatch, mutation):
+    payload = _t265_diagnostics("none", "online", True)
+    if mutation == "retry_allowed":
+        payload["recovery"]["retry_allowed"] = True
+    elif mutation == "retry_delay":
+        payload["recovery"]["retry_after_seconds"] = 1
+    else:
+        payload["recovery"]["retry_at"] = 1764806402.0
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
