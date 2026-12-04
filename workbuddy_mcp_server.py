@@ -362,7 +362,7 @@ def _validate_recovery_diagnostics(result: Any, connector_id: str) -> dict[str, 
  if type(result.get("diagnostics_version")) is not int or result["diagnostics_version"] != 4:
   raise RuntimeError("Hub diagnostics version 4 is required for recovery decisions")
  state = result.get("connection_state")
- if state not in {"online", "degraded", "offline"}:
+ if not isinstance(state, str) or state not in {"online", "degraded", "offline"}:
   raise RuntimeError("Hub diagnostics connection state is invalid")
  online = result.get("online")
  if type(online) is not bool or online is not (state == "online"):
@@ -378,7 +378,7 @@ def _validate_recovery_diagnostics(result: Any, connector_id: str) -> dict[str, 
  if not isinstance(recovery, dict) or set(recovery) != expected_recovery_fields:
   raise RuntimeError("Hub diagnostics recovery schema mismatch")
  action = recovery["action"]
- if action not in {"none", "reconnect", "heartbeat_probe", "operator_intervention"}:
+ if not isinstance(action, str) or action not in {"none", "reconnect", "heartbeat_probe", "operator_intervention"}:
   raise RuntimeError("Hub diagnostics recovery action is invalid")
  if type(recovery["retry_allowed"]) is not bool:
   raise RuntimeError("Hub diagnostics retry_allowed must be a boolean")
@@ -413,7 +413,7 @@ def _validate_recovery_diagnostics(result: Any, connector_id: str) -> dict[str, 
  if decision is not None:
   if not isinstance(decision, dict) or set(decision) != {"disposition", "recorded_at", "action_executed"}:
    raise RuntimeError("Hub diagnostics operator decision schema mismatch")
-  if (decision["disposition"] not in {"acknowledged", "deferred", "dismissed"}
+  if (not isinstance(decision["disposition"], str) or decision["disposition"] not in {"acknowledged", "deferred", "dismissed"}
       or not _valid_iso_timestamp(decision["recorded_at"])
       or decision["action_executed"] is not False):
    raise RuntimeError("Hub diagnostics operator decision is invalid")
