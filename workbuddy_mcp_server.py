@@ -389,7 +389,7 @@ def _validate_recovery_diagnostics(result: Any, connector_id: str) -> dict[str, 
  reason = recovery["reason"]
  allowed_reasons = {
   "connection_healthy", "heartbeat_late_but_within_presence_ttl",
-  "retry_budget_exhausted", "network_unreachable", "timeout",
+  "retry_budget_exhausted", "connection_offline", "network_unreachable", "timeout",
   "authentication_failed", "protocol_mismatch", "hub_unavailable", "unknown",
  }
  if not isinstance(reason, str) or reason not in allowed_reasons:
@@ -402,9 +402,9 @@ def _validate_recovery_diagnostics(result: Any, connector_id: str) -> dict[str, 
  elif action == "reconnect":
   if (recovery["retry_allowed"] is not True
       or isinstance(delay, bool) or not isinstance(delay, (int, float))
-      or not math.isfinite(delay) or not 0 < delay <= 300
+      or (isinstance(delay, float) and not math.isfinite(delay)) or not 0 < delay <= 300
       or isinstance(retry_at, bool) or not isinstance(retry_at, (int, float))
-      or not math.isfinite(retry_at) or retry_at < 0):
+      or (isinstance(retry_at, float) and not math.isfinite(retry_at)) or not 0 <= retry_at <= (2**53 - 1)):
    raise RuntimeError("Hub diagnostics reconnect timing is invalid")
  else:
   if recovery["retry_allowed"] is not False or delay is not None or retry_at is not None:
