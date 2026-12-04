@@ -128,3 +128,54 @@ def test_store_rejects_non_string_or_unknown_dispositions(tmp_path):
     for value in (None, [], "execute"):
         with pytest.raises(ValueError, match="recovery decision"):
             store.record_recovery_decision(CONNECTOR, 0, SNAPSHOT, value)
+
+
+def test_t271_cross_instance_conflicting_decisions_have_one_winner(tmp_path):
+    from threading import Barrier
+
+    path = tmp_path / "presence.db"
+    stores = [WorkBuddyPresenceStore(path), WorkBuddyPresenceStore(path)]
+    barrier = Barrier(2)
+
+    def record(store, disposition):
+        barrier.wait(timeout=5)
+        return store.record_recovery_decision(
+            CONNECTOR, 0, SNAPSHOT, disposition
+        )[0]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(record, stores[0], "acknowledged"),
+            pool.submit(record, stores[1], "dismissed"),
+        ]
+        results = [future.result(timeout=10) for future in futures]
+
+    assert sorted(results) == [False, True]
+    events = stores[0].get_runtime_events(CONNECTOR)
+    assert events["decision_snapshot_id"] == SNAPSHOT
+    assert events["decision_disposition"] in {"acknowledged", "dismissed"}
+
+
+def test_t272_cross_instance_exact_replays_share_one_durable_receipt(tmp_path):
+    from threading import Barrier
+
+    path = tmp_path / "presence.db"
+    stores = [WorkBuddyPresenceStore(path), WorkBuddyPresenceStore(path)]
+    barrier = Barrier(2)
+
+    def record(store):
+        barrier.wait(timeout=5)
+        return store.record_recovery_decision(
+            CONNECTOR, 0, SNAPSHOT, "deferred"
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(record, store) for store in stores]
+        results = [future.result(timeout=10) for future in futures]
+
+    assert all(accepted is True for accepted, _recorded_at in results)
+    assert results[0][1] == results[1][1]
+    events = stores[0].get_runtime_events(CONNECTOR)
+    assert events["decision_snapshot_id"] == SNAPSHOT
+    assert events["decision_disposition"] == "deferred"
+    assert events["decision_at"] == results[0][1]
