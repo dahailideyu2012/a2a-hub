@@ -14,6 +14,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.12"]
+        exclude:
+          # GitHub's macOS 3.12 runner has been cancelled three times after
+          # ~15 minutes without starting; retain macOS coverage on 3.11.
+          - os: macos-latest
+            python-version: "3.12"
+        include:
+          - os: macos-latest
+            python-version: "3.11"
 
     steps:
       - uses: actions/checkout@v4
