@@ -2112,6 +2112,7 @@ def test_t253_stdio_diagnostics_snapshots_remain_consistent_during_concurrent_wr
     start = Event()
     stop_reader = Event()
     reader_ready = Event()
+    reader_observed = Event()
     observed = []
 
     def writer():
@@ -2125,6 +2126,7 @@ def test_t253_stdio_diagnostics_snapshots_remain_consistent_during_concurrent_wr
         while not stop_reader.is_set():
             snapshot = server._stdio_diagnostics_snapshot()
             observed.append(snapshot)
+            reader_observed.set()
             assert snapshot["total_lines"] == snapshot["parse_errors"]
             assert snapshot["parse_errors"] == snapshot["consecutive_parse_errors"]
             assert snapshot["consecutive_parse_errors"] == snapshot["max_consecutive_parse_errors"]
@@ -2134,6 +2136,7 @@ def test_t253_stdio_diagnostics_snapshots_remain_consistent_during_concurrent_wr
         assert reader_ready.wait(timeout=5)
         writers = [pool.submit(writer) for _ in range(8)]
         start.set()
+        assert reader_observed.wait(timeout=5), "reader did not capture a concurrent snapshot"
         for future in writers:
             future.result()
         stop_reader.set()
