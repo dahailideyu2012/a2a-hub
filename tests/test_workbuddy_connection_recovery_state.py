@@ -24,7 +24,16 @@ def _diagnostics(snapshot_id="a" * 64):
         "diagnostics_version": 4,
         "recovery_snapshot_id": snapshot_id,
         "connection_state": "offline",
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "online": False,
+        "recovery": {
+            "action": "reconnect",
+            "retry_allowed": True,
+            "retry_after_seconds": 2.0,
+            "retry_at": 1764806402.0,
+            "attempts_remaining": 7,
+            "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     }
 

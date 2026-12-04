@@ -2321,6 +2321,8 @@ def test_t259_failed_recovery_receipt_consumes_snapshot_without_implicit_retry(m
         return {
             "connector_id": "workbuddy-personal",
             "diagnostics_version": 4,
+            "connection_state": "offline",
+            "online": False,
             "recovery_snapshot_id": snapshot_id,
             "recovery": {
             "action": "reconnect", "retry_allowed": True,
