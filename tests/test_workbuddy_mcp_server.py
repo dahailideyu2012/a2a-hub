@@ -563,9 +563,16 @@ def test_recovery_diagnostics_is_read_only_and_does_not_trigger_handshake(monkey
     monkeypatch.setattr(server, "_get", lambda path: calls.append(path) or {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
         "connection_state": "offline",
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
 
@@ -597,8 +604,15 @@ def test_record_recovery_decision_posts_only_receipt_and_validates_response(monk
     monkeypatch.setattr(server, "_get", lambda path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     assert server.tool_recovery_diagnostics({})["isError"] is False
@@ -645,8 +659,15 @@ def test_record_recovery_decision_fails_closed_on_mismatched_receipt(monkeypatch
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     assert server.tool_recovery_diagnostics({})["isError"] is False
@@ -791,8 +812,15 @@ def test_t198_recovery_decision_rejects_malformed_disposition_with_current_snaps
     monkeypatch.setattr(server, "_get", lambda path: diagnostics_calls.append(path) or {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "reconnect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     monkeypatch.setattr(
@@ -2084,6 +2112,7 @@ def test_t253_stdio_diagnostics_snapshots_remain_consistent_during_concurrent_wr
     start = Event()
     stop_reader = Event()
     reader_ready = Event()
+    reader_observed = Event()
     observed = []
 
     def writer():
@@ -2097,6 +2126,7 @@ def test_t253_stdio_diagnostics_snapshots_remain_consistent_during_concurrent_wr
         while not stop_reader.is_set():
             snapshot = server._stdio_diagnostics_snapshot()
             observed.append(snapshot)
+            reader_observed.set()
             assert snapshot["total_lines"] == snapshot["parse_errors"]
             assert snapshot["parse_errors"] == snapshot["consecutive_parse_errors"]
             assert snapshot["consecutive_parse_errors"] == snapshot["max_consecutive_parse_errors"]
@@ -2106,6 +2136,7 @@ def test_t253_stdio_diagnostics_snapshots_remain_consistent_during_concurrent_wr
         assert reader_ready.wait(timeout=5)
         writers = [pool.submit(writer) for _ in range(8)]
         start.set()
+        assert reader_observed.wait(timeout=5), "reader did not capture a concurrent snapshot"
         for future in writers:
             future.result()
         stop_reader.set()
@@ -2204,8 +2235,15 @@ def test_t257_recovery_decision_rejects_superseded_snapshot_and_accepts_latest(m
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": next(snapshots),
-        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     monkeypatch.setattr(server, "_post", lambda path, payload: posts.append((path, payload.copy())) or {
@@ -2241,8 +2279,15 @@ def test_t258_recovery_snapshot_is_bound_to_connector_configuration(monkeypatch)
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     monkeypatch.setattr(server, "_post", lambda path, payload: posts.append((path, payload.copy())) or {
@@ -2279,8 +2324,15 @@ def test_t259_failed_recovery_receipt_consumes_snapshot_without_implicit_retry(m
         return {
             "connector_id": "workbuddy-personal",
             "diagnostics_version": 4,
+            "connection_state": "offline",
+            "online": False,
             "recovery_snapshot_id": snapshot_id,
-            "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+            "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
             "operator_decision": None,
         }
 
@@ -2320,8 +2372,15 @@ def test_t260_recovery_snapshot_refresh_during_decision_write_is_not_lost(monkey
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": next(reads),
-        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
 
@@ -2378,8 +2437,15 @@ def _t261_record_decision_with_receipt(monkeypatch, receipt, snapshot_id="a" * 6
     monkeypatch.setattr(server, "_get", lambda _path: {
         "connector_id": "workbuddy-personal",
         "diagnostics_version": 4,
+        "connection_state": "offline",
+        "online": False,
         "recovery_snapshot_id": snapshot_id,
-        "recovery": {"action": "inspect", "automatic_actions_enabled": False},
+        "recovery": {
+            "action": "reconnect", "retry_allowed": True,
+            "retry_after_seconds": 2.0, "retry_at": 1764806402.0,
+            "attempts_remaining": 7, "reason": "connection_offline",
+            "automatic_actions_enabled": False,
+        },
         "operator_decision": None,
     })
     monkeypatch.setattr(server, "_post", lambda _path, _payload: receipt)
@@ -2434,3 +2500,173 @@ def test_t264_recovery_decision_receipt_requires_exact_boolean_flags(monkeypatch
     result = _t261_record_decision_with_receipt(monkeypatch, receipt)
     assert result["isError"] is True
     assert "failed closed validation" in result["content"][0]["text"]
+
+
+# T265–T268: strict recovery diagnostics envelope and operator decision contract.
+
+def _t265_diagnostics(action="reconnect", state="offline", online=False):
+    retry_allowed = action == "reconnect"
+    delay = 2 if action == "reconnect" else (0 if action == "none" else None)
+    retry_at = 1764806402.0 if action == "reconnect" else None
+    reason = {
+        "none": "connection_healthy",
+        "reconnect": "network_unreachable",
+        "heartbeat_probe": "heartbeat_late_but_within_presence_ttl",
+        "operator_intervention": "retry_budget_exhausted",
+    }[action]
+    return {
+        "connector_id": "workbuddy-personal",
+        "diagnostics_version": 4,
+        "connection_state": state,
+        "online": online,
+        "recovery_snapshot_id": "e" * 64,
+        "recovery": {
+            "action": action,
+            "retry_allowed": retry_allowed,
+            "retry_after_seconds": delay,
+            "retry_at": retry_at,
+            "attempts_remaining": 7,
+            "reason": reason,
+            "automatic_actions_enabled": False,
+        },
+        "operator_decision": None,
+    }
+
+
+def _t265_call_diagnostics(monkeypatch, payload):
+    monkeypatch.setattr(server, "_post", lambda *_args: (_ for _ in ()).throw(AssertionError("diagnostics must not POST")))
+    monkeypatch.setattr(server, "_get", lambda _path: payload)
+    return server.call_tool("workbuddy_recovery_diagnostics", {})
+
+
+@pytest.mark.parametrize("action,state,online", [
+    ("none", "online", True),
+    ("reconnect", "offline", False),
+    ("heartbeat_probe", "degraded", False),
+    ("operator_intervention", "offline", False),
+])
+def test_t265_recovery_diagnostics_accepts_only_documented_action_envelopes(monkeypatch, action, state, online):
+    result = _t265_call_diagnostics(monkeypatch, _t265_diagnostics(action, state, online))
+    assert result["isError"] is False
+
+
+@pytest.mark.parametrize("field,value", [
+    ("action", "execute_reconnect"),
+    ("retry_allowed", 1),
+    ("automatic_actions_enabled", True),
+    ("attempts_remaining", True),
+    ("attempts_remaining", -1),
+    ("reason", "raw exception: secret"),
+])
+def test_t266_recovery_diagnostics_rejects_malformed_recovery_metadata(monkeypatch, field, value):
+    payload = _t265_diagnostics()
+    payload["recovery"][field] = value
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("delay,retry_at", [
+    (True, 1764806402.0),
+    (float("nan"), 1764806402.0),
+    (301, 1764806402.0),
+    (2, float("inf")),
+    (None, 1764806402.0),
+])
+def test_t267_reconnect_timing_must_be_finite_and_bounded(monkeypatch, delay, retry_at):
+    payload = _t265_diagnostics()
+    payload["recovery"]["retry_after_seconds"] = delay
+    payload["recovery"]["retry_at"] = retry_at
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("mutation", ["retry_flag", "retry_delay", "retry_at"])
+def test_t267_recovery_action_timing_relationship_is_consistent(monkeypatch, mutation):
+    payload = _t265_diagnostics("reconnect", "offline", False)
+    if mutation == "retry_flag":
+        payload["recovery"]["retry_allowed"] = False
+    elif mutation == "retry_delay":
+        payload["recovery"]["retry_after_seconds"] = None
+    else:
+        payload["recovery"]["retry_at"] = None
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("mutation", ["extra", "missing", "bad_disposition", "bad_timestamp", "action_executed"])
+def test_t268_operator_decision_receipt_is_strict_and_non_executing(monkeypatch, mutation):
+    payload = _t265_diagnostics("none", "online", True)
+    payload["operator_decision"] = {
+        "disposition": "deferred",
+        "recorded_at": "2026-12-04T00:00:00+00:00",
+        "action_executed": False,
+    }
+    if mutation == "extra":
+        payload["operator_decision"]["debug"] = "must-not-escape"
+    elif mutation == "missing":
+        payload["operator_decision"].pop("recorded_at")
+    elif mutation == "bad_disposition":
+        payload["operator_decision"]["disposition"] = "execute"
+    elif mutation == "bad_timestamp":
+        payload["operator_decision"]["recorded_at"] = "2026-12-04T00:00:00"
+    else:
+        payload["operator_decision"]["action_executed"] = True
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+# Mutation-driven regression tests for the five T265–T268 contract gaps found
+# by independent WorkBuddy acceptance. Product validation was already correct;
+# these tests ensure each invariant is directly asserted rather than rejected
+# accidentally by a different validation branch.
+
+@pytest.mark.parametrize(("state", "online"), [
+    ("online", False),
+    ("offline", True),
+])
+def test_t265_recovery_diagnostics_rejects_online_state_mismatch(monkeypatch, state, online):
+    payload = _t265_diagnostics("none", state, online)
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+def test_t265_recovery_diagnostics_rejects_unknown_action_with_valid_none_timing(monkeypatch):
+    payload = _t265_diagnostics("none", "online", True)
+    payload["recovery"]["action"] = "unsupported_action"
+    # Use timing and reason values accepted by the fallback branch too, so the
+    # action allowlist itself is the only reason this payload must be rejected.
+    payload["recovery"]["retry_after_seconds"] = None
+    payload["recovery"]["reason"] = "unknown"
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+def test_t265_recovery_diagnostics_rejects_extra_recovery_field(monkeypatch):
+    payload = _t265_diagnostics()
+    payload["recovery"]["unexpected"] = "must-not-be-accepted"
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("attempts_remaining", [-1, 9])
+def test_t266_recovery_diagnostics_enforces_attempts_remaining_upper_and_lower_bounds(
+    monkeypatch, attempts_remaining
+):
+    payload = _t265_diagnostics()
+    payload["recovery"]["attempts_remaining"] = attempts_remaining
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
+
+@pytest.mark.parametrize("mutation", ["retry_allowed", "retry_delay", "retry_at"])
+def test_t267_none_action_rejects_retry_timing_fields(monkeypatch, mutation):
+    payload = _t265_diagnostics("none", "online", True)
+    if mutation == "retry_allowed":
+        payload["recovery"]["retry_allowed"] = True
+    elif mutation == "retry_delay":
+        payload["recovery"]["retry_after_seconds"] = 1
+    else:
+        payload["recovery"]["retry_at"] = 1764806402.0
+    result = _t265_call_diagnostics(monkeypatch, payload)
+    assert result["isError"] is True
+
