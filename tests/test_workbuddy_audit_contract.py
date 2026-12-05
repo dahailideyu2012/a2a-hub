@@ -26,15 +26,15 @@ def test_t283_audit_record_uses_closed_redacted_schema(caplog):
 
 
 def test_t283_invalid_audit_event_outcome_and_reason_are_rejected():
-    with pytest.raises(ValueError, match="event"):
+    with pytest.raises(ValueError, match="unsupported WorkBuddy audit event"):
         workbuddy_audit.emit(
             "unknown", "ok", connector_id="desktop-01", status=200, token_fp="-"
         )
-    with pytest.raises(ValueError, match="outcome"):
+    with pytest.raises(ValueError, match="unsupported WorkBuddy audit event"):
         workbuddy_audit.emit(
             "claim", "unknown", connector_id="desktop-01", status=200, token_fp="-"
         )
-    with pytest.raises(ValueError, match="reason"):
+    with pytest.raises(ValueError, match="unsupported WorkBuddy audit reason"):
         workbuddy_audit.emit(
             "claim", "denied", connector_id="desktop-01", status=403,
             token_fp="-", reason="raw-secret-value",
