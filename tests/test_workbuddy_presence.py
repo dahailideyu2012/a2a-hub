@@ -1,6 +1,10 @@
 """Durable WorkBuddy presence API tests."""
 from __future__ import annotations
 
+import sqlite3
+
+import pytest
+
 import a2a_hub.server as server
 
 TOKEN = "test-workbuddy-connector-token-0123456789"
