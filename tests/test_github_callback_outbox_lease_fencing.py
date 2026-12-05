@@ -70,3 +70,34 @@ def test_t282_stale_worker_cannot_acknowledge_after_lease_reclaim(tmp_path, monk
     assert new["lease_token"] != old["lease_token"]
     assert box.mark_delivered(old["task_id"], old["lease_token"]) is False
     assert box.mark_delivered(new["task_id"], new["lease_token"]) is True
+
+
+def test_t280_stale_worker_token_is_fenced_when_attempt_counter_repeats(tmp_path, monkeypatch):
+    """A retry resets attempts, so the lease token must independently fence stale workers."""
+    clock = [15_000.0]
+    monkeypatch.setattr(outbox_module.time, "time", lambda: clock[0])
+    box = GithubCallbackOutbox(tmp_path / "same-attempt-different-token.db", lease_seconds=30)
+    assert box.enqueue("same-attempt-task", CALLBACK, "completed", "output")
+
+    stale = box.claim_due()
+    assert stale is not None
+    assert stale["attempts"] == 1
+
+    # Fail while the lease is still valid, then operator-retry resets attempts.
+    assert box.mark_failed(
+        stale["task_id"], stale["attempts"], stale["lease_token"],
+        RuntimeError("first worker failed"),
+    ) is True
+    assert box.retry(stale["task_id"]) is True
+
+    fresh = box.claim_due()
+    assert fresh is not None
+    assert fresh["attempts"] == stale["attempts"] == 1
+    assert fresh["lease_token"] != stale["lease_token"]
+
+    assert box.mark_failed(
+        stale["task_id"], stale["attempts"], stale["lease_token"],
+        RuntimeError("late stale failure"),
+    ) is False
+    assert box.status("same-attempt-task")["status"] == "processing"
+    assert box.mark_delivered(fresh["task_id"], fresh["lease_token"]) is True
