@@ -549,3 +549,28 @@ never claims a task, and never executes the suggested recovery action.
 - **T271:** Two independent SQLite store instances concurrently recording conflicting dispositions for the same snapshot must have exactly one winner.
 - **T272:** Two independent SQLite store instances concurrently replaying the same disposition for the same snapshot must return the same durable receipt timestamp.
 - These tests exercise local temporary SQLite databases and mocked race windows only. They do not enable automatic recovery, background retries, real WorkBuddy Desktop connectivity, or task claims.
+
+
+## T273–T276 — concurrent SQLite presence-schema migration safety
+
+The presence store applies additive SQLite schema migrations during startup.
+When multiple Hub workers start against the same legacy database, they can
+observe a missing column at the same time. One worker may add it first, causing
+the other worker's identical `ALTER TABLE ... ADD COLUMN` to report a duplicate
+column error.
+
+The migration helper tolerates that specific race only after re-reading the
+schema and confirming that the requested column now exists. Lock, I/O, syntax,
+and other SQLite failures continue to propagate; they are not treated as a
+successful migration.
+
+- **T273:** Concurrent initialization against a new empty presence database.
+- **T274:** Concurrent upgrade of legacy presence/event tables, preserving
+  existing heartbeat and error state.
+- **T275:** Repeated startup is idempotent and does not reset durable state or
+  duplicate schema columns.
+- **T276:** A verified duplicate-column race is tolerated, while unrelated
+  SQLite operational errors remain visible.
+
+These checks use temporary local SQLite databases only. They do not access
+production data, credentials, WorkBuddy Desktop, Connector endpoints, or tasks.

@@ -50,23 +50,41 @@ class WorkBuddyPresenceStore:
                     decision_at REAL
                 )
             """)
-            event_columns = {
-                row["name"] for row in db.execute("PRAGMA table_info(workbuddy_connection_events)")
-            }
-            if "recovery_revision" not in event_columns:
-                db.execute(
-                    "ALTER TABLE workbuddy_connection_events "
-                    "ADD COLUMN recovery_revision INTEGER NOT NULL DEFAULT 0"
-                )
-            if "decision_snapshot_id" not in event_columns:
-                db.execute("ALTER TABLE workbuddy_connection_events ADD COLUMN decision_snapshot_id TEXT")
-            if "decision_disposition" not in event_columns:
-                db.execute("ALTER TABLE workbuddy_connection_events ADD COLUMN decision_disposition TEXT")
-            if "decision_at" not in event_columns:
-                db.execute("ALTER TABLE workbuddy_connection_events ADD COLUMN decision_at REAL")
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(workbuddy_presence)")}
-            if "last_heartbeat_seq" not in columns:
-                db.execute("ALTER TABLE workbuddy_presence ADD COLUMN last_heartbeat_seq INTEGER")
+            self._ensure_column(
+                db, "workbuddy_connection_events", "recovery_revision",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            self._ensure_column(
+                db, "workbuddy_connection_events", "decision_snapshot_id", "TEXT",
+            )
+            self._ensure_column(
+                db, "workbuddy_connection_events", "decision_disposition", "TEXT",
+            )
+            self._ensure_column(
+                db, "workbuddy_connection_events", "decision_at", "REAL",
+            )
+            self._ensure_column(
+                db, "workbuddy_presence", "last_heartbeat_seq", "INTEGER",
+            )
+
+    @staticmethod
+    def _ensure_column(
+        db: sqlite3.Connection, table: str, column: str, definition: str
+    ) -> None:
+        """Add one migration column, tolerating only a concurrent duplicate add."""
+        columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+        if column in columns:
+            return
+        try:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column name" not in str(exc).lower():
+                raise
+            # Another process may have completed the same additive migration
+            # after our PRAGMA read. Suppress the race only if it is now present.
+            columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+            if column not in columns:
+                raise
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path, timeout=10)
