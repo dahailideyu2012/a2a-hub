@@ -39,13 +39,35 @@ class IngressLedger:
         self.path = Path(path)
         self._lock = asyncio.Lock()
     def _connect(self) -> sqlite3.Connection:
+        """Open the ledger and retry only transient first-use schema races.
+
+        Multiple worker processes can create the same SQLite file at once.
+        Windows may surface that DDL race as a transient readonly-database
+        OperationalError; retry schema initialization, not arbitrary queries.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.path), timeout=5)
-        conn.execute("""CREATE TABLE IF NOT EXISTS chatgpt_ingress_requests (
-            idempotency_key TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
-            task_id TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_chatgpt_ingress_created ON chatgpt_ingress_requests(created_at DESC)")
-        return conn
+        transient_errors = (
+            "database is locked",
+            "database schema is locked",
+            "attempt to write a readonly database",
+        )
+        for attempt in range(8):
+            conn: sqlite3.Connection | None = None
+            try:
+                conn = sqlite3.connect(str(self.path), timeout=5)
+                conn.execute("""CREATE TABLE IF NOT EXISTS chatgpt_ingress_requests (
+                    idempotency_key TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
+                    task_id TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_chatgpt_ingress_created ON chatgpt_ingress_requests(created_at DESC)")
+                return conn
+            except sqlite3.OperationalError as exc:
+                if conn is not None:
+                    conn.close()
+                message = str(exc).lower()
+                if attempt == 7 or not any(error in message for error in transient_errors):
+                    raise
+                time.sleep(min(0.01 * (2 ** attempt), 0.2))
+        raise RuntimeError("unreachable ingress schema initialization retry state")
     async def reserve(self, key: str, request_hash: str) -> tuple[str, str | None]:
         async with self._lock:
             conn = self._connect()
