@@ -12,6 +12,7 @@ from typing import Any
 
 
 MAX_RECONNECT_ATTEMPTS = 8
+MAX_SCHEMA_INIT_ATTEMPTS = 8
 
 
 class WorkBuddyPresenceStore:
@@ -21,6 +22,26 @@ class WorkBuddyPresenceStore:
         self.db_path = Path(db_path)
         self.ttl_seconds = max(30, int(ttl_seconds))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize_schema_with_retry()
+
+    def _initialize_schema_with_retry(self) -> None:
+        """Retry only transient SQLite lock/read-only races during first-time startup."""
+        for attempt in range(MAX_SCHEMA_INIT_ATTEMPTS):
+            try:
+                self._initialize_schema_once()
+                return
+            except sqlite3.OperationalError as exc:
+                message = str(exc).lower()
+                transient = (
+                    "database is locked" in message
+                    or "database schema is locked" in message
+                    or "attempt to write a readonly database" in message
+                )
+                if not transient or attempt + 1 >= MAX_SCHEMA_INIT_ATTEMPTS:
+                    raise
+                time.sleep(min(0.01 * (2 ** attempt), 0.2))
+
+    def _initialize_schema_once(self) -> None:
         with closing(self._connect()) as db, db:
             db.execute(
                 """
@@ -50,23 +71,41 @@ class WorkBuddyPresenceStore:
                     decision_at REAL
                 )
             """)
-            event_columns = {
-                row["name"] for row in db.execute("PRAGMA table_info(workbuddy_connection_events)")
-            }
-            if "recovery_revision" not in event_columns:
-                db.execute(
-                    "ALTER TABLE workbuddy_connection_events "
-                    "ADD COLUMN recovery_revision INTEGER NOT NULL DEFAULT 0"
-                )
-            if "decision_snapshot_id" not in event_columns:
-                db.execute("ALTER TABLE workbuddy_connection_events ADD COLUMN decision_snapshot_id TEXT")
-            if "decision_disposition" not in event_columns:
-                db.execute("ALTER TABLE workbuddy_connection_events ADD COLUMN decision_disposition TEXT")
-            if "decision_at" not in event_columns:
-                db.execute("ALTER TABLE workbuddy_connection_events ADD COLUMN decision_at REAL")
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(workbuddy_presence)")}
-            if "last_heartbeat_seq" not in columns:
-                db.execute("ALTER TABLE workbuddy_presence ADD COLUMN last_heartbeat_seq INTEGER")
+            self._ensure_column(
+                db, "workbuddy_connection_events", "recovery_revision",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
+            self._ensure_column(
+                db, "workbuddy_connection_events", "decision_snapshot_id", "TEXT",
+            )
+            self._ensure_column(
+                db, "workbuddy_connection_events", "decision_disposition", "TEXT",
+            )
+            self._ensure_column(
+                db, "workbuddy_connection_events", "decision_at", "REAL",
+            )
+            self._ensure_column(
+                db, "workbuddy_presence", "last_heartbeat_seq", "INTEGER",
+            )
+
+    @staticmethod
+    def _ensure_column(
+        db: sqlite3.Connection, table: str, column: str, definition: str
+    ) -> None:
+        """Add one migration column, tolerating only a concurrent duplicate add."""
+        columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+        if column in columns:
+            return
+        try:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column name" not in str(exc).lower():
+                raise
+            # Another process may have completed the same additive migration
+            # after our PRAGMA read. Suppress the race only if it is now present.
+            columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+            if column not in columns:
+                raise
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path, timeout=10)
