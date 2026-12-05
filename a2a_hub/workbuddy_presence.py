@@ -12,6 +12,7 @@ from typing import Any
 
 
 MAX_RECONNECT_ATTEMPTS = 8
+MAX_SCHEMA_INIT_ATTEMPTS = 8
 
 
 class WorkBuddyPresenceStore:
@@ -21,6 +22,26 @@ class WorkBuddyPresenceStore:
         self.db_path = Path(db_path)
         self.ttl_seconds = max(30, int(ttl_seconds))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize_schema_with_retry()
+
+    def _initialize_schema_with_retry(self) -> None:
+        """Retry only transient SQLite lock/read-only races during first-time startup."""
+        for attempt in range(MAX_SCHEMA_INIT_ATTEMPTS):
+            try:
+                self._initialize_schema_once()
+                return
+            except sqlite3.OperationalError as exc:
+                message = str(exc).lower()
+                transient = (
+                    "database is locked" in message
+                    or "database schema is locked" in message
+                    or "attempt to write a readonly database" in message
+                )
+                if not transient or attempt + 1 >= MAX_SCHEMA_INIT_ATTEMPTS:
+                    raise
+                time.sleep(min(0.01 * (2 ** attempt), 0.2))
+
+    def _initialize_schema_once(self) -> None:
         with closing(self._connect()) as db, db:
             db.execute(
                 """

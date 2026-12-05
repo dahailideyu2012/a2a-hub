@@ -324,3 +324,51 @@ def test_t276_migration_suppresses_only_verified_duplicate_column_race(tmp_path)
                 unrelated_failure, "workbuddy_connection_events", "recovery_revision",
                 "INTEGER NOT NULL DEFAULT 0",
             )
+
+
+def test_schema_initialization_retries_transient_sqlite_lock_errors(monkeypatch, tmp_path):
+    from a2a_hub.workbuddy_presence import WorkBuddyPresenceStore
+
+    original = WorkBuddyPresenceStore._initialize_schema_once
+    attempts = {"count": 0}
+
+    def flaky_initialize(self):
+        attempts["count"] += 1
+        if attempts["count"] < 4:
+            raise sqlite3.OperationalError("database is locked")
+        return original(self)
+
+    monkeypatch.setattr(WorkBuddyPresenceStore, "_initialize_schema_once", flaky_initialize)
+    store = WorkBuddyPresenceStore(tmp_path / "retry-lock.db")
+    assert attempts["count"] == 4
+    assert store.get_presence("not-registered") is None
+
+
+def test_schema_initialization_does_not_retry_non_transient_sqlite_errors(monkeypatch, tmp_path):
+    from a2a_hub.workbuddy_presence import WorkBuddyPresenceStore
+
+    attempts = {"count": 0}
+
+    def fail_permission(self):
+        attempts["count"] += 1
+        raise sqlite3.OperationalError("permission denied")
+
+    monkeypatch.setattr(WorkBuddyPresenceStore, "_initialize_schema_once", fail_permission)
+    with pytest.raises(sqlite3.OperationalError, match="permission denied"):
+        WorkBuddyPresenceStore(tmp_path / "no-retry.db")
+    assert attempts["count"] == 1
+
+
+def test_schema_initialization_stops_after_bounded_transient_retries(monkeypatch, tmp_path):
+    from a2a_hub.workbuddy_presence import MAX_SCHEMA_INIT_ATTEMPTS, WorkBuddyPresenceStore
+
+    attempts = {"count": 0}
+
+    def always_locked(self):
+        attempts["count"] += 1
+        raise sqlite3.OperationalError("attempt to write a readonly database")
+
+    monkeypatch.setattr(WorkBuddyPresenceStore, "_initialize_schema_once", always_locked)
+    with pytest.raises(sqlite3.OperationalError, match="readonly database"):
+        WorkBuddyPresenceStore(tmp_path / "bounded-retry.db")
+    assert attempts["count"] == MAX_SCHEMA_INIT_ATTEMPTS
