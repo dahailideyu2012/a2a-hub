@@ -4,7 +4,8 @@ The Durable Object session coordinator exposes an authenticated WebSocket stream
 
 ## Connect and exchange events
 
-- Open `POST /sessions/:sessionId` with the verified tenant and Agent headers to create a session.
+- The authenticated Worker must resolve the namespace ID with `idFromName("session:" + tenantId + ":" + sessionId)` and call the stub through its service binding; the DO checks `state.id.name` against the tenant/session path.
+- Open `POST /sessions/:sessionId` with verified tenant and Agent headers to create a session; reusing an existing session ID returns 409 and cannot reset its event sequence.
 - Connect with `GET /sessions/:sessionId/stream` and `Upgrade: websocket`.
 - The server sends `session.ready` with the current sequence.
 - A client may send `{"type":"ping"}`; the server responds with `{"type":"pong"}`.
