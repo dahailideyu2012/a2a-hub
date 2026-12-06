@@ -525,3 +525,38 @@ def test_changing_ingress_budget_does_not_reset_current_window(client, monkeypat
     monkeypatch.setattr(server.hub.settings, "chatgpt_ingress_rate_limit", 1)
     second = client.get(f"{BASE}/tasks", headers={"X-ChatGPT-Ingress-Token": TOKEN})
     assert second.status_code == 429
+
+
+def _reserve_with_independent_ledger(db_path: str, key: str, request_hash: str, barrier) -> object:
+    import asyncio
+    from a2a_hub.chatgpt_ingress import IngressLedger
+
+    barrier.wait(timeout=10)
+    return asyncio.run(IngressLedger(db_path).reserve(key, request_hash))
+
+
+def test_concurrent_reservations_across_independent_ledger_instances(tmp_path):
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from a2a_hub.chatgpt_ingress import IdempotencyPending, IngressLedger
+
+    db_path = str(tmp_path / "multi-instance-ingress.db")
+    key = "multi-instance-reserve-01"
+    request_hash = "e" * 64
+    barrier = threading.Barrier(8)
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        outcomes = list(executor.map(
+            lambda _: _reserve_with_independent_ledger(db_path, key, request_hash, barrier),
+            range(8),
+        ))
+
+    assert outcomes.count(("reserved", None)) == 1
+    assert sum(isinstance(item, IdempotencyPending) for item in outcomes) == 7
+
+    asyncio.run(IngressLedger(db_path).complete(key, request_hash, "task-multi-instance-01"))
+    assert asyncio.run(IngressLedger(db_path).reserve(key, request_hash)) == (
+        "replay",
+        "task-multi-instance-01",
+    )
