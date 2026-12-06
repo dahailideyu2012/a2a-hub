@@ -43,7 +43,7 @@ test("dispatch marks sent rows and returns a bounded summary", async () => {
   assert.equal(sent.length, 1);
   assert.equal(sent[0].messageId, "m1");
   assert.equal(result.results[0].status, "dispatched");
-  assert.match(db.calls.at(-1).sql, /status='pending'/);
+  assert.match(db.calls.at(-1).sql, /status='dispatching'/);
 });
 
 test("dispatch schedules exponential retry on queue failure", async () => {
