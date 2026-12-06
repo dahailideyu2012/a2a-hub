@@ -114,8 +114,8 @@ export class AgentSessionCoordinator {
       if (action === "events" && request.method === "POST") {
         const body = await request.json();
         if (!validId(body.eventId) || !validId(body.type)) return json({ error: "invalid_event" }, 400);
-        const encoded = JSON.stringify(body.payload ?? {});
-        if (new TextEncoder().encode(encoded).byteLength > MAX_EVENT_BYTES) return json({ error: "event_too_large" }, 413);
+        const encodedPayload = JSON.stringify(body.payload ?? {});
+        if (new TextEncoder().encode(encodedPayload).byteLength > MAX_EVENT_BYTES) return json({ error: "event_too_large" }, 413);
         const dedupeKey = dedupePrefix(tenantId, sessionId) + encoded(body.eventId);
         const result = await this.state.storage.transaction(async (txn) => {
           const current = await txn.get(key);
@@ -124,7 +124,7 @@ export class AgentSessionCoordinator {
           const duplicate = await txn.get(dedupeKey);
           if (duplicate) return { kind: "replay", event: duplicate };
           const sequence = current.sequence + 1;
-          const event = { eventId: body.eventId, type: body.type, payload: JSON.parse(encoded), sequence, createdAt: Math.floor(Date.now() / 1000) };
+          const event = { eventId: body.eventId, type: body.type, payload: JSON.parse(encodedPayload), sequence, createdAt: Math.floor(Date.now() / 1000) };
           await txn.put({
             [key]: { ...current, sequence },
             [eventKey(tenantId, sessionId, sequence)]: event,
