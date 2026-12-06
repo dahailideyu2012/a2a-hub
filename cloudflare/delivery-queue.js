@@ -1,0 +1,96 @@
+const MAX_BATCH = 100;
+const MAX_ATTEMPTS = 12;
+const MAX_BACKOFF_SECONDS = 3600;
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+function requiredString(value, name, max = 256) {
+  if (typeof value !== "string" || !value.trim() || value.length > max) {
+    throw new TypeError(`${name} must be a non-empty string (max ${max})`);
+  }
+  return value.trim();
+}
+
+export async function enqueueDelivery(db, input, now = Math.floor(Date.now() / 1000)) {
+  const tenantId = requiredString(input.tenantId, "tenantId");
+  const messageId = requiredString(input.messageId, "messageId");
+  const payload = input.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new TypeError("payload must be an object");
+  }
+  const encoded = JSON.stringify(payload);
+  if (encoded.length > 256 * 1024) throw new RangeError("payload exceeds 256 KiB");
+  const outboxId = input.outboxId || crypto.randomUUID();
+  await db.prepare(
+    "INSERT INTO delivery_outbox(id, tenant_id, message_id, payload_json, status, attempts, next_attempt_at, created_at, updated_at) VALUES(?,?,?,?, 'pending', 0, ?, ?, ?) ON CONFLICT(tenant_id, message_id) DO NOTHING"
+  ).bind(outboxId, tenantId, messageId, encoded, now, now, now).run();
+  return { outboxId, tenantId, messageId, status: "pending" };
+}
+
+export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 1000), limit = 50 } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH) {
+    throw new RangeError(`limit must be between 1 and ${MAX_BATCH}`);
+  }
+  const rows = await db.prepare(
+    "SELECT id, tenant_id, message_id, payload_json, attempts FROM delivery_outbox WHERE status='pending' AND next_attempt_at<=? ORDER BY created_at, id LIMIT ?"
+  ).bind(now, limit).all();
+  const results = [];
+  for (const row of rows.results || []) {
+    try {
+      await queue.send({
+        outboxId: row.id,
+        tenantId: row.tenant_id,
+        messageId: row.message_id,
+        payload: JSON.parse(row.payload_json),
+      });
+      await db.prepare(
+        "UPDATE delivery_outbox SET status='dispatched', attempts=attempts+1, dispatched_at=?, updated_at=?, last_error_code=NULL WHERE id=? AND status='pending'"
+      ).bind(now, now, row.id).run();
+      results.push({ id: row.id, status: "dispatched" });
+    } catch (error) {
+      const attempts = Number(row.attempts || 0) + 1;
+      const dead = attempts >= MAX_ATTEMPTS;
+      const delay = Math.min(2 ** Math.min(attempts, 10), MAX_BACKOFF_SECONDS);
+      const code = error?.name === "TypeError" ? "queue_send_type_error" : "queue_send_failed";
+      await db.prepare(
+        "UPDATE delivery_outbox SET status=?, attempts=?, next_attempt_at=?, last_error_code=?, updated_at=? WHERE id=? AND status='pending'"
+      ).bind(dead ? "dead" : "pending", attempts, now + delay, code, now, row.id).run();
+      results.push({ id: row.id, status: dead ? "dead" : "retry", retryAt: now + delay, errorCode: code });
+    }
+  }
+  return { scanned: (rows.results || []).length, results };
+}
+
+export async function handleDeliveryQueue(batch, env) {
+  if (!env.DELIVERY_HANDLER || typeof env.DELIVERY_HANDLER.fetch !== "function") {
+    for (const message of batch.messages) message.retry({ delaySeconds: 60 });
+    return;
+  }
+  for (const message of batch.messages) {
+    try {
+      const response = await env.DELIVERY_HANDLER.fetch(new Request("https://delivery.internal/v1/deliver", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-a2a-internal": "queue" },
+        body: JSON.stringify(message.body),
+      }));
+      if (response.ok) message.ack();
+      else message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 10), MAX_BACKOFF_SECONDS) });
+    } catch {
+      message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 10), MAX_BACKOFF_SECONDS) });
+    }
+  }
+}
+
+export async function outboxHealth(db, now = Math.floor(Date.now() / 1000)) {
+  const row = await db.prepare(
+    "SELECT SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='dead' THEN 1 ELSE 0 END) AS dead, MIN(CASE WHEN status='pending' THEN next_attempt_at END) AS next_due FROM delivery_outbox"
+  ).first();
+  return { pending: Number(row?.pending || 0), dead: Number(row?.dead || 0), nextDueAt: row?.next_due ?? null, checkedAt: now };
+}
+
+export { MAX_ATTEMPTS };
