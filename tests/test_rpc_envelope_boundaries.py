@@ -20,6 +20,8 @@ async def test_boolean_request_id_is_rejected_as_invalid_request(dispatcher):
         {"jsonrpc": "2.0", "id": True, "method": "agents/list", "params": {}}
     )
     assert response["error"]["code"] == JsonRpcErrorCodes.INVALID_REQUEST
+    # Invalid request IDs must not be echoed (bool is also an int subclass in Python).
+    assert "id" not in response
 
 
 @pytest.mark.asyncio
