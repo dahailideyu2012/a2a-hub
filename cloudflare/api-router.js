@@ -24,7 +24,9 @@ async function handleSessionRequest(request, env, identity) {
   if (!match) return json({ error: "not_found" }, 404);
   if (!env.AGENT_SESSIONS || typeof env.AGENT_SESSIONS.idFromName !== "function") return json({ error: "session_service_unavailable" }, 503);
   let sessionId;
-  try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }\n  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(sessionId)) return json({ error: "invalid_session_id" }, 400);\n  const action = match[2] || "session";
+  try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(sessionId)) return json({ error: "invalid_session_id" }, 400);
+  const action = match[2] || "session";
   const required = request.method === "GET" ? "sessions:read" : "sessions:write";
   if (!hasScope(identity, required)) return json({ error: "insufficient_scope" }, 403);
 
