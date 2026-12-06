@@ -160,3 +160,65 @@ async def test_registry_kill_reaps_a_running_stream_and_natural_exit_is_idempote
     assert not registry.is_running("external-kill")
     assert "external-kill" not in registry._procs
     assert await registry.kill("external-kill") is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name != "nt", reason="Windows taskkill /T process-tree behavior")
+@pytest.mark.parametrize("stop_mode", ["stream_cancel", "registry_kill"])
+async def test_windows_cancellation_stops_descendant_heartbeat(tmp_path: Path, stop_mode: str):
+    registry = base.ProcessRegistry()
+    ready_marker = tmp_path / f"{stop_mode}-child-ready"
+    heartbeat = tmp_path / f"{stop_mode}-child-heartbeat"
+
+    child_code = (
+        "import pathlib,time\n"
+        f"ready=pathlib.Path({str(ready_marker)!r})\n"
+        f"beat=pathlib.Path({str(heartbeat)!r})\n"
+        "ready.write_text('ready', encoding='utf-8')\n"
+        "while True:\n"
+        "    with beat.open('a', encoding='utf-8') as stream: stream.write('x')\n"
+        "    time.sleep(0.05)\n"
+    )
+    parent_code = (
+        "import pathlib,subprocess,sys,time\n"
+        f"child=subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
+        f"ready=pathlib.Path({str(ready_marker)!r})\n"
+        "deadline=time.monotonic()+8\n"
+        "while not ready.exists() and time.monotonic()<deadline: time.sleep(0.02)\n"
+        "if not ready.exists(): raise SystemExit('child did not become ready')\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+
+    ready = asyncio.Event()
+    lines: list[str] = []
+    stream = base.run_command_stream(
+        [sys.executable, "-c", parent_code],
+        timeout=30,
+        task_id=f"windows-tree-{stop_mode}",
+        registry=registry,
+    )
+    consumer = asyncio.create_task(_consume(stream, ready, lines))
+    await asyncio.wait_for(ready.wait(), timeout=12)
+    assert len(lines) == 1 and lines[0].isdigit()
+    assert ready_marker.read_text(encoding="utf-8") == "ready"
+
+    if stop_mode == "stream_cancel":
+        consumer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await consumer
+    else:
+        assert await registry.kill(f"windows-tree-{stop_mode}") is True
+        with pytest.raises(base.AdapterError, match="命令退出码"):
+            await consumer
+
+    deadline = asyncio.get_running_loop().time() + 5
+    while not heartbeat.exists() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.05)
+    assert heartbeat.exists(), "descendant must have started its heartbeat before stop"
+    size_after_stop = heartbeat.stat().st_size
+    await asyncio.sleep(0.35)
+    assert heartbeat.stat().st_size == size_after_stop, (
+        "descendant process continued writing after Windows process-tree termination"
+    )
+    assert not registry.is_running(f"windows-tree-{stop_mode}")
