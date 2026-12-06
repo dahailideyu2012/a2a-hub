@@ -10,7 +10,7 @@ function fakeDb(row = null) {
       return { bind(...args) {
         return {
           async run() { calls.push({ sql, args }); return { success: true }; },
-          async first() { calls.push({ sql, args }); return row; },
+          async first() { calls.push({ sql, args }); return sql.includes("FROM api_keys") && row?.key_status === "revoked" ? null : row; },
         };
       } };
     },
@@ -57,7 +57,8 @@ test("authorization enforces tenant active state, expiry and scopes", async () =
 
 test("bearer parser rejects malformed authorization headers", () => {
   assert.equal(bearerToken(new Request("https://x", { headers: { authorization: "Bearer abc_123" } })), "abc_123");
-  assert.equal(bearerToken(new Request("https://x", { headers: { authorization: "bearer abc" } })), null);
+  assert.equal(bearerToken(new Request("https://x", { headers: { authorization: "bearer abc" } })), "abc");
+  assert.equal(bearerToken(new Request("https://x", { headers: { authorization: "BEARER abc" } })), "abc");
   assert.equal(bearerToken(new Request("https://x", { headers: { authorization: "Bearer a b" } })), null);
 });
 
@@ -69,4 +70,13 @@ test("request authentication returns 401 for missing token and identity on succe
   const ok = await authenticateRequest(new Request("https://x", { headers: { authorization: `Bearer ${key}` } }), db, ["agents:write"], 200);
   assert.equal(ok.ok, true);
   assert.equal(ok.identity.tenantId, "tenant-1");
+});
+
+test("authorization SQL excludes revoked API keys", async () => {
+  const key = "a2a_live_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  const row = { key_id: "key-1", tenant_id: "tenant-1", scopes_json: '["*"]', expires_at: null, tenant_status: "active" };
+  const db = fakeDb({ ...row, key_status: "revoked" });
+  assert.equal(await authorizeApiKey(db, key, [], 200), null);
+  const lookup = db.calls.find((entry) => entry.sql.includes("FROM api_keys"));
+  assert.match(lookup.sql, /k\.status='active'/);
 });
