@@ -189,3 +189,29 @@ async def test_repeated_kill_after_process_exit_is_a_noop(monkeypatch):
     assert await registry.kill("task-1") is False
     assert await registry.kill_all() is None
     assert calls == [303]
+
+
+
+@pytest.mark.asyncio
+async def test_kill_all_attempts_remaining_processes_after_one_failure(monkeypatch):
+    registry = base.ProcessRegistry()
+    first = FakeProcess(401)
+    second = FakeProcess(402)
+    registry.register("task-1", first)
+    registry.register("task-2", second)
+    attempted: list[int] = []
+
+    async def terminate(proc):
+        attempted.append(proc.pid)
+        if proc is first:
+            raise RuntimeError("synthetic termination failure")
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", terminate)
+
+    with pytest.raises(RuntimeError, match="synthetic termination failure"):
+        await registry.kill_all()
+
+    assert attempted == [401, 402]
+    assert first.returncode is None
+    assert second.returncode == 0
