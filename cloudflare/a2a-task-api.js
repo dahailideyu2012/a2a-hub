@@ -42,7 +42,14 @@ export async function submitTask(db, identity, input, now = Math.floor(Date.now(
     .bind(id, tenantId, contextId, initiatorAgentId, targetAgentId, idempotencyKey, taskJson, now, now).run();
   const row = await db.prepare(SELECT_TASK + " WHERE tenant_id=? AND idempotency_key=? LIMIT 1").bind(tenantId, idempotencyKey).first();
   if (!row) throw new Error("task persistence failed");
-  return { task: decodeTask(row), replayed: row.id !== id };
+  const replayed = row.id !== id;
+  if (replayed && (row.task_json !== taskJson || row.context_id !== contextId ||
+      row.initiator_agent_id !== initiatorAgentId || (row.target_agent_id ?? null) !== targetAgentId)) {
+    const error = new Error("idempotency key reused with a different task request");
+    error.code = "idempotency_conflict";
+    throw error;
+  }
+  return { task: decodeTask(row), replayed };
 }
 
 export async function getTask(db, tenantId, id) {
@@ -104,6 +111,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     return json({ error: "not_found" }, 404);
   } catch (error) {
+    if (error.code === "idempotency_conflict") return json({ error: "idempotency_conflict" }, 409);
     if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.message === "insufficient_scope") return json({ error: "insufficient_scope" }, 403);
     return json({ error: "task_service_unavailable" }, 503);
