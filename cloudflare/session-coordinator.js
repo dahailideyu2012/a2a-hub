@@ -62,9 +62,11 @@ export class AgentSessionCoordinator {
     const tenantId = request.headers.get("x-a2a-tenant-id");
     const agentId = request.headers.get("x-a2a-agent-id");
     if (!validId(tenantId) || !validId(agentId)) return json({ error: "unauthorized" }, 401);
-    const match = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(heartbeat|events|close|stream))?$/.exec(url.pathname);
+    const match = /^\/sessions\/([^/]+)(?:\/(heartbeat|events|close|stream))?$/.exec(url.pathname);
     if (!match) return json({ error: "not_found" }, 404);
-    let sessionId;\n    try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }\n    if (!validId(sessionId)) return json({ error: "invalid_session_id" }, 400);\n    if (this.state.id?.name !== sessionObjectName(tenantId, sessionId)) return json({ error: "session_identity_mismatch" }, 403);
+    let sessionId;
+    try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }\n    if (!validId(sessionId)) return json({ error: "invalid_session_id" }, 400);
+    if (this.state.id?.name !== sessionObjectName(tenantId, sessionId)) return json({ error: "session_identity_mismatch" }, 403);
     const action = match[2] || "session";
     const key = sessionKey(tenantId, sessionId);
 
