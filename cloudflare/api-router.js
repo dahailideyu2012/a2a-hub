@@ -44,7 +44,7 @@ async function handleSessionRequest(request, env, identity) {
   const agent = await getAgent(env.A2A_HUB_DB, identity.tenantId, agentId);
   if (!agent || agent.status !== "active") return json({ error: "agent_not_active" }, 403);
 
-  const objectName = "session:" + identity.tenantId + ":" + sessionId;
+  const objectName = "session:" + encodeURIComponent(identity.tenantId) + ":" + encodeURIComponent(sessionId);
   const stub = env.AGENT_SESSIONS.get(env.AGENT_SESSIONS.idFromName(objectName));
   const headers = new Headers();
   headers.set("x-a2a-tenant-id", identity.tenantId);
