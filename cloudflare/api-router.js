@@ -7,7 +7,7 @@ import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
 const MCP_PATH = "/mcp";
-const SESSION_PATH = /^\/v1\/sessions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(heartbeat|events|close|stream))?$/;
+const SESSION_PATH = /^\/v1\/sessions\/([^/]+)(?:\/(heartbeat|events|close|stream))?$/;
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -23,7 +23,8 @@ async function handleSessionRequest(request, env, identity) {
   const match = SESSION_PATH.exec(url.pathname);
   if (!match) return json({ error: "not_found" }, 404);
   if (!env.AGENT_SESSIONS || typeof env.AGENT_SESSIONS.idFromName !== "function") return json({ error: "session_service_unavailable" }, 503);
-  let sessionId;\n  try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }\n  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(sessionId)) return json({ error: "invalid_session_id" }, 400);\n  const action = match[2] || "session";
+  let sessionId;
+  try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }\n  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(sessionId)) return json({ error: "invalid_session_id" }, 400);\n  const action = match[2] || "session";
   const required = request.method === "GET" ? "sessions:read" : "sessions:write";
   if (!hasScope(identity, required)) return json({ error: "insufficient_scope" }, 403);
 
