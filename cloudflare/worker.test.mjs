@@ -49,3 +49,32 @@ test("proxy preserves path and query while stripping hop-by-hop headers", async 
   assert.equal(response.headers.get("x-powered-by"), null);
   assert.equal(response.headers.get("x-frame-options"), "DENY");
 });
+
+test("POST proxy forwards streamed body with Node-compatible duplex", async (t) => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (request) => {
+    captured = request;
+    return new Response("accepted", { status: 202 });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const request = new Request("https://edge.example/v1/messages", {
+    method: "POST", headers: { "content-type": "application/json" }, body: '{"hello":"world"}',
+  });
+  const response = await worker.fetch(request, { HUB_ORIGIN: "https://origin.example/base" });
+  assert.equal(response.status, 202);
+  assert.equal(captured.url, "https://origin.example/base/v1/messages");
+  assert.equal(await captured.text(), '{"hello":"world"}');
+});
+test("client supplied forwarded headers are discarded and trusted edge IP is used", async (t) => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (request) => { captured = request; return new Response("ok"); };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const request = new Request("https://edge.example/api", {
+    headers: { "x-forwarded-for": "203.0.113.99", "x-forwarded-host": "attacker.invalid", "cf-connecting-ip": "198.51.100.10" },
+  });
+  await worker.fetch(request, { HUB_ORIGIN: "https://origin.example" });
+  assert.equal(captured.headers.get("x-forwarded-for"), "198.51.100.10");
+  assert.equal(captured.headers.get("x-forwarded-host"), "edge.example");
+});
