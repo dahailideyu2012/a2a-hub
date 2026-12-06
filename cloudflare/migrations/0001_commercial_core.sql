@@ -1,7 +1,6 @@
 -- Cloudflare D1 commercial core schema (SQLite-compatible).
+-- D1 enforces foreign keys; local SQLite tests enable them on the test connection.
 -- Store only API-key digests; raw credentials are shown once at creation time.
-
-PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS tenants (
     id TEXT PRIMARY KEY,
