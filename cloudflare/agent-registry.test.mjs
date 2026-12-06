@@ -45,6 +45,9 @@ test("registration rejects unsafe endpoints and oversized capabilities", async (
     externalId: "x", name: "X", protocol: "a2a", endpoint: "https://user:pass@agent.example", capabilities: {},
   }), /public HTTPS/);
   await assert.rejects(() => registerAgent(mockDb(), "t", {
+    externalId: "x", name: "X", protocol: "a2a", endpoint: "https://127.0.0.1/agent", capabilities: {},
+  }), /public HTTPS/);
+  await assert.rejects(() => registerAgent(mockDb(), "t", {
     externalId: "x", name: "X", protocol: "a2a", capabilities: { blob: "x".repeat(17000) },
   }), /16 KiB/);
 });
@@ -80,6 +83,15 @@ test("HTTP handler enforces scopes before registration", async () => {
   }), db, { tenantId: "tenant-1", scopes: ["agents:read"] });
   assert.equal(denied.status, 403);
   assert.equal(db.calls.length, 0);
+});
+
+test("HTTP handler exposes capability discovery under read scope", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).items.length, 1);
 });
 
 test("HTTP handler lists tenant agents and rejects invalid limits", async () => {
