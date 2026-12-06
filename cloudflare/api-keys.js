@@ -35,10 +35,12 @@ export async function issueApiKey(db, { tenantId, label, scopes = [], expiresAt 
   const rawKey = KEY_PREFIX + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   const keyHash = await hashApiKey(rawKey);
   const keyId = crypto.randomUUID();
-  await db.prepare(
+  const normalizedScopes = [...new Set(scopes)].sort();
+  const inserted = await db.prepare(
     "INSERT INTO api_keys(id, tenant_id, label, key_prefix, key_hash, scopes_json, status, created_at, expires_at) SELECT ?, id, ?, ?, ?, ?, 'active', ?, ? FROM tenants WHERE id=? AND status='active'"
-  ).bind(keyId, label.trim(), rawKey.slice(0, 16), keyHash, JSON.stringify([...new Set(scopes)].sort()), now, expiresAt, tenantId).run();
-  return { id: keyId, key: rawKey, prefix: rawKey.slice(0, 16), scopes: [...new Set(scopes)].sort(), expiresAt };
+  ).bind(keyId, label.trim(), rawKey.slice(0, 16), keyHash, JSON.stringify(normalizedScopes), now, expiresAt, tenantId).run();
+  if (inserted.meta && inserted.meta.changes === 0) throw new Error("tenant does not exist or is not active");
+  return { id: keyId, key: rawKey, prefix: rawKey.slice(0, 16), scopes: normalizedScopes, expiresAt };
 }
 
 export async function authorizeApiKey(db, rawKey, requiredScopes = [], now = Math.floor(Date.now() / 1000)) {
