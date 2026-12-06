@@ -3,6 +3,7 @@ import { AgentSessionCoordinator } from "./session-coordinator.js";
 export { AgentSessionCoordinator };
 
 import { dispatchOutbox, handleDeliveryQueue } from "./delivery-queue.js";
+import { dispatchTaskOutbox, handleTaskQueue } from "./task-queue.js";
 
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
@@ -54,12 +55,14 @@ function withSecurityHeaders(response, requestUrl) {
 
 export default {
   async scheduled(controller, env, ctx) {
-    if (!env.A2A_HUB_DB || !env.DELIVERY_QUEUE) return;
-    ctx.waitUntil(dispatchOutbox(env.A2A_HUB_DB, env.DELIVERY_QUEUE));
+    if (!env.A2A_HUB_DB) return;
+    if (env.DELIVERY_QUEUE) ctx.waitUntil(dispatchOutbox(env.A2A_HUB_DB, env.DELIVERY_QUEUE));
+    if (env.TASK_QUEUE) ctx.waitUntil(dispatchTaskOutbox(env.A2A_HUB_DB, env.TASK_QUEUE));
   },
 
   async queue(batch, env) {
-    await handleDeliveryQueue(batch, env);
+    if (batch.queue === "a2a-hub-task-execution") return handleTaskQueue(batch, env);
+    return handleDeliveryQueue(batch, env);
   },
 
   async fetch(request, env) {
