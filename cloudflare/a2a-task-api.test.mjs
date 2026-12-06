@@ -8,22 +8,36 @@ const row = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", initiato
   result_json: null, error_json: null, created_at: 10, updated_at: 10, completed_at: null };
 function dbMock({ agent = { id: "agent-1" }, task = row, rows = [row], changes = 1 } = {}) {
  const calls = [];
- return { calls, prepare(sql) { return { bind(...args) { return {
-  async first() { calls.push({sql,args}); if(sql.startsWith("SELECT id FROM agents")) return agent; if(sql.includes("FROM a2a_tasks")) return task; return null; },
-  async all() { calls.push({sql,args}); return {results:rows}; },
-  async run() { calls.push({sql,args}); return {meta:{changes}}; },
- };}};}};
+ return {
+  calls,
+  prepare(sql) {
+   return {
+    sql, args: [],
+    bind(...args) { this.args = args; return this; },
+    async first() { calls.push({sql,args:this.args}); if(sql.startsWith("SELECT id FROM agents")) return agent; if(sql.includes("FROM a2a_tasks")) return task; return null; },
+    async all() { calls.push({sql,args:this.args}); return {results:rows}; },
+    async run() { calls.push({sql,args:this.args}); return {meta:{changes}}; },
+   };
+  },
+  async batch(statements) {
+   calls.push({batch:statements.length});
+   for (const statement of statements) calls.push({sql:statement.sql,args:statement.args,inBatch:true});
+   return statements.map(() => ({meta:{changes}}));
+  },
+ };
 }
-test("submission verifies active tenant-owned Agents and persists a bounded task", async () => {
+test("submission verifies active tenant-owned Agents and atomically creates task plus outbox", async () => {
  const db=dbMock();
  const out=await submitTask(db,identity,{contextId:"ctx-1",initiatorAgentId:"agent-1",targetAgentId:"agent-2",idempotencyKey:"req-1",task:{message:"hello"}},10);
  assert.equal(out.task.id,"task-1");
- assert.match(db.calls.find(x=>x.sql?.startsWith("INSERT")).sql,/ON CONFLICT\(tenant_id,idempotency_key\)/);
+ assert.equal(db.calls.find(x=>x.batch)?.batch,2);
+ assert.match(db.calls.find(x=>x.sql?.startsWith("INSERT INTO a2a_tasks")).sql,/ON CONFLICT\(tenant_id,idempotency_key\)/);
+ assert.match(db.calls.find(x=>x.sql?.startsWith("INSERT INTO task_outbox")).sql,/SELECT .* FROM a2a_tasks/);
 });
-test("submission rejects inactive initiator before insert", async () => {
+test("submission rejects inactive initiator before any insert", async () => {
  const db=dbMock({agent:null});
  await assert.rejects(()=>submitTask(db,identity,{contextId:"c",initiatorAgentId:"agent-1",idempotencyKey:"k",task:{}}),/not active/);
- assert.equal(db.calls.some(x=>x.sql?.startsWith("INSERT")),false);
+ assert.equal(db.calls.some(x=>x.batch),false);
 });
 test("task listing always filters tenant and validates cursor bounds", async () => {
  const db=dbMock();
@@ -33,11 +47,20 @@ test("task listing always filters tenant and validates cursor bounds", async () 
  assert.equal(db.calls[0].args[0],"tenant-1");
  await assert.rejects(()=>listTasks(db,"tenant-1",{limit:101}),/between 1 and 100/);
 });
-test("cancel is tenant-scoped and only changes non-terminal tasks", async () => {
+test("cancel is tenant-scoped and atomically cancels only tasks with pending outbox", async () => {
  const db=dbMock();
  assert.equal(await cancelTask(db,"tenant-1","task-1",20),true);
- assert.match(db.calls[0].sql,/status NOT IN \('completed','failed','canceled'\)/);
- assert.equal(db.calls[0].args[2],"tenant-1");
+ const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks"));
+ assert.match(update.sql,/status NOT IN \('completed','failed','canceled'\)/);
+ assert.match(update.sql,/task_outbox WHERE tenant_id=\? AND task_id=\? AND status='pending'/);
+ assert.equal(update.args[2],"tenant-1");
+ assert.match(db.calls.find(x=>x.sql?.startsWith("UPDATE task_outbox")).sql,/status='pending'/);
+});
+test("cancel cannot claim success once task outbox is no longer pending", async () => {
+ const db=dbMock({changes:0});
+ assert.equal(await cancelTask(db,"tenant-1","task-1",20),false);
+ const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks"));
+ assert.match(update.sql,/EXISTS \(SELECT 1 FROM task_outbox/);
 });
 test("HTTP handlers enforce scopes before database calls", async () => {
  const db=dbMock();
@@ -45,7 +68,6 @@ test("HTTP handlers enforce scopes before database calls", async () => {
  assert.equal(response.status,403);
  assert.equal(db.calls.length,0);
 });
-
 test("same task idempotency key with changed content is rejected", async () => {
  const db=dbMock({task:{...row,task_json:'{"message":"original"}'}});
  await assert.rejects(
@@ -60,16 +82,15 @@ test("getTask binds tenant id in its SQL predicate", async () => {
  assert.ok(query);
  assert.deepEqual(query.args,["tenant-1","task-1"]);
 });
-
 test("task lookup cannot disclose another tenant's colliding task id", async () => {
- const foreign = { ...row, tenant_id: "tenant-2" };
- const calls = [];
- const db = { prepare(sql) { return { bind(...args) { return { async first() {
-   calls.push({sql,args});
-   if (!sql.includes("FROM a2a_tasks")) return null;
-   if (sql.includes("tenant_id=?") && args[0] !== foreign.tenant_id) return null;
-   return foreign;
- }}; }}; } };
+ const foreign={...row,tenant_id:"tenant-2"};
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {async first(){
+  calls.push({sql,args});
+  if(!sql.includes("FROM a2a_tasks")) return null;
+  if(sql.includes("tenant_id=?") && args[0]!==foreign.tenant_id) return null;
+  return foreign;
+ }};}};}};
  assert.equal(await getTask(db,"tenant-1","task-1"),null);
  assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
 });

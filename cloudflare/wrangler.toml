@@ -28,3 +28,14 @@ class_name = "AgentSessionCoordinator"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["AgentSessionCoordinator"]
+
+[[queues.producers]]
+binding = "TASK_QUEUE"
+queue = "a2a-hub-task-execution"
+
+[[queues.consumers]]
+queue = "a2a-hub-task-execution"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 12
+dead_letter_queue = "a2a-hub-task-execution-dlq"
