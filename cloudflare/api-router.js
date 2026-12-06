@@ -60,15 +60,6 @@ async function handleSessionRequest(request, env, identity) {
   return stub.fetch(new Request(internalUrl, { method, headers, body }));
 }
 
-const mcpHandler = createMcpHandler({
-  services: {
-    discoverAgents: (identity, args) => discoverAgents(globalThis.__A2A_DB__, identity.tenantId, args.capability, args),
-    sendMessage: (identity, args) => createMessage(globalThis.__A2A_DB__, identity, args),
-    submitTask: (identity, args) => submitTask(globalThis.__A2A_DB__, identity, args),
-    getUsageSummary: (identity) => getUsageSummary(globalThis.__A2A_DB__, identity.tenantId),
-  },
-});
-
 export async function routeApiRequest(request, env) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, "");
