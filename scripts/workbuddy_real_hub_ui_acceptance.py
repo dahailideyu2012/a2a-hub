@@ -143,6 +143,11 @@ class ProxyState:
             self.events.append({"action": action, "http_status": status,
                                 "at": datetime.now(timezone.utc).isoformat()})
 
+    def record_error(self, action: str, category: str) -> None:
+        """Record a bounded error category; never retain URLs, headers, or bodies."""
+        with self.lock:
+            self.errors.append(f"{action}:{category}")
+
 
 class WorkBuddyProxyHandler(BaseHTTPRequestHandler):
     state: ProxyState
@@ -219,11 +224,14 @@ class WorkBuddyProxyHandler(BaseHTTPRequestHandler):
                         status, raw = 502, b'{"detail":"isolated Hub response exceeded the proxy limit"}'
             except urllib.error.HTTPError as exc:
                 status = exc.code
+                action = proxy_action(path)
+                self.server.state.record_error(action, f"upstream_http_{status}")
                 raw = json.dumps({"detail": f"isolated Hub returned HTTP {status}"}).encode("utf-8")
             action = proxy_action(path)
             self.server.state.record(action, status)
             self._reply(status, raw)
-        except (OSError, ValueError, urllib.error.URLError):
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            self.server.state.record_error(proxy_action(path), f"upstream_transport_{type(exc).__name__}")
             self._json(502, {"detail": "isolated Hub proxy request failed"})
 
 
@@ -486,3 +494,14 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+def test_proxy_error_diagnostics_store_only_bounded_categories():
+    state = ui.ProxyState("http://127.0.0.1:12345")
+    state.record_error("claim", "upstream_transport_ConnectionRefusedError")
+    state.record_error("result", "upstream_http_502")
+    assert state.errors == [
+        "claim:upstream_transport_ConnectionRefusedError",
+        "result:upstream_http_502",
+    ]
+    assert "127.0.0.1" not in json.dumps(state.errors)
+    assert "token" not in json.dumps(state.errors)
