@@ -43,3 +43,11 @@ test("task queue consumer retries without a handler and acknowledges successful 
  assert.equal(new URL(captured.url).pathname,"/v1/internal/tasks/execute");
  assert.equal(captured.headers.get("x-a2a-internal"),"task-queue");
 });
+
+test("task execution handler retries transient downstream failures", async () => {
+ let retry;
+ await handleTaskQueue({messages:[{body:{taskId:"task-2"},attempts:3,ack(){},retry(options){retry=options;}}]}, {
+  TASK_HANDLER:{async fetch(){return new Response("busy",{status:503});}}
+ });
+ assert.equal(retry.delaySeconds,8);
+});
