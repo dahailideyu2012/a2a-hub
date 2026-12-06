@@ -36,9 +36,10 @@ export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH) {
     throw new RangeError(`limit must be between 1 and ${MAX_BATCH}`);
   }
+  const leaseUntil = now + 120;
   const rows = await db.prepare(
-    "SELECT id, tenant_id, message_id, payload_json, attempts FROM delivery_outbox WHERE status='pending' AND next_attempt_at<=? ORDER BY created_at, id LIMIT ?"
-  ).bind(now, limit).all();
+    "UPDATE delivery_outbox SET status='dispatching', attempts=attempts+1, lease_until=?, updated_at=? WHERE id IN (SELECT id FROM delivery_outbox WHERE (status='pending' AND next_attempt_at<=?) OR (status='dispatching' AND lease_until<=?) ORDER BY created_at, id LIMIT ?) RETURNING id, tenant_id, message_id, payload_json, attempts"
+  ).bind(leaseUntil, now, now, now, limit).all();
   const results = [];
   for (const row of rows.results || []) {
     try {
@@ -49,16 +50,16 @@ export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 
         payload: JSON.parse(row.payload_json),
       });
       await db.prepare(
-        "UPDATE delivery_outbox SET status='dispatched', attempts=attempts+1, dispatched_at=?, updated_at=?, last_error_code=NULL WHERE id=? AND status='pending'"
+        "UPDATE delivery_outbox SET status='dispatched', attempts=attempts+1, dispatched_at=?, updated_at=?, last_error_code=NULL WHERE id=? AND status='dispatching'"
       ).bind(now, now, row.id).run();
       results.push({ id: row.id, status: "dispatched" });
     } catch (error) {
-      const attempts = Number(row.attempts || 0) + 1;
+      const attempts = Number(row.attempts || 0);
       const dead = attempts >= MAX_ATTEMPTS;
       const delay = Math.min(2 ** Math.min(attempts, 10), MAX_BACKOFF_SECONDS);
       const code = error?.name === "TypeError" ? "queue_send_type_error" : "queue_send_failed";
       await db.prepare(
-        "UPDATE delivery_outbox SET status=?, attempts=?, next_attempt_at=?, last_error_code=?, updated_at=? WHERE id=? AND status='pending'"
+        "UPDATE delivery_outbox SET status=?, attempts=?, next_attempt_at=?, lease_until=NULL, last_error_code=?, updated_at=? WHERE id=? AND status='dispatching'"
       ).bind(dead ? "dead" : "pending", attempts, now + delay, code, now, row.id).run();
       results.push({ id: row.id, status: dead ? "dead" : "retry", retryAt: now + delay, errorCode: code });
     }
@@ -88,7 +89,7 @@ export async function handleDeliveryQueue(batch, env) {
 
 export async function outboxHealth(db, now = Math.floor(Date.now() / 1000)) {
   const row = await db.prepare(
-    "SELECT SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='dead' THEN 1 ELSE 0 END) AS dead, MIN(CASE WHEN status='pending' THEN next_attempt_at END) AS next_due FROM delivery_outbox"
+    "SELECT SUM(CASE WHEN status IN ('pending','dispatching') THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='dead' THEN 1 ELSE 0 END) AS dead, MIN(CASE WHEN status='pending' THEN next_attempt_at END) AS next_due FROM delivery_outbox"
   ).first();
   return { pending: Number(row?.pending || 0), dead: Number(row?.dead || 0), nextDueAt: row?.next_due ?? null, checkedAt: now };
 }
