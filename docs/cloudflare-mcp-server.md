@@ -1,6 +1,6 @@
-# MCP Server Adapter
+# Stateless JSON-RPC HTTP Subset (MCP Tool Adapter)
 
-A stateless, tenant-authenticated JSON-RPC endpoint for MCP initialization, ping, tool discovery, and tool invocation.
+This is not yet the MCP Streamable HTTP transport. It is a stateless, tenant-authenticated JSON-RPC endpoint for MCP initialization, ping, tool discovery, and tool invocation.
 
 ## Supported methods
 
