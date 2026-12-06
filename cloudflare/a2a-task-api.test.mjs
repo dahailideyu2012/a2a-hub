@@ -60,3 +60,16 @@ test("getTask binds tenant id in its SQL predicate", async () => {
  assert.ok(query);
  assert.deepEqual(query.args,["tenant-1","task-1"]);
 });
+
+test("task lookup cannot disclose another tenant's colliding task id", async () => {
+ const foreign = { ...row, tenant_id: "tenant-2" };
+ const calls = [];
+ const db = { prepare(sql) { return { bind(...args) { return { async first() {
+   calls.push({sql,args});
+   if (!sql.includes("FROM a2a_tasks")) return null;
+   if (sql.includes("tenant_id=?") && args[0] !== foreign.tenant_id) return null;
+   return foreign;
+ }}; }}; } };
+ assert.equal(await getTask(db,"tenant-1","task-1"),null);
+ assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
+});
