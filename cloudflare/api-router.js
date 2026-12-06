@@ -1,4 +1,5 @@
 import { authenticateRequest, handleApiKeyRequest } from "./api-keys.js";
+import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
@@ -9,10 +10,10 @@ const API_PREFIX = "/v1/";
 const MCP_PATH = "/mcp";
 const SESSION_PATH = /^\/v1\/sessions\/([^/]+)(?:\/(heartbeat|events|close|stream))?$/;
 
-function json(body, status = 200) {
+function json(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), { status, headers: {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
+    "x-content-type-options": "nosniff", ...extraHeaders,
   }});
 }
 function hasScope(identity, scope) {
@@ -71,6 +72,20 @@ export async function routeApiRequest(request, env) {
   const auth = await authenticateRequest(request, env.A2A_HUB_DB);
   if (!auth.ok) return auth.response;
   const identity = auth.identity;
+  const configuredLimit = Number(env.API_RATE_LIMIT_PER_MINUTE || 120);
+  if (!Number.isSafeInteger(configuredLimit) || configuredLimit < 1) return json({ error: "rate_limit_config_invalid" }, 503);
+  let rate;
+  try {
+    rate = await consumeRateLimit(env.A2A_HUB_DB, identity.tenantId, "api:v1", configuredLimit, 60);
+  } catch {
+    return json({ error: "rate_limit_service_unavailable" }, 503);
+  }
+  if (!rate.allowed) return json({ error: "rate_limit_exceeded", retryAfter: rate.retryAfter }, 429, {
+    "retry-after": String(rate.retryAfter),
+    "x-ratelimit-limit": String(rate.limit),
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": String(rate.resetAt),
+  });
 
   if (path === "/v1/api-keys" || path.startsWith("/v1/api-keys/")) return handleApiKeyRequest(request, env.A2A_HUB_DB, identity);
   if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
