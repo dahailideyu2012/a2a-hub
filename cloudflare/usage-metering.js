@@ -37,8 +37,18 @@ export async function recordUsage(db, input, now = Math.floor(Date.now() / 1000)
   const inserted = await db.prepare(
     "INSERT INTO usage_events(id,tenant_id,api_key_id,agent_id,event_type,units,request_id,occurred_at) SELECT ?,t.id,?,?,?,?,?,? FROM tenants t WHERE t.id=? AND t.status='active' AND (SELECT COALESCE(SUM(units),0) FROM usage_events WHERE tenant_id=t.id AND occurred_at>=?) + ? <= ? ON CONFLICT(tenant_id,request_id) DO NOTHING"
   ).bind(rowId, input.apiKeyId ?? null, input.agentId ?? null, eventType, units, requestId, now, tenantId, periodStart, units, limit).run();
-  const existing = await db.prepare("SELECT id,units FROM usage_events WHERE tenant_id=? AND request_id=? LIMIT 1").bind(tenantId, requestId).first();
-  if (existing) return { accepted: true, replayed: existing.id !== rowId, eventId: existing.id, usage: await getUsageSummary(db, tenantId, now) };
+  const existing = await db.prepare("SELECT id,units,event_type,api_key_id,agent_id FROM usage_events WHERE tenant_id=? AND request_id=? LIMIT 1").bind(tenantId, requestId).first();
+  if (existing) {
+    const sameRequest = Number(existing.units) === units && existing.event_type === eventType &&
+      (existing.api_key_id ?? null) === (input.apiKeyId ?? null) &&
+      (existing.agent_id ?? null) === (input.agentId ?? null);
+    if (!sameRequest) {
+      const error = new Error("requestId reused with different usage data");
+      error.code = "idempotency_conflict";
+      throw error;
+    }
+    return { accepted: true, replayed: existing.id !== rowId, eventId: existing.id, usage: await getUsageSummary(db, tenantId, now) };
+  }
   if (Number(inserted.meta?.changes || 0) === 0) {
     const tenant = await db.prepare("SELECT id,status FROM tenants WHERE id=?").bind(tenantId).first();
     if (!tenant || tenant.status !== "active") return { accepted: false, reason: "tenant_inactive" };
