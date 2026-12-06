@@ -62,9 +62,11 @@ test("listing is tenant-filtered and cursor bounded", async () => {
 });
 
 test("capability discovery returns active agents only", async () => {
-  const db = mockDb({ rows: [dbRow, { ...dbRow, id: "agent-2", status: "pending" }] });
+  const db = mockDb({ rows: [dbRow] });
   const result = await discoverAgents(db, "tenant-1", "code-review");
   assert.deepEqual(result.items.map((item) => item.id), ["agent-1"]);
+  assert.match(db.calls[0].sql, /tenant_id=\? AND status=\x27active\x27/);
+  assert.deepEqual(db.calls[0].args.slice(0, 3), ["tenant-1", "code-review", "code-review"]);
 });
 
 test("heartbeat and disable operations include tenant predicate", async () => {
@@ -105,4 +107,19 @@ test("HTTP handler lists tenant agents and rejects invalid limits", async () => 
     tenantId: "tenant-1", scopes: ["agents:read"],
   });
   assert.equal(bad.status, 400);
+});
+
+test("capability discovery applies limit in SQL before pagination", async () => {
+  const db = mockDb({ rows: [dbRow, { ...dbRow, id: "agent-2" }] });
+  const result = await discoverAgents(db, "tenant-1", "code-review", { limit: 1 });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.nextCursor, "agent-1");
+  assert.equal(db.calls[0].args.at(-1), 2);
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { limit: 101 }), /between 1 and 100/);
+});
+test("re-registering a disabled Agent cannot reactivate it", async () => {
+  const db = mockDb({ row: { ...dbRow, status: "disabled" } });
+  const agent = await registerAgent(db, "tenant-1", { externalId: "workbuddy", name: "WorkBuddy", protocol: "a2a" }, 20);
+  assert.equal(agent.status, "disabled");
+  assert.match(db.calls[0].sql, /CASE WHEN agents\.status='disabled' THEN 'disabled'/);
 });
