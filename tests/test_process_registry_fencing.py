@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from a2a_hub.adapters import base
@@ -121,8 +123,8 @@ async def test_concurrent_kill_requests_terminate_a_process_once(monkeypatch):
     registry = base.ProcessRegistry()
     process = FakeProcess(301)
     registry.register("task-1", process)
-    entered = __import__("asyncio").Event()
-    release = __import__("asyncio").Event()
+    entered = asyncio.Event()
+    release = asyncio.Event()
     calls: list[int] = []
 
     async def terminate(proc):
@@ -132,10 +134,10 @@ async def test_concurrent_kill_requests_terminate_a_process_once(monkeypatch):
         proc.returncode = 0
 
     monkeypatch.setattr(base, "_terminate", terminate)
-    first = __import__("asyncio").create_task(registry.kill("task-1"))
+    first = asyncio.create_task(registry.kill("task-1"))
     await entered.wait()
-    second = __import__("asyncio").create_task(registry.kill("task-1"))
-    await __import__("asyncio").sleep(0)
+    second = asyncio.create_task(registry.kill("task-1"))
+    await asyncio.sleep(0)
     release.set()
 
     assert await first is True
@@ -148,8 +150,8 @@ async def test_kill_and_kill_all_share_the_same_termination_lock(monkeypatch):
     registry = base.ProcessRegistry()
     process = FakeProcess(302)
     registry.register("task-1", process)
-    entered = __import__("asyncio").Event()
-    release = __import__("asyncio").Event()
+    entered = asyncio.Event()
+    release = asyncio.Event()
     calls: list[int] = []
 
     async def terminate(proc):
@@ -159,10 +161,10 @@ async def test_kill_and_kill_all_share_the_same_termination_lock(monkeypatch):
         proc.returncode = 0
 
     monkeypatch.setattr(base, "_terminate", terminate)
-    single = __import__("asyncio").create_task(registry.kill("task-1"))
+    single = asyncio.create_task(registry.kill("task-1"))
     await entered.wait()
-    all_tasks = __import__("asyncio").create_task(registry.kill_all())
-    await __import__("asyncio").sleep(0)
+    all_tasks = asyncio.create_task(registry.kill_all())
+    await asyncio.sleep(0)
     release.set()
 
     assert await single is True
