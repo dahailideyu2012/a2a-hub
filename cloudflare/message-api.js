@@ -83,7 +83,7 @@ export async function listMessages(db, tenantId, { conversationId, limit = 50, c
 
 export async function cancelMessage(db, tenantId, messageId, now = Math.floor(Date.now() / 1000)) {
   const result = await db.batch([
-    db.prepare("UPDATE messages SET status='cancelled',updated_at=? WHERE tenant_id=? AND id=? AND status IN ('accepted','queued')").bind(now, tenantId, messageId),
+    db.prepare("UPDATE messages SET status='cancelled',updated_at=? WHERE tenant_id=? AND id=? AND status IN ('accepted','queued') AND EXISTS (SELECT 1 FROM delivery_outbox WHERE tenant_id=? AND message_id=? AND status='pending')").bind(now, tenantId, messageId, tenantId, messageId),
     db.prepare("UPDATE delivery_outbox SET status='dead',last_error_code='message_cancelled',updated_at=? WHERE tenant_id=? AND message_id=? AND status='pending'").bind(now, tenantId, messageId),
   ]);
   return Number(result?.[0]?.meta?.changes || 0) === 1;
