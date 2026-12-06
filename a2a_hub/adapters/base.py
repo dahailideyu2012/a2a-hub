@@ -127,16 +127,26 @@ class TaskContext:
 
 
 class ProcessRegistry:
-    """登记在跑的子进程，支持按 taskId 取消。"""
+    """登记在跑的子进程，支持按 taskId 取消并防止陈旧清理误删新进程。"""
 
     def __init__(self) -> None:
         self._procs: dict[str, asyncio.subprocess.Process] = {}
 
     def register(self, task_id: str, proc: asyncio.subprocess.Process) -> None:
+        current = self._procs.get(task_id)
+        if current is not None and current is not proc and current.returncode is None:
+            raise RuntimeError(f"task {task_id!r} already has a running process")
         self._procs[task_id] = proc
 
-    def unregister(self, task_id: str) -> None:
+    def unregister(
+        self, task_id: str, proc: Optional[asyncio.subprocess.Process] = None
+    ) -> bool:
+        """移除登记；传入 proc 时仅允许该进程清理自己的登记。"""
+        current = self._procs.get(task_id)
+        if current is None or (proc is not None and current is not proc):
+            return False
         self._procs.pop(task_id, None)
+        return True
 
     def is_running(self, task_id: str) -> bool:
         proc = self._procs.get(task_id)
@@ -150,8 +160,11 @@ class ProcessRegistry:
         return True
 
     async def kill_all(self) -> None:
-        for task_id in list(self._procs):
-            await self.kill(task_id)
+        # 使用快照中的进程身份；不能在 await 之后按 task_id 误杀新登记。
+        snapshot = list(self._procs.items())
+        for task_id, proc in snapshot:
+            if self._procs.get(task_id) is proc and proc.returncode is None:
+                await _terminate(proc)
 
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
@@ -269,7 +282,7 @@ async def run_command_stream(
         if feeder:
             feeder.cancel()
         if registry and task_id:
-            registry.unregister(task_id)
+            registry.unregister(task_id, proc)
 
 
 def split_command(cmd: str) -> list[str]:
