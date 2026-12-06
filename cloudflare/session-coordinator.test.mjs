@@ -36,7 +36,7 @@ function req(path, method = "GET", body) {
   }, body: body === undefined ? undefined : JSON.stringify(body) });
 }
 test("session lifecycle is persisted and tenant/agent bound", async () => {
-  const doObject = new AgentSessionCoordinator(stateMock("session:tenant-1:s2"), {});
+  const doObject = new AgentSessionCoordinator(stateMock("session:tenant-1:s1"), {});
   const opened = await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }));
   assert.equal(opened.status, 201);
   assert.equal((await doObject.fetch(req("/sessions/s1/heartbeat", "POST"))).status, 200);
