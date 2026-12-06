@@ -142,12 +142,19 @@ class JsonRpcDispatcher:
         """
         _ACTOR.set(actor)
         req_id = request.get("id")
-        if request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
+        valid_id = req_id is None or (
+            not isinstance(req_id, bool) and isinstance(req_id, (str, int))
+        )
+        if (
+            request.get("jsonrpc") != "2.0"
+            or not isinstance(request.get("method"), str)
+            or not valid_id
+        ):
             return JsonRpcResponse(
-                id=req_id,
+                id=req_id if valid_id else None,
                 error=JsonRpcError(
                     code=JsonRpcErrorCodes.INVALID_REQUEST,
-                    message="非法 JSON-RPC 请求：需要 jsonrpc='2.0' 与 method 字段",
+                    message="非法 JSON-RPC 请求：需要 jsonrpc='2.0'、method 字段和合法 id",
                 ),
             ).model_dump(exclude_none=True)
 
