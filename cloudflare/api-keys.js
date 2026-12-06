@@ -153,7 +153,7 @@ export async function handleApiKeyRequest(request, db, identity) {
     }
     return apiKeyJson({ error: "not_found" }, 404);
   } catch (error) {
-    if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError) return apiKeyJson({ error: "invalid_request", detail: error.message }, 400);
+    if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError || error instanceof URIError) return apiKeyJson({ error: "invalid_request", detail: error.message }, 400);
     if (error.message === "tenant does not exist or is not active") return apiKeyJson({ error: "tenant_not_active" }, 403);
     return apiKeyJson({ error: "api_key_service_unavailable" }, 503);
   }
