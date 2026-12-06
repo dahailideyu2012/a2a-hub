@@ -45,7 +45,7 @@ export async function registerAgent(db, tenantId, input, now = Math.floor(Date.n
   const agent = validateAgent(input);
   const id = crypto.randomUUID();
   const row = await db.prepare(
-    "INSERT INTO agents(id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at) VALUES(?,?,?,?,?,?, 'pending', ?, ?, ?) ON CONFLICT(tenant_id, external_id) DO UPDATE SET display_name=excluded.display_name, protocol=excluded.protocol, endpoint=excluded.endpoint, capabilities_json=excluded.capabilities_json, status='pending', updated_at=excluded.updated_at RETURNING id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at"
+    "INSERT INTO agents(id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at) VALUES(?,?,?,?,?,?, 'pending', ?, ?, ?) ON CONFLICT(tenant_id, external_id) DO UPDATE SET display_name=excluded.display_name, protocol=excluded.protocol, endpoint=excluded.endpoint, capabilities_json=excluded.capabilities_json, status=CASE WHEN agents.status='disabled' THEN 'disabled' ELSE 'pending' END, updated_at=excluded.updated_at RETURNING id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at"
   ).bind(id, tenantId, agent.externalId, agent.name, agent.protocol, agent.endpoint, agent.capabilitiesJson, now, now).first();
   if (!row) throw new Error("tenant does not exist or is not eligible for agent registration");
   return presentAgent(row);
@@ -86,13 +86,15 @@ export async function listAgents(db, tenantId, { limit = 50, after = "" } = {}) 
 
 export async function discoverAgents(db, tenantId, capability, options = {}) {
   if (typeof capability !== "string" || !/^[a-zA-Z0-9._:-]{1,80}$/.test(capability)) throw new TypeError("capability is invalid");
-  const listed = await listAgents(db, tenantId, { limit: 100, after: options.after || "" });
-  const items = listed.items.filter((agent) =>
-    agent.status === "active" &&
-    (agent.capabilities[capability] === true ||
-      (Array.isArray(agent.capabilities.skills) && agent.capabilities.skills.includes(capability)))
-  );
-  return { items, nextCursor: listed.nextCursor };
+  const limit = options.limit ?? 50;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
+  const after = options.after || "";
+  const rows = await db.prepare(
+    "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND status='active' AND (EXISTS (SELECT 1 FROM json_each(agents.capabilities_json) WHERE key=? AND value=1) OR EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(agents.capabilities_json,'$.skills'),'[]')) WHERE value=?)) AND id>? ORDER BY id LIMIT ?"
+  ).bind(tenantId, capability, capability, after, limit + 1).all();
+  const found = rows.results || [];
+  const items = found.slice(0, limit).map(presentAgent);
+  return { items, nextCursor: found.length > limit ? items.at(-1).id : null };
 }
 
 export async function heartbeatAgent(db, tenantId, agentId, now = Math.floor(Date.now() / 1000)) {
