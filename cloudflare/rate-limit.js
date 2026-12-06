@@ -9,7 +9,7 @@ export async function consumeRateLimit(db, tenantId, bucket, limit, windowSecond
   if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("now is invalid");
   const windowStart = Math.floor(now / windowSeconds) * windowSeconds;
   const row = await db.prepare(
-    "INSERT INTO api_rate_limits(tenant_id,bucket,window_start,count,updated_at) VALUES(?,?,?,1,?) ON CONFLICT(tenant_id,bucket,window_start) DO UPDATE SET count=api_rate_limits.count+1,updated_at=excluded.updated_at WHERE api_rate_limits.count < ? RETURNING count"
+    "INSERT INTO api_rate_limits(tenant_id,bucket,window_start,count,updated_at) VALUES(?,?,?,1,?) ON CONFLICT (tenant_id,bucket,window_start) DO UPDATE SET count=api_rate_limits.count+1,updated_at=excluded.updated_at WHERE api_rate_limits.count < ? RETURNING count"
   ).bind(tenantId, bucket, windowStart, now, limit).first();
   if (!row) return { allowed: false, limit, remaining: 0, retryAfter: Math.max(1, windowStart + windowSeconds - now), resetAt: windowStart + windowSeconds };
   return { allowed: true, limit, remaining: Math.max(0, limit - Number(row.count)), retryAfter: 0, resetAt: windowStart + windowSeconds };
