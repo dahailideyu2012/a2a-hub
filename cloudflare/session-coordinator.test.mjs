@@ -23,6 +23,8 @@ function stateMock(name = "session:tenant-1:s1") {
       if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);
       else data.set(key, value);
     },
+    async setAlarm(value) { this.alarmAt = value; },
+    async deleteAll() { data.clear(); },
     async list({ prefix = "", startAfter = "", limit = 100 } = {}) {
       const keys = [...data.keys()].filter((k) => k.startsWith(prefix) && k > startAfter).sort().slice(0, limit);
       return new Map(keys.map((k) => [k, data.get(k)]));
@@ -111,4 +113,24 @@ test("duplicate session creation cannot reset event sequence", async () => {
 test("Durable Object name rejects tenant/session header mismatch", async () => {
   const doObject = new AgentSessionCoordinator(stateMock("session:tenant-2:s1"), {});
   assert.equal((await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }))).status, 403);
+});
+
+test("session storage keys safely encode delimiter characters", async () => {
+  const state = stateMock("session:tenant%3Aone:session%3Atwo");
+  const doObject = new AgentSessionCoordinator(state, {});
+  const opened = await doObject.fetch(new Request("https://do.internal/sessions/session%3Atwo", {
+    method:"POST", headers:{"x-a2a-tenant-id":"tenant:one","x-a2a-agent-id":"agent-1","content-type":"application/json"},
+    body:JSON.stringify({agentId:"agent-1"}),
+  }));
+  assert.equal(opened.status,201);
+});
+test("alarm removes expired session, event and dedupe state", async () => {
+  const state = stateMock();
+  const doObject = new AgentSessionCoordinator(state, {});
+  await doObject.fetch(req("/sessions/s1","POST",{agentId:"agent-1"}));
+  await doObject.fetch(req("/sessions/s1/events","POST",{eventId:"e1",type:"task.progress",payload:{}}));
+  await state.storage.put("session:tenant-1:s1",{tenantId:"tenant-1",sessionId:"s1",agentId:"agent-1",status:"offline",expiresAt:0});
+  await doObject.alarm();
+  assert.equal((await state.storage.get("session:tenant-1:s1")),undefined);
+  assert.equal((await state.storage.list({prefix:"event:"})).size,0);
 });
