@@ -23,7 +23,7 @@ export class AgentSessionCoordinator {
         socket.close(1008, "invalid session attachment");
         return;
       }
-      const session = await this.state.storage.get("session:" + attachment.tenantId + ":" + attachment.sessionId);
+      const session = await this.state.storage.get(sessionKey(attachment.tenantId, attachment.sessionId));
       if (!session || session.agentId !== attachment.agentId || session.status !== "online") {
         socket.close(1008, "session is not active");
         return;
@@ -132,7 +132,7 @@ export class AgentSessionCoordinator {
         if (result.kind === "missing") return json({ error: "session_not_found" }, 404);
         if (result.kind === "closed") return json({ error: "session_closed" }, 409);
         if (result.kind === "replay") return json({ event: result.event, replayed: true });
-        const tag = "session:" + tenantId + ":" + sessionId;
+        const tag = sessionObjectName(tenantId, sessionId);
         for (const socket of this.state.getWebSockets?.(tag) || []) {
           try { socket.send(JSON.stringify({ type: "session.event", event: result.event })); } catch { /* disconnected sockets are removed by the runtime */ }
         }
