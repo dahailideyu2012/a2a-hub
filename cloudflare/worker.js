@@ -4,6 +4,7 @@ export { AgentSessionCoordinator };
 
 import { dispatchOutbox, handleDeliveryQueue } from "./delivery-queue.js";
 import { dispatchTaskOutbox, handleTaskQueue } from "./task-queue.js";
+import { cleanupRateLimits } from "./rate-limit.js";
 
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
@@ -58,6 +59,7 @@ export default {
     if (!env.A2A_HUB_DB) return;
     if (env.DELIVERY_QUEUE) ctx.waitUntil(dispatchOutbox(env.A2A_HUB_DB, env.DELIVERY_QUEUE));
     if (env.TASK_QUEUE) ctx.waitUntil(dispatchTaskOutbox(env.A2A_HUB_DB, env.TASK_QUEUE));
+    ctx.waitUntil(cleanupRateLimits(env.A2A_HUB_DB));
   },
 
   async queue(batch, env) {
