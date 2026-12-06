@@ -69,26 +69,65 @@ class IngressLedger:
                 time.sleep(min(0.01 * (2 ** attempt), 0.2))
         raise RuntimeError("unreachable ingress schema initialization retry state")
     async def reserve(self, key: str, request_hash: str) -> tuple[str, str | None]:
+        """Reserve an idempotency key, retrying transient SQLite write races.
+
+        On Windows/CPython 3.11 a concurrent first-use race can yield a
+        read-only connection even after schema creation appears to succeed.
+        Retrying only _connect() is insufficient: the first write may fail at
+        BEGIN IMMEDIATE or a later statement. Retry the whole transaction with
+        a fresh connection, and never retry application-level outcomes.
+        """
+        transient_errors = (
+            "database is locked",
+            "database schema is locked",
+            "attempt to write a readonly database",
+        )
         async with self._lock:
-            conn = self._connect()
-            try:
-                now = time.time()
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute("DELETE FROM chatgpt_ingress_requests WHERE expires_at < ?", (now,))
-                row = conn.execute("SELECT request_hash, task_id FROM chatgpt_ingress_requests WHERE idempotency_key=?", (key,)).fetchone()
-                if row:
-                    if row[0] != request_hash: raise IdempotencyConflict
-                    if row[1]:
-                        conn.commit()
-                        return "replay", str(row[1])
-                    raise IdempotencyPending
-                conn.execute("INSERT INTO chatgpt_ingress_requests(idempotency_key,request_hash,task_id,created_at,expires_at) VALUES(?,?,NULL,?,?)", (key, request_hash, now, now + _PENDING_TTL))
-                conn.commit()
-                return "reserved", None
-            except Exception:
-                conn.rollback()
-                raise
-            finally: conn.close()
+            for attempt in range(8):
+                conn: sqlite3.Connection | None = None
+                try:
+                    conn = self._connect()
+                    now = time.time()
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute(
+                        "DELETE FROM chatgpt_ingress_requests WHERE expires_at < ?",
+                        (now,),
+                    )
+                    row = conn.execute(
+                        "SELECT request_hash, task_id FROM chatgpt_ingress_requests WHERE idempotency_key=?",
+                        (key,),
+                    ).fetchone()
+                    if row:
+                        if row[0] != request_hash:
+                            raise IdempotencyConflict
+                        if row[1]:
+                            conn.commit()
+                            return "replay", str(row[1])
+                        raise IdempotencyPending
+                    conn.execute(
+                        "INSERT INTO chatgpt_ingress_requests(idempotency_key,request_hash,task_id,created_at,expires_at) VALUES(?,?,NULL,?,?)",
+                        (key, request_hash, now, now + _PENDING_TTL),
+                    )
+                    conn.commit()
+                    return "reserved", None
+                except sqlite3.OperationalError as exc:
+                    if conn is not None:
+                        try:
+                            conn.rollback()
+                        except sqlite3.Error:
+                            pass
+                    message = str(exc).lower()
+                    if attempt == 7 or not any(error in message for error in transient_errors):
+                        raise
+                    time.sleep(min(0.01 * (2 ** attempt), 0.2))
+                except Exception:
+                    if conn is not None:
+                        conn.rollback()
+                    raise
+                finally:
+                    if conn is not None:
+                        conn.close()
+        raise RuntimeError("unreachable ingress reservation retry state")
     async def complete(self, key: str, request_hash: str, task_id: str) -> None:
         """Bind a committed task even if its short-lived reservation was cleaned up.
 
