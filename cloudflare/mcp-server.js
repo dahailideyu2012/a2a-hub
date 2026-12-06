@@ -17,6 +17,24 @@ function validRpcId(id) {
   return id === null || typeof id === "string" || (typeof id === "number" && Number.isFinite(id));
 }
 
+function validateArguments(schema, value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "arguments must be an object";
+  for (const key of schema.required || []) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) return "missing required argument: " + key;
+  }
+  const properties = schema.properties || {};
+  if (schema.additionalProperties === false) {
+    for (const key of Object.keys(value)) if (!Object.prototype.hasOwnProperty.call(properties, key)) return "unknown argument: " + key;
+  }
+  for (const [key, spec] of Object.entries(properties)) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const actual = value[key];
+    if (spec.type === "string" && (typeof actual !== "string" || (spec.minLength && actual.length < spec.minLength) || (spec.maxLength && actual.length > spec.maxLength))) return "invalid string argument: " + key;
+    if (spec.type === "object" && (!actual || typeof actual !== "object" || Array.isArray(actual))) return "invalid object argument: " + key;
+  }
+  return null;
+}
+
 const TOOL_DEFINITIONS = [
   {
     name: "agents.discover",
@@ -63,6 +81,8 @@ export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub"
     const contentType = request.headers.get("content-type") || "";
     if (!contentType.toLowerCase().startsWith("application/json")) return response({ error: "unsupported_media_type" }, 415);
     try {
+      const declaredLength = request.headers.get("content-length");
+      if (declaredLength && /^\\d+$/.test(declaredLength) && Number(declaredLength) > MAX_BODY_BYTES) return response({ error: "request_too_large" }, 413);
       const raw = await request.text();
       if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return response({ error: "request_too_large" }, 413);
       const rpc = JSON.parse(raw);
@@ -96,7 +116,8 @@ export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub"
         if (!tool) return response(rpcError(rpc.id, -32602, "Unknown tool", { tool: name }));
         if (!hasScope(identity, tool.scope)) return response({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "insufficient_scope" }] } });
         const args = params.arguments ?? {};
-        if (!args || typeof args !== "object" || Array.isArray(args)) return response(rpcError(rpc.id, -32602, "Tool arguments must be an object"));
+        const argumentError = validateArguments(tool.inputSchema, args);
+        if (argumentError) return response(rpcError(rpc.id, -32602, "Invalid tool arguments", { detail: argumentError }));
         const service = services[tool.service];
         if (typeof service !== "function") return response({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "tool_unavailable" }] } }, 200);
         try {
