@@ -87,3 +87,16 @@ test("message lookup binds tenant id in the read predicate", async () => {
   assert.ok(query);
   assert.deepEqual(query.args, ["tenant-1", "msg-1"]);
 });
+
+test("message lookup never returns a colliding id owned by another tenant", async () => {
+  const foreign = { ...saved, tenant_id: "tenant-2" };
+  const calls = [];
+  const db = { prepare(sql) { return { bind(...args) { return { async first() {
+    calls.push({sql,args});
+    if (!sql.includes("FROM messages")) return null;
+    if (sql.includes("tenant_id=?") && args[0] !== foreign.tenant_id) return null;
+    return foreign;
+  }}; }}; } };
+  assert.equal(await getMessage(db, "tenant-1", "msg-1"), null);
+  assert.match(calls[0].sql, /WHERE tenant_id=\\? AND id=\\?/);
+});
