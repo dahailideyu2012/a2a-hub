@@ -146,13 +146,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"detail": "loopback only"})
             return
         path = urlsplit(self.path).path
-        if path == "/__test__/shutdown":
-            self.send_json(200, {"shutdown": "requested"})
-            threading.Thread(target=self.server.shutdown, daemon=True).start()
-            return
         raw_body = self.read_request_body()
         if raw_body is None:
             self.send_json(400, {"detail": "invalid request body"})
+            return
+        if path == "/__test__/shutdown":
+            self.send_json(200, {"shutdown": "requested"})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         if not self.authorized_header_present():
             self.send_json(401, {"detail": "missing or invalid test header"})
