@@ -6,6 +6,7 @@ The Worker routes first-party API traffic locally, before the legacy `HUB_ORIGIN
 
 | Route | Module | Required API-key scope |
 |---|---|---|
+| `/v1/api-keys`, `/v1/api-keys/:id` | API key lifecycle | `keys:read` / `keys:write` |
 | `/v1/agents`, `/v1/agents/:id` | Agent registry | `agents:read` / `agents:write` |
 | `/v1/messages`, `/v1/messages/:id` | Message API | `messages:send`, `messages:read`, `messages:cancel` |
 | `/v1/a2a/tasks`, `/v1/a2a/tasks/:id` | A2A Task API | `tasks:write`, `tasks:read`, `tasks:cancel` |
@@ -13,7 +14,7 @@ The Worker routes first-party API traffic locally, before the legacy `HUB_ORIGIN
 | `/v1/sessions/:id/*` | Durable Object session coordinator | `sessions:read`, `sessions:write` |
 | `/mcp` | Stateless MCP JSON-RPC tool adapter | Per-tool scopes |
 
-All API requests require `Authorization: Bearer a2a_live_…`. Tenant identity is derived from the API key record, not from a client-supplied tenant header. Agent session routes additionally require an active tenant-owned Agent ID; the Worker derives the DO name using encoded tenant and session components and injects verified identity headers.
+API key creation returns the raw credential once; list responses never include key hashes or raw secrets. Key creation cannot delegate scopes beyond the caller’s own scopes unless the caller has `keys:admin` or `*`. Revocation is tenant-scoped. All API requests require `Authorization: Bearer a2a_live_…`. Tenant identity is derived from the API key record, not from a client-supplied tenant header. Agent session routes additionally require an active tenant-owned Agent ID; the Worker derives the DO name using encoded tenant and session components and injects verified identity headers.
 
 ## Bindings
 
