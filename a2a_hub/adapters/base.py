@@ -266,8 +266,18 @@ async def run_command_stream(
         if code != 0:
             raise AdapterError(f"命令退出码 {code}")
     finally:
+        # Closing/canceling the consumer must not orphan the child process.
+        # A normal exit has already populated returncode, so this is a no-op
+        # on the success path and a bounded process-tree cleanup otherwise.
+        if proc.returncode is None:
+            await _terminate(proc)
         if feeder:
-            feeder.cancel()
+            if not feeder.done():
+                feeder.cancel()
+            try:
+                await feeder
+            except asyncio.CancelledError:
+                pass
         if registry and task_id:
             registry.unregister(task_id)
 
