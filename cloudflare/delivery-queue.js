@@ -50,7 +50,7 @@ export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 
         payload: JSON.parse(row.payload_json),
       });
       await db.prepare(
-        "UPDATE delivery_outbox SET status='dispatched', attempts=attempts+1, dispatched_at=?, updated_at=?, last_error_code=NULL WHERE id=? AND status='dispatching'"
+        "UPDATE delivery_outbox SET status='dispatched', dispatched_at=?, updated_at=?, last_error_code=NULL WHERE id=? AND status='dispatching'"
       ).bind(now, now, row.id).run();
       results.push({ id: row.id, status: "dispatched" });
     } catch (error) {
