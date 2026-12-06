@@ -16,6 +16,7 @@ import shlex
 import shutil
 import signal
 import sys
+import weakref
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Optional
@@ -131,6 +132,9 @@ class ProcessRegistry:
 
     def __init__(self) -> None:
         self._procs: dict[str, asyncio.subprocess.Process] = {}
+        # A process can be targeted by cancel(), kill_all(), and stream cleanup
+        # concurrently. Weak keys avoid retaining completed subprocess objects.
+        self._termination_locks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
     def register(self, task_id: str, proc: asyncio.subprocess.Process) -> None:
         current = self._procs.get(task_id)
@@ -152,19 +156,32 @@ class ProcessRegistry:
         proc = self._procs.get(task_id)
         return proc is not None and proc.returncode is None
 
+    async def _terminate_registered(
+        self, task_id: str, proc: asyncio.subprocess.Process
+    ) -> bool:
+        lock = self._termination_locks.get(proc)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._termination_locks[proc] = lock
+        async with lock:
+            # Recheck after waiting: another caller may have reaped this process
+            # or the task id may now refer to a different execution.
+            if self._procs.get(task_id) is not proc or proc.returncode is not None:
+                return False
+            await _terminate(proc)
+            return True
+
     async def kill(self, task_id: str) -> bool:
         proc = self._procs.get(task_id)
-        if proc is None or proc.returncode is not None:
+        if proc is None:
             return False
-        await _terminate(proc)
-        return True
+        return await self._terminate_registered(task_id, proc)
 
     async def kill_all(self) -> None:
         # 使用快照中的进程身份；不能在 await 之后按 task_id 误杀新登记。
         snapshot = list(self._procs.items())
         for task_id, proc in snapshot:
-            if self._procs.get(task_id) is proc and proc.returncode is None:
-                await _terminate(proc)
+            await self._terminate_registered(task_id, proc)
 
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
