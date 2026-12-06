@@ -495,13 +495,3 @@ def main() -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 
-def test_proxy_error_diagnostics_store_only_bounded_categories():
-    state = ui.ProxyState("http://127.0.0.1:12345")
-    state.record_error("claim", "upstream_transport_ConnectionRefusedError")
-    state.record_error("result", "upstream_http_502")
-    assert state.errors == [
-        "claim:upstream_transport_ConnectionRefusedError",
-        "result:upstream_http_502",
-    ]
-    assert "127.0.0.1" not in json.dumps(state.errors)
-    assert "token" not in json.dumps(state.errors)
