@@ -5,9 +5,10 @@ CREATE TABLE IF NOT EXISTS delivery_outbox (
     message_id TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'dispatched', 'dead')),
+        CHECK (status IN ('pending', 'dispatching', 'dispatched', 'dead')),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     next_attempt_at INTEGER NOT NULL,
+    lease_until INTEGER,
     last_error_code TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
