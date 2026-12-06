@@ -123,7 +123,7 @@ export async function handleMessageRequest(request, db, identity) {
     return json({ error: "not_found" }, 404);
   } catch (error) {
     if (error.code === "idempotency_conflict") return json({ error: "idempotency_conflict" }, 409);
-    if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError) return json({ error: "invalid_request", detail: error.message }, 400);
+    if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError || error instanceof URIError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.message === "insufficient_scope") return json({ error: "insufficient_scope" }, 403);
     return json({ error: "message_service_unavailable" }, 503);
   }
