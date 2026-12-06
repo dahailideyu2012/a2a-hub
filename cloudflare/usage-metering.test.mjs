@@ -8,7 +8,7 @@ function fakeDb({ tenant = { plan_code: "free", status: "active" }, existing = n
     async first() {
       calls.push({ sql, args });
       if (sql.includes("SELECT plan_code FROM tenants")) return tenant;
-      if (sql.includes("SELECT id,units FROM usage_events")) return existing;
+      if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenant && { id: "tenant-1", status: tenant.status };
       if (sql.includes("SUM(u.units)")) return tenant && { plan_code: tenant.plan_code, used };
       return null;
@@ -43,4 +43,13 @@ test("usage read route enforces usage scope before database access", async () =>
   const response = await handleUsageRequest(new Request("https://hub/v1/usage"), db, { tenantId: "tenant-1", scopes: [] });
   assert.equal(response.status, 403);
   assert.equal(db.calls.length, 0);
+});
+
+test("same usage request id with changed units is rejected", async () => {
+  const existing = { id: "usage-1", units: 1, event_type: "message.accepted", api_key_id: null, agent_id: null };
+  const db = fakeDb({ existing, used: 1 });
+  await assert.rejects(
+    () => recordUsage(db, { tenantId: "tenant-1", requestId: "req-1", eventType: "message.accepted", units: 2 }, 1764547200),
+    (error) => error.code === "idempotency_conflict"
+  );
 });
