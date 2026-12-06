@@ -73,3 +73,88 @@ export async function authenticateRequest(request, db, requiredScopes = [], now)
 }
 
 export { KEY_PREFIX };
+
+function parseScopes(value) {
+  try {
+    const scopes = JSON.parse(value || "[]");
+    return Array.isArray(scopes) && scopes.every((scope) => typeof scope === "string") ? scopes : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function listApiKeys(db, tenantId) {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  const result = await db.prepare(
+    "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT 100"
+  ).bind(tenantId).all();
+  return (result.results || []).map((row) => ({
+    id: row.id,
+    label: row.label,
+    prefix: row.key_prefix,
+    scopes: parseScopes(row.scopes_json),
+    status: row.status,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
+  }));
+}
+
+export async function revokeApiKey(db, tenantId, keyId) {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (typeof keyId !== "string" || !keyId.trim() || keyId.length > 128) throw new TypeError("keyId is invalid");
+  const result = await db.prepare(
+    "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active'"
+  ).bind(tenantId, keyId).run();
+  return Number(result.meta?.changes || 0) === 1;
+}
+
+function apiKeyJson(body, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: {
+    "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  }});
+}
+
+export async function handleApiKeyRequest(request, db, identity) {
+  if (!identity?.tenantId) return apiKeyJson({ error: "unauthorized" }, 401);
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/$/, "");
+  const scopes = identity.scopes || [];
+  const has = (scope) => scopes.includes("*") || scopes.includes(scope);
+  try {
+    if (path === "/v1/api-keys" && request.method === "GET") {
+      if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      return apiKeyJson({ items: await listApiKeys(db, identity.tenantId) });
+    }
+    if (path === "/v1/api-keys" && request.method === "POST") {
+      if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      const body = await request.json();
+      const requestedScopes = body.scopes ?? [];
+      const mayDelegate = has("keys:admin");
+      if (!Array.isArray(requestedScopes)) throw new TypeError("scopes must be an array");
+      if (!mayDelegate && requestedScopes.some((scope) => scope === "*" || !scopes.includes(scope))) {
+        return apiKeyJson({ error: "scope_escalation_denied" }, 403);
+      }
+      const key = await issueApiKey(db, {
+        tenantId: identity.tenantId,
+        label: body.label,
+        scopes: requestedScopes,
+        expiresAt: body.expiresAt ?? null,
+      });
+      return apiKeyJson({ key }, 201);
+    }
+    const match = /^\/v1\/api-keys\/([^/]+)$/.exec(path);
+    if (match && request.method === "DELETE") {
+      if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      const keyId = decodeURIComponent(match[1]);
+      const revoked = await revokeApiKey(db, identity.tenantId, keyId);
+      return revoked ? apiKeyJson({ status: "revoked" }) : apiKeyJson({ error: "api_key_not_found" }, 404);
+    }
+    return apiKeyJson({ error: "not_found" }, 404);
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError) return apiKeyJson({ error: "invalid_request", detail: error.message }, 400);
+    if (error.message === "tenant does not exist or is not active") return apiKeyJson({ error: "tenant_not_active" }, 403);
+    return apiKeyJson({ error: "api_key_service_unavailable" }, 503);
+  }
+}
