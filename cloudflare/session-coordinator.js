@@ -65,7 +65,8 @@ export class AgentSessionCoordinator {
     const match = /^\/sessions\/([^/]+)(?:\/(heartbeat|events|close|stream))?$/.exec(url.pathname);
     if (!match) return json({ error: "not_found" }, 404);
     let sessionId;
-    try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }\n    if (!validId(sessionId)) return json({ error: "invalid_session_id" }, 400);
+    try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }
+    if (!validId(sessionId)) return json({ error: "invalid_session_id" }, 400);
     if (this.state.id?.name !== sessionObjectName(tenantId, sessionId)) return json({ error: "session_identity_mismatch" }, 403);
     const action = match[2] || "session";
     const key = sessionKey(tenantId, sessionId);
