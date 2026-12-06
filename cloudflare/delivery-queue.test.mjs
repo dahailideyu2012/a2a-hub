@@ -2,20 +2,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { enqueueDelivery, dispatchOutbox, handleDeliveryQueue, outboxHealth, MAX_ATTEMPTS } from "./delivery-queue.js";
 
-function mockDb(rows = []) {
+function mockDb(rows = [], existingOutbox = { id: "out-1", payload_json: '{"text":"hello"}', status: "pending" }) {
   const calls = [];
   return {
     calls,
     prepare(sql) {
-      return {
-        bind(...args) {
-          return {
-            async run() { calls.push({ sql, args }); return { success: true }; },
-            async all() { calls.push({ sql, args }); return { results: rows }; },
-            async first() { calls.push({ sql, args }); return { pending: 2, dead: 1, next_due: 123 }; },
-          };
+      const statement = {
+        sql,
+        args: [],
+        bind(...args) { this.args = args; return this; },
+        async run() { calls.push({ sql, args: this.args }); return { success: true, meta: { changes: 1 } }; },
+        async all() {
+          calls.push({ sql, args: this.args });
+          return { results: rows.map((row) => sql.startsWith("UPDATE delivery_outbox") && sql.includes("RETURNING")
+            ? { ...row, attempts: Number(row.attempts || 0) + 1 } : row) };
+        },
+        async first() {
+          calls.push({ sql, args: this.args });
+          if (sql.includes("FROM delivery_outbox WHERE tenant_id=? AND message_id=?")) return existingOutbox;
+          return { pending: 2, dead: 1, next_due: 123 };
         },
       };
+      return statement;
     },
   };
 }
@@ -26,6 +34,7 @@ test("enqueue writes one tenant-scoped outbox item and bounds payload", async ()
     tenantId: "tenant-1", messageId: "msg-1", outboxId: "out-1", payload: { text: "hello" },
   }, 100);
   assert.equal(result.status, "pending");
+  assert.equal(result.outboxId, "out-1");
   assert.match(db.calls[0].sql, /ON CONFLICT\(tenant_id, message_id\) DO NOTHING/);
   assert.deepEqual(db.calls[0].args.slice(0, 4), ["out-1", "tenant-1", "msg-1", '{"text":"hello"}']);
 });
@@ -81,4 +90,13 @@ test("queue consumer retries on non-2xx and thrown errors", async () => {
 test("outbox health exposes only aggregate operational counts", async () => {
   const health = await outboxHealth(mockDb(), 200);
   assert.deepEqual(health, { pending: 2, dead: 1, nextDueAt: 123, checkedAt: 200 });
+});
+
+test("enqueue returns the persisted id on duplicate and rejects payload mismatch", async () => {
+  const duplicate = mockDb([], { id: "original-outbox", payload_json: '{"text":"hello"}', status: "dispatched" });
+  const replay = await enqueueDelivery(duplicate, { tenantId: "tenant-1", messageId: "msg-1", outboxId: "new-id", payload: { text: "hello" } }, 200);
+  assert.equal(replay.outboxId, "original-outbox");
+  assert.equal(replay.status, "dispatched");
+  const conflict = mockDb([], { id: "original-outbox", payload_json: '{"text":"different"}', status: "pending" });
+  await assert.rejects(() => enqueueDelivery(conflict, { tenantId: "tenant-1", messageId: "msg-1", payload: { text: "hello" } }, 200), (error) => error.code === "idempotency_conflict");
 });
