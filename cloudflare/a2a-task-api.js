@@ -38,8 +38,13 @@ export async function submitTask(db, identity, input, now = Math.floor(Date.now(
     if (!target) throw new TypeError("target agent is not active in this tenant");
   }
   const id = crypto.randomUUID();
-  await db.prepare("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,target_agent_id,idempotency_key,status,task_json,created_at,updated_at) VALUES(?,?,?,?,?,?,'submitted',?,?,?) ON CONFLICT(tenant_id,idempotency_key) DO NOTHING")
-    .bind(id, tenantId, contextId, initiatorAgentId, targetAgentId, idempotencyKey, taskJson, now, now).run();
+  const outboxId = crypto.randomUUID();
+  await db.batch([
+    db.prepare("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,target_agent_id,idempotency_key,status,task_json,created_at,updated_at) VALUES(?,?,?,?,?,?,'submitted',?,?,?) ON CONFLICT(tenant_id,idempotency_key) DO NOTHING")
+      .bind(id, tenantId, contextId, initiatorAgentId, targetAgentId, idempotencyKey, taskJson, now, now),
+    db.prepare("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) SELECT ?,tenant_id,id,task_json,'pending',0,?,?,? FROM a2a_tasks WHERE tenant_id=? AND idempotency_key=? ON CONFLICT(tenant_id,task_id) DO NOTHING")
+      .bind(outboxId, now, now, now, tenantId, idempotencyKey),
+  ]);
   const row = await db.prepare(SELECT_TASK + " WHERE tenant_id=? AND idempotency_key=? LIMIT 1").bind(tenantId, idempotencyKey).first();
   if (!row) throw new Error("task persistence failed");
   const replayed = row.id !== id;
@@ -71,9 +76,13 @@ export async function listTasks(db, tenantId, { contextId, status, limit = 50, a
 }
 
 export async function cancelTask(db, tenantId, id, now = Math.floor(Date.now() / 1000)) {
-  const result = await db.prepare("UPDATE a2a_tasks SET status='canceled',updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status NOT IN ('completed','failed','canceled')")
-    .bind(now, now, tenantId, id).run();
-  return Number(result.meta?.changes || 0) === 1;
+  const result = await db.batch([
+    db.prepare("UPDATE a2a_tasks SET status='canceled',updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status NOT IN ('completed','failed','canceled') AND EXISTS (SELECT 1 FROM task_outbox WHERE tenant_id=? AND task_id=? AND status='pending')")
+      .bind(now, now, tenantId, id, tenantId, id),
+    db.prepare("UPDATE task_outbox SET status='dead',last_error_code='task_cancelled',lease_until=NULL,updated_at=? WHERE tenant_id=? AND task_id=? AND status='pending' AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='canceled')")
+      .bind(now, tenantId, id, tenantId, id),
+  ]);
+  return Number(result?.[0]?.meta?.changes || 0) === 1;
 }
 
 export async function handleA2ATaskRequest(request, db, identity) {
