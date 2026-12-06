@@ -5,6 +5,7 @@ workers_dev = true
 
 [vars]
 MAX_REQUEST_BYTES = "2097152"
+API_RATE_LIMIT_PER_MINUTE = "120"
 
 [observability]
 enabled = true
@@ -39,3 +40,6 @@ max_batch_size = 10
 max_batch_timeout = 5
 max_retries = 12
 dead_letter_queue = "a2a-hub-task-execution-dlq"
+
+[triggers]
+crons = ["* * * * *"]
