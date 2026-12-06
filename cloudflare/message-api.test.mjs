@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createMessage, getMessage, listMessages, handleMessageRequest } from "./message-api.js";
+
+function mockDb({ agent = { id: "agent-1" }, row = null, rows = [] } = {}) {
+  const calls = [];
+  return {
+    calls,
+    prepare(sql) {
+      const statement = {
+        sql, args: [],
+        bind(...args) { this.args = args; return this; },
+        async first() {
+          calls.push({ sql, args: this.args });
+          if (sql.startsWith("SELECT id FROM agents")) return agent;
+          if (sql.includes("FROM messages WHERE tenant_id=? AND idempotency_key")) return row;
+          if (sql.includes("FROM messages WHERE tenant_id=? AND id=?")) return row;
+          return null;
+        },
+        async all() { calls.push({ sql, args: this.args }); return { results: rows }; },
+        async run() { calls.push({ sql, args: this.args }); return { meta: { changes: 1 } }; },
+      };
+      return statement;
+    },
+    async batch(statements) {
+      calls.push({ batch: statements.length });
+      for (const statement of statements) calls.push({ sql: statement.sql, args: statement.args, inBatch: true });
+      return [{ meta: { changes: 1 } }, { meta: { changes: 1 } }];
+    },
+  };
+}
+const identity = { tenantId: "tenant-1", scopes: ["messages:send", "messages:read"] };
+const saved = { id: "msg-1", tenant_id: "tenant-1", conversation_id: "c1", sender_agent_id: "agent-1",
+  recipient_agent_id: null, payload_json: '{"text":"hello"}', status: "queued", created_at: 10, updated_at: 10 };
+
+test("message creation verifies tenant-owned active sender and atomically writes message plus outbox", async () => {
+  const db = mockDb({ row: saved });
+  const result = await createMessage(db, identity, { conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "req-1", payload: { text: "hello" } }, 10);
+  assert.equal(result.message.id, "msg-1");
+  assert.equal(db.calls.filter((x) => x.batch).length, 1);
+  assert.equal(db.calls.find((x) => x.sql?.startsWith("SELECT id FROM agents")).args[0], "tenant-1");
+});
+test("message submission rejects inactive or cross-tenant sender before writing", async () => {
+  const db = mockDb({ agent: null });
+  await assert.rejects(() => createMessage(db, identity, { conversationId: "c", senderAgentId: "other", idempotencyKey: "k", payload: {} }), /not active/);
+  assert.equal(db.calls.some((x) => x.batch), false);
+});
+test("message submission requires send scope and bounds payload", async () => {
+  await assert.rejects(() => createMessage(mockDb(), { tenantId: "t", scopes: [] }, { conversationId: "c", senderAgentId: "agent-1", idempotencyKey: "k", payload: {} }), /insufficient_scope/);
+  await assert.rejects(() => createMessage(mockDb(), identity, { conversationId: "c", senderAgentId: "agent-1", idempotencyKey: "k", payload: { text: "x".repeat(70000) } }), /64 KiB/);
+});
+test("message listing is tenant-scoped and uses a bounded cursor", async () => {
+  const db = mockDb({ rows: [saved] });
+  const result = await listMessages(db, "tenant-1", { conversationId: "c1", limit: 10 });
+  assert.equal(result.items.length, 1);
+  const query = db.calls.find((x) => x.sql?.includes("ORDER BY created_at"));
+  assert.match(query.sql, /WHERE tenant_id=\? AND conversation_id=\?/);
+  assert.equal(query.args[0], "tenant-1");
+});
+test("HTTP handler denies read scope before querying", async () => {
+  const db = mockDb();
+  const response = await handleMessageRequest(new Request("https://hub/v1/messages"), db, { tenantId: "tenant-1", scopes: [] });
+  assert.equal(response.status, 403);
+  assert.equal(db.calls.length, 0);
+});
+
+test("cancel SQL refuses messages whose outbox item is no longer pending", async () => {
+  const db = mockDb();
+  await (await import("./message-api.js")).cancelMessage(db, "tenant-1", "msg-1", 20);
+  const update = db.calls.find((x) => x.sql?.startsWith("UPDATE messages"));
+  assert.match(update.sql, /EXISTS \(SELECT 1 FROM delivery_outbox/);
+  assert.match(update.sql, /status='pending'/);
+});
+
+test("same idempotency key with changed payload is rejected", async () => {
+  const existing = { ...saved, payload_json: '{"text":"old"}' };
+  const db = mockDb({ row: existing });
+  await assert.rejects(
+    () => createMessage(db, identity, { conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "req-1", payload: { text: "new" } }, 20),
+    (error) => error.code === "idempotency_conflict"
+  );
+});
+test("message lookup binds tenant id in the read predicate", async () => {
+  const db = mockDb({ row: saved });
+  assert.equal((await getMessage(db, "tenant-1", "msg-1")).id, "msg-1");
+  const query = db.calls.find((entry) => entry.sql?.includes("FROM messages WHERE tenant_id=? AND id=?"));
+  assert.ok(query);
+  assert.deepEqual(query.args, ["tenant-1", "msg-1"]);
+});
