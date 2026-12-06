@@ -294,6 +294,30 @@ class TestChatGPTIngress:
         assert replay.json()["task"]["id"] == first.json()["task"]["id"]
 
 
+@pytest.mark.asyncio
+async def test_concurrent_reservations_for_same_key_have_one_owner(tmp_path):
+    import asyncio
+    from a2a_hub.chatgpt_ingress import IdempotencyPending, IngressLedger
+
+    ledger = IngressLedger(str(tmp_path / "concurrent-ingress.db"))
+    key = "concurrent-reserve-0001"
+    request_hash = "d" * 64
+
+    outcomes = await asyncio.gather(
+        *(ledger.reserve(key, request_hash) for _ in range(8)),
+        return_exceptions=True,
+    )
+
+    assert outcomes.count(("reserved", None)) == 1
+    assert sum(isinstance(item, IdempotencyPending) for item in outcomes) == 7
+
+    await ledger.complete(key, request_hash, "task-concurrent-0001")
+    assert await ledger.reserve(key, request_hash) == (
+        "replay",
+        "task-concurrent-0001",
+    )
+
+
 def test_github_relay_valid_hmac_is_accepted(client, monkeypatch, tmp_path):
     import hashlib
     import hmac
