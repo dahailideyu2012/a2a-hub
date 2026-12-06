@@ -11,12 +11,36 @@ function eventKey(tenantId, sessionId, sequence) { return "event:" + tenantId + 
 export class AgentSessionCoordinator {
   constructor(state, env) { this.state = state; this.env = env; }
 
+  async webSocketMessage(socket, message) {
+    try {
+      const attachment = socket.deserializeAttachment?.();
+      if (!attachment || !validId(attachment.tenantId) || !validId(attachment.sessionId) || !validId(attachment.agentId)) {
+        socket.close(1008, "invalid session attachment");
+        return;
+      }
+      const session = await this.state.storage.get("session:" + attachment.tenantId + ":" + attachment.sessionId);
+      if (!session || session.agentId !== attachment.agentId || session.status !== "online") {
+        socket.close(1008, "session is not active");
+        return;
+      }
+      const payload = typeof message === "string" ? JSON.parse(message) : null;
+      if (payload?.type === "ping") socket.send(JSON.stringify({ type: "pong", at: Math.floor(Date.now() / 1000) }));
+      else socket.send(JSON.stringify({ type: "error", code: "unsupported_frame" }));
+    } catch {
+      try { socket.send(JSON.stringify({ type: "error", code: "invalid_frame" })); } catch {}
+    }
+  }
+
+  webSocketClose(socket) {
+    try { socket.close(1000, "closed"); } catch {}
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const tenantId = request.headers.get("x-a2a-tenant-id");
     const agentId = request.headers.get("x-a2a-agent-id");
     if (!validId(tenantId) || !validId(agentId)) return json({ error: "unauthorized" }, 401);
-    const match = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(heartbeat|events|close))?$/.exec(url.pathname);
+    const match = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(heartbeat|events|close|stream))?$/.exec(url.pathname);
     if (!match) return json({ error: "not_found" }, 404);
     const sessionId = match[1];
     if (this.state.id?.name !== "session:" + tenantId + ":" + sessionId) return json({ error: "session_identity_mismatch" }, 403);
@@ -41,6 +65,20 @@ export class AgentSessionCoordinator {
       const session = await this.state.storage.get(key);
       if (!session || session.agentId !== agentId) return json({ error: "session_not_found" }, 404);
       if (session.expiresAt && session.expiresAt <= Math.floor(Date.now() / 1000)) return json({ error: "session_expired" }, 410);
+      if (action === "stream" && request.method === "GET") {
+        if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") return json({ error: "websocket_upgrade_required" }, 426);
+        const Pair = this.env.WebSocketPair || globalThis.WebSocketPair;
+        if (typeof Pair !== "function" || typeof this.state.acceptWebSocket !== "function") return json({ error: "websocket_unavailable" }, 501);
+        const pair = new Pair();
+        const client = pair[0];
+        const server = pair[1];
+        const tag = "session:" + tenantId + ":" + sessionId;
+        server.serializeAttachment?.({ tenantId, sessionId, agentId });
+        this.state.acceptWebSocket(server, [tag]);
+        server.send(JSON.stringify({ type: "session.ready", sessionId, sequence: session.sequence }));
+        if (typeof this.env.createWebSocketResponse === "function") return this.env.createWebSocketResponse(client);
+        return new Response(null, { status: 101, webSocket: client });
+      }
       if (action === "heartbeat" && request.method === "POST") {
         const now = Math.floor(Date.now() / 1000);
         const updated = { ...session, status: "online", heartbeatAt: now, expiresAt: now + SESSION_TTL_SECONDS };
@@ -71,6 +109,10 @@ export class AgentSessionCoordinator {
         if (result.kind === "missing") return json({ error: "session_not_found" }, 404);
         if (result.kind === "closed") return json({ error: "session_closed" }, 409);
         if (result.kind === "replay") return json({ event: result.event, replayed: true });
+        const tag = "session:" + tenantId + ":" + sessionId;
+        for (const socket of this.state.getWebSockets?.(tag) || []) {
+          try { socket.send(JSON.stringify({ type: "session.event", event: result.event })); } catch { /* disconnected sockets are removed by the runtime */ }
+        }
         return json({ event: result.event, replayed: false }, 201);
       }
       if (action === "events" && request.method === "GET") {
