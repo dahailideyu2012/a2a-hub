@@ -19,6 +19,11 @@ jobs:
         shell: bash
         run: |
           find cloudflare -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -r -n1 node --check
-      - name: Run Cloudflare contract tests
+      - name: Run Cloudflare contract tests when package is present
         working-directory: cloudflare
-        run: npm test
+        run: |
+          if [ -f package.json ]; then
+            npm test
+          else
+            echo "No Cloudflare JavaScript package in this branch."
+          fi
