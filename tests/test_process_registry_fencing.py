@@ -215,3 +215,86 @@ async def test_kill_all_attempts_remaining_processes_after_one_failure(monkeypat
     assert attempted == [401, 402]
     assert first.returncode is None
     assert second.returncode == 0
+
+
+@pytest.mark.asyncio
+async def test_kill_all_propagates_cancelled_error_and_does_not_continue(monkeypatch):
+    registry = base.ProcessRegistry()
+    first, second = FakeProcess(501), FakeProcess(502)
+    registry.register("task-1", first)
+    registry.register("task-2", second)
+    attempted: list[int] = []
+
+    async def terminate(proc):
+        attempted.append(proc.pid)
+        if proc is first:
+            raise asyncio.CancelledError()
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", terminate)
+    with pytest.raises(asyncio.CancelledError):
+        await registry.kill_all()
+
+    assert attempted == [501]
+    assert registry._procs["task-2"] is second
+    assert second.returncode is None
+
+
+@pytest.mark.asyncio
+async def test_external_cancellation_during_kill_all_propagates_and_unlocks(monkeypatch):
+    registry = base.ProcessRegistry()
+    process = FakeProcess(503)
+    registry.register("task-1", process)
+    entered, never_release = asyncio.Event(), asyncio.Event()
+    calls: list[int] = []
+
+    async def blocked_terminate(proc):
+        calls.append(proc.pid)
+        entered.set()
+        await never_release.wait()
+
+    monkeypatch.setattr(base, "_terminate", blocked_terminate)
+    worker = asyncio.create_task(registry.kill_all())
+    await entered.wait()
+    worker.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await worker
+
+    async def successful_terminate(proc):
+        calls.append(proc.pid)
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", successful_terminate)
+    await asyncio.wait_for(registry.kill_all(), timeout=1)
+    assert calls == [503, 503]
+    assert process.returncode == 0
+
+
+@pytest.mark.asyncio
+async def test_cancellation_after_first_cleanup_preserves_remaining_snapshot(monkeypatch):
+    registry = base.ProcessRegistry()
+    first, second = FakeProcess(504), FakeProcess(505)
+    registry.register("task-1", first)
+    registry.register("task-2", second)
+    second_entered = asyncio.Event()
+    never_release = asyncio.Event()
+    attempted: list[int] = []
+
+    async def terminate(proc):
+        attempted.append(proc.pid)
+        if proc is second:
+            second_entered.set()
+            await never_release.wait()
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", terminate)
+    worker = asyncio.create_task(registry.kill_all())
+    await second_entered.wait()
+    worker.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await worker
+
+    assert attempted == [504, 505]
+    assert first.returncode == 0
+    assert second.returncode is None
+    assert registry._procs["task-2"] is second
