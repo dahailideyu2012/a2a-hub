@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { submitTask, listTasks, cancelTask, handleA2ATaskRequest } from "./a2a-task-api.js";
+import { submitTask, getTask, listTasks, cancelTask, handleA2ATaskRequest } from "./a2a-task-api.js";
 
 const identity = { tenantId: "tenant-1", scopes: ["tasks:write", "tasks:read", "tasks:cancel"] };
 const row = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", initiator_agent_id: "agent-1",
@@ -44,4 +44,19 @@ test("HTTP handlers enforce scopes before database calls", async () => {
  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"),db,{tenantId:"tenant-1",scopes:[]});
  assert.equal(response.status,403);
  assert.equal(db.calls.length,0);
+});
+
+test("same task idempotency key with changed content is rejected", async () => {
+ const db=dbMock({task:{...row,task_json:'{"message":"original"}'}});
+ await assert.rejects(
+   ()=>submitTask(db,identity,{contextId:"ctx-1",initiatorAgentId:"agent-1",targetAgentId:"agent-2",idempotencyKey:"req-1",task:{message:"changed"}},20),
+   (error)=>error.code==="idempotency_conflict"
+ );
+});
+test("getTask binds tenant id in its SQL predicate", async () => {
+ const db=dbMock();
+ assert.equal((await getTask(db,"tenant-1","task-1")).id,"task-1");
+ const query=db.calls.find(x=>x.sql?.includes("FROM a2a_tasks WHERE tenant_id=? AND id=?"));
+ assert.ok(query);
+ assert.deepEqual(query.args,["tenant-1","task-1"]);
 });
