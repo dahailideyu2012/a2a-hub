@@ -16,6 +16,9 @@ export class AgentSessionCoordinator {
     const tenantId = request.headers.get("x-a2a-tenant-id");
     const agentId = request.headers.get("x-a2a-agent-id");
     if (!validId(tenantId) || !validId(agentId)) return json({ error: "unauthorized" }, 401);
+    if (this.state.id?.name !== "session:" + tenantId + ":" + (new URL(request.url).pathname.match(/^\\/sessions\\/([^/]+)/)?.[1] || "")) {
+      return json({ error: "session_identity_mismatch" }, 403);
+    }
     const match = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(heartbeat|events|close))?$/.exec(url.pathname);
     if (!match) return json({ error: "not_found" }, 404);
     const sessionId = match[1];
@@ -28,11 +31,18 @@ export class AgentSessionCoordinator {
         if (body.agentId !== agentId) return json({ error: "agent_mismatch" }, 403);
         const now = Math.floor(Date.now() / 1000);
         const session = { tenantId, sessionId, agentId, status: "online", sequence: 0, createdAt: now, heartbeatAt: now, expiresAt: now + SESSION_TTL_SECONDS };
-        await this.state.storage.put(key, session);
+        const created = await this.state.storage.transaction(async (txn) => {
+          const existing = await txn.get(key);
+          if (existing) return false;
+          await txn.put(key, session);
+          return true;
+        });
+        if (!created) return json({ error: "session_already_exists" }, 409);
         return json({ session }, 201);
       }
       const session = await this.state.storage.get(key);
       if (!session || session.agentId !== agentId) return json({ error: "session_not_found" }, 404);
+      if (session.expiresAt && session.expiresAt <= Math.floor(Date.now() / 1000)) return json({ error: "session_expired" }, 410);
       if (action === "heartbeat" && request.method === "POST") {
         const now = Math.floor(Date.now() / 1000);
         const updated = { ...session, status: "online", heartbeatAt: now, expiresAt: now + SESSION_TTL_SECONDS };
