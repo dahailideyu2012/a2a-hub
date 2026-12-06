@@ -27,7 +27,7 @@ Apply `0001_commercial_core.sql`, then `0002_delivery_outbox.sql`, then `0003_a2
 
 ## MCP compatibility boundary
 
-The MCP endpoint currently implements a stateless JSON-RPC-over-HTTP subset with `initialize`, `ping`, notifications, `tools/list` and `tools/call`. It is not yet a claim of complete Streamable HTTP conformance: stateful MCP sessions, GET/SSE streams, OAuth discovery and resource subscriptions remain future work.
+The MCP endpoint implements a stateless Streamable HTTP POST profile: clients must send `Accept: application/json, text/event-stream`; non-initialize requests must include a supported `MCP-Protocol-Version`; responses echo the negotiated protocol version. GET returns 405 because this server does not emit server-initiated messages or maintain SSE streams. It intentionally omits `Mcp-Session-Id`, stateful sessions, OAuth discovery and resource subscriptions; do not advertise those capabilities.
 
 ## Verification
 
