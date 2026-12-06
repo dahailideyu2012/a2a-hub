@@ -150,7 +150,11 @@ async def test_worker_retries_transient_failure(tmp_path):
             poll_seconds=0.02, deliver=flaky,
         )
     )
-    await asyncio.sleep(1.2)
+    deadline = asyncio.get_running_loop().time() + 8.0
+    while asyncio.get_running_loop().time() < deadline:
+        if box.status("task-4")["status"] == "delivered":
+            break
+        await asyncio.sleep(0.05)
     stop.set()
     await worker
     assert len(calls) >= 2 and box.status("task-4")["status"] == "delivered"
