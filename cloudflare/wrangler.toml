@@ -1,0 +1,22 @@
+name = "a2a-hub-edge"
+main = "worker.js"
+compatibility_date = "2026-12-06"
+workers_dev = true
+
+[vars]
+MAX_REQUEST_BYTES = "2097152"
+
+[observability]
+enabled = true
+
+# Create the named queues with Wrangler before deployment.
+[[queues.producers]]
+binding = "DELIVERY_QUEUE"
+queue = "a2a-hub-delivery"
+
+[[queues.consumers]]
+queue = "a2a-hub-delivery"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 12
+dead_letter_queue = "a2a-hub-delivery-dlq"
