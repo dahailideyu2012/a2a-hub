@@ -108,12 +108,25 @@ class Handler(BaseHTTPRequestHandler):
     def authorized_header_present(self) -> bool:
         return len(self.headers.get(TOKEN_HEADER, "")) >= 32
 
-    def read_json(self) -> dict[str, Any] | None:
+    def read_request_body(self) -> bytes | None:
+        """Consume the bounded request body before auth responses.
+
+        Draining even rejected requests prevents Windows from resetting a
+        keep-alive connection while unread client bytes remain in the socket.
+        """
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0 or length > 16384:
                 return None
-            value = json.loads(self.rfile.read(length).decode("utf-8"))
+            data = self.rfile.read(length)
+            return data if len(data) == length else None
+        except (ValueError, OSError):
+            return None
+
+    @staticmethod
+    def parse_json(data: bytes) -> dict[str, Any] | None:
+        try:
+            value = json.loads(data.decode("utf-8"))
             return value if isinstance(value, dict) else None
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
             return None
@@ -137,10 +150,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"shutdown": "requested"})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
+        raw_body = self.read_request_body()
+        if raw_body is None:
+            self.send_json(400, {"detail": "invalid request body"})
+            return
         if not self.authorized_header_present():
             self.send_json(401, {"detail": "missing or invalid test header"})
             return
-        body = self.read_json()
+        body = self.parse_json(raw_body)
         if body is None:
             self.send_json(400, {"detail": "invalid JSON object"})
             return
