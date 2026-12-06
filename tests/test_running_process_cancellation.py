@@ -77,12 +77,14 @@ async def test_canceling_stream_terminates_descendant_process_group(tmp_path: Pa
         "time.sleep(60)"
     )
     parent_code = (
-        "import pathlib,subprocess,sys,time; "
-        f"child=subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
-        f"deadline=time.monotonic()+5; "
-        f"ready=pathlib.Path({str(ready_marker)!r}); "
-        "while not ready.exists() and time.monotonic() < deadline: time.sleep(0.01); "
-        "print(child.pid, flush=True); time.sleep(60)"
+        "import pathlib,subprocess,sys,time\\n"
+        f"child=subprocess.Popen([sys.executable, '-c', {child_code!r}])\\n"
+        f"deadline=time.monotonic()+5\\n"
+        f"ready=pathlib.Path({str(ready_marker)!r})\\n"
+        "while not ready.exists() and time.monotonic() < deadline:\\n"
+        "    time.sleep(0.01)\\n"
+        "print(child.pid, flush=True)\\n"
+        "time.sleep(60)\\n"
     )
     ready = asyncio.Event()
     lines: list[str] = []
