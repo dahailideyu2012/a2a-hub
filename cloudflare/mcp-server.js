@@ -13,6 +13,14 @@ function rpcError(id, code, message, data) {
 function hasScope(identity, scope) {
   return (identity?.scopes || []).some((value) => value === "*" || value === scope);
 }
+function acceptsMediaType(header, expected) {
+  return header.split(",").some((entry) => {
+    const [mediaType, ...parameters] = entry.trim().toLowerCase().split(";");
+    if (mediaType !== expected) return false;
+    const quality = parameters.find((parameter) => parameter.trim().startsWith("q="));
+    return !quality || Number(quality.trim().slice(2)) > 0;
+  });
+}
 function validRpcId(id) {
   return id === null || typeof id === "string" || (typeof id === "number" && Number.isFinite(id));
 }
@@ -76,10 +84,18 @@ const TOOL_DEFINITIONS = [
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
   return async function handleMcpRequest(request, identity) {
-    if (request.method !== "POST") return response({ error: "method_not_allowed" }, 405, { allow: "POST" });
     if (!identity?.tenantId) return response({ error: "unauthorized" }, 401);
+    if (request.method === "GET") {
+      // This stateless server does not emit server-initiated messages or keep SSE streams.
+      return response({ error: "method_not_allowed" }, 405, { allow: "POST" });
+    }
+    if (request.method !== "POST") return response({ error: "method_not_allowed" }, 405, { allow: "POST" });
     const contentType = request.headers.get("content-type") || "";
     if (!contentType.toLowerCase().startsWith("application/json")) return response({ error: "unsupported_media_type" }, 415);
+    const accept = request.headers.get("accept") || "";
+    if (!acceptsMediaType(accept, "application/json") || !acceptsMediaType(accept, "text/event-stream")) {
+      return response({ error: "accept_must_include_json_and_event_stream" }, 406);
+    }
     try {
       const declaredLength = request.headers.get("content-length");
       if (declaredLength && /^\d+$/.test(declaredLength) && Number(declaredLength) > MAX_BODY_BYTES) return response({ error: "request_too_large" }, 413);
@@ -89,50 +105,57 @@ export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub"
       if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string" || (rpc.id !== undefined && !validRpcId(rpc.id))) {
         return response(rpcError(rpc?.id, -32600, "Invalid Request"), 400);
       }
-      const notification = rpc.id === undefined;
-      const params = rpc.params ?? {};
-      if (!params || typeof params !== "object" || Array.isArray(params)) return response(rpcError(rpc.id, -32602, "Invalid params"), 400);
-      if (rpc.method === "notifications/initialized" || rpc.method === "notifications/cancelled") {
-        return notification ? response(null, 202) : response(rpcError(rpc.id, -32600, "Notifications must not include an id"), 400);
-      }
-      if (notification) return response(null, 202);
       if (rpc.method === "initialize") {
-        const requested = params.protocolVersion;
+        if (rpc.id === undefined) return response(rpcError(null, -32600, "initialize must be a request"), 400);
+        const requested = rpc.params?.protocolVersion;
         const protocolVersion = PROTOCOL_VERSIONS.has(requested) ? requested : "2025-06-18";
         return response({ jsonrpc: "2.0", id: rpc.id, result: {
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo,
-          instructions: "All tool operations are scoped to the authenticated tenant. Credentials are supplied by the hosting Worker.",
-        } });
+          instructions: "Stateless Streamable HTTP mode. All tool operations are scoped to the authenticated tenant.",
+        } }, 200, { "MCP-Protocol-Version": protocolVersion });
       }
-      if (rpc.method === "ping") return response({ jsonrpc: "2.0", id: rpc.id, result: {} });
+
+      const protocolVersion = request.headers.get("MCP-Protocol-Version");
+      if (!protocolVersion || !PROTOCOL_VERSIONS.has(protocolVersion)) {
+        return response({ error: "unsupported_or_missing_mcp_protocol_version" }, 400);
+      }
+      const respond = (body, status = 200, headers = {}) =>
+        response(body, status, { "MCP-Protocol-Version": protocolVersion, ...headers });
+      const notification = rpc.id === undefined;
+      const params = rpc.params ?? {};
+      if (!params || typeof params !== "object" || Array.isArray(params)) return respond(rpcError(rpc.id, -32602, "Invalid params"), 400);
+      if (rpc.method === "notifications/initialized" || rpc.method === "notifications/cancelled") {
+        return notification ? respond(null, 202) : respond(rpcError(rpc.id, -32600, "Notifications must not include an id"), 400);
+      }
+      if (notification) return respond(null, 202);
+      if (rpc.method === "ping") return respond({ jsonrpc: "2.0", id: rpc.id, result: {} });
       if (rpc.method === "tools/list") {
-        return response({ jsonrpc: "2.0", id: rpc.id, result: { tools: TOOL_DEFINITIONS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } });
+        return respond({ jsonrpc: "2.0", id: rpc.id, result: { tools: TOOL_DEFINITIONS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } });
       }
       if (rpc.method === "tools/call") {
         const name = params.name;
         const tool = TOOL_DEFINITIONS.find((item) => item.name === name);
-        if (!tool) return response(rpcError(rpc.id, -32602, "Unknown tool", { tool: name }));
-        if (!hasScope(identity, tool.scope)) return response({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "insufficient_scope" }] } });
+        if (!tool) return respond(rpcError(rpc.id, -32602, "Unknown tool", { tool: name }));
+        if (!hasScope(identity, tool.scope)) return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "insufficient_scope" }] } });
         const args = params.arguments ?? {};
         const argumentError = validateArguments(tool.inputSchema, args);
-        if (argumentError) return response(rpcError(rpc.id, -32602, "Invalid tool arguments", { detail: argumentError }));
+        if (argumentError) return respond(rpcError(rpc.id, -32602, "Invalid tool arguments", { detail: argumentError }));
         const service = services[tool.service];
-        if (typeof service !== "function") return response({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "tool_unavailable" }] } }, 200);
+        if (typeof service !== "function") return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "tool_unavailable" }] } });
         try {
           const result = await service({ tenantId: identity.tenantId, scopes: identity.scopes || [] }, args);
-          return response({ jsonrpc: "2.0", id: rpc.id, result: { isError: false, content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result } });
+          return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: false, content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result } });
         } catch (error) {
-          return response({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: error?.message || "tool_execution_failed" }] } });
+          return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: error?.message || "tool_execution_failed" }] } });
         }
       }
-      return response(rpcError(rpc.id, -32601, "Method not found"), 200);
+      return respond(rpcError(rpc.id, -32601, "Method not found"), 200);
     } catch (error) {
       if (error instanceof SyntaxError) return response(rpcError(null, -32700, "Parse error"), 400);
       return response({ error: "mcp_server_error" }, 500);
     }
   };
 }
-
 export { TOOL_DEFINITIONS };

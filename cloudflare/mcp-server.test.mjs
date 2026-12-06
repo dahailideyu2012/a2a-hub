@@ -4,13 +4,14 @@ import { createMcpHandler, TOOL_DEFINITIONS } from "./mcp-server.js";
 
 const identity = { tenantId: "tenant-1", scopes: ["agents:read", "messages:send", "tasks:write", "usage:read"] };
 function req(body, headers = {}) {
- return new Request("https://hub/mcp", { method:"POST", headers:{"content-type":"application/json",...headers}, body:JSON.stringify(body) });
+ return new Request("https://hub/mcp", { method:"POST", headers:{"content-type":"application/json","accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-06-18",...headers}, body:JSON.stringify(body) });
 }
 test("initialize negotiates a supported MCP protocol and advertises tools capability", async () => {
  const handle=createMcpHandler();
  const response=await handle(req({jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-06-18"}}),identity);
  const body=await response.json();
  assert.equal(body.result.protocolVersion,"2025-06-18");
+ assert.equal(response.headers.get("MCP-Protocol-Version"),"2025-06-18");
  assert.equal(body.result.capabilities.tools.listChanged,false);
 });
 test("tools/list exposes stable schemas without tenant data", async () => {
@@ -37,7 +38,7 @@ test("rejects invalid JSON-RPC, non-JSON media and oversized requests", async ()
  const handle=createMcpHandler();
  assert.equal((await handle(new Request("https://hub/mcp",{method:"POST",headers:{"content-type":"text/plain"},body:"x"}),identity)).status,415);
  assert.equal((await handle(req({jsonrpc:"1.0",id:1,method:"ping"}),identity)).status,400);
- const large=await handle(new Request("https://hub/mcp",{method:"POST",headers:{"content-type":"application/json"},body:" ".repeat(131073)}),identity);
+ const large=await handle(new Request("https://hub/mcp",{method:"POST",headers:{"content-type":"application/json","accept":"application/json, text/event-stream"},body:" ".repeat(131073)}),identity);
  assert.equal(large.status,413);
 });
 test("notifications return no content and unknown methods use JSON-RPC errors", async () => {
@@ -60,4 +61,30 @@ test("unknown protocol versions negotiate to the supported fallback", async () =
   const handle = createMcpHandler();
   const body = await (await handle(req({jsonrpc:"2.0",id:12,method:"initialize",params:{protocolVersion:"2099-01-01"}}), identity)).json();
   assert.equal(body.result.protocolVersion, "2025-06-18");
+});
+
+test("Streamable HTTP GET is explicitly unsupported for this stateless server", async () => {
+ const handle=createMcpHandler();
+ const response=await handle(new Request("https://hub/mcp",{method:"GET"}),identity);
+ assert.equal(response.status,405);
+ assert.equal(response.headers.get("allow"),"POST");
+});
+test("POST requires both JSON and event-stream in Accept", async () => {
+ const handle=createMcpHandler();
+ const response=await handle(req({jsonrpc:"2.0",id:20,method:"ping"},{accept:"application/json"}),identity);
+ assert.equal(response.status,406);
+});
+test("non-initialize requests require a supported MCP-Protocol-Version header", async () => {
+ const handle=createMcpHandler();
+ const missing=await handle(req({jsonrpc:"2.0",id:21,method:"ping"},{"MCP-Protocol-Version":""}),identity);
+ assert.equal(missing.status,400);
+ const unsupported=await handle(req({jsonrpc:"2.0",id:22,method:"ping"},{"MCP-Protocol-Version":"2099-01-01"}),identity);
+ assert.equal(unsupported.status,400);
+ const valid=await handle(req({jsonrpc:"2.0",id:23,method:"ping"}),identity);
+ assert.equal(valid.headers.get("MCP-Protocol-Version"),"2025-06-18");
+});
+test("initialize notifications are rejected because initialize requires a request ID", async () => {
+ const handle=createMcpHandler();
+ const response=await handle(req({jsonrpc:"2.0",method:"initialize",params:{protocolVersion:"2025-06-18"}}),identity);
+ assert.equal(response.status,400);
 });

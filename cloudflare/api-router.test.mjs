@@ -18,7 +18,7 @@ function dbMock({ agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1"
  };}};}};
 }
 function authorized(path, {method="GET",body,headers={}}={}) {
- return new Request("https://hub.example"+path,{method,headers:{authorization:"Bearer "+token,...(body===undefined?{}:{"content-type":"application/json"}),...headers},body:body===undefined?undefined:JSON.stringify(body)});
+ return new Request("https://hub.example"+path,{method,headers:{authorization:"Bearer "+token,...(body===undefined?{}:{"content-type":"application/json","accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-06-18"}),...headers},body:body===undefined?undefined:JSON.stringify(body)});
 }
 
 test("non-API paths are left to the edge proxy", async () => {
