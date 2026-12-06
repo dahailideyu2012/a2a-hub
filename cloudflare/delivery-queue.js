@@ -29,7 +29,16 @@ export async function enqueueDelivery(db, input, now = Math.floor(Date.now() / 1
   await db.prepare(
     "INSERT INTO delivery_outbox(id, tenant_id, message_id, payload_json, status, attempts, next_attempt_at, created_at, updated_at) VALUES(?,?,?,?, 'pending', 0, ?, ?, ?) ON CONFLICT(tenant_id, message_id) DO NOTHING"
   ).bind(outboxId, tenantId, messageId, encoded, now, now, now).run();
-  return { outboxId, tenantId, messageId, status: "pending" };
+  const persisted = await db.prepare(
+    "SELECT id, payload_json, status FROM delivery_outbox WHERE tenant_id=? AND message_id=? LIMIT 1"
+  ).bind(tenantId, messageId).first();
+  if (!persisted) throw new Error("outbox persistence failed");
+  if (persisted.payload_json !== encoded) {
+    const error = new Error("idempotency key reused with different delivery payload");
+    error.code = "idempotency_conflict";
+    throw error;
+  }
+  return { outboxId: persisted.id, tenantId, messageId, status: persisted.status };
 }
 
 export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 1000), limit = 50 } = {}) {
