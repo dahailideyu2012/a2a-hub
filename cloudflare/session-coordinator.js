@@ -16,12 +16,10 @@ export class AgentSessionCoordinator {
     const tenantId = request.headers.get("x-a2a-tenant-id");
     const agentId = request.headers.get("x-a2a-agent-id");
     if (!validId(tenantId) || !validId(agentId)) return json({ error: "unauthorized" }, 401);
-    if (this.state.id?.name !== "session:" + tenantId + ":" + (new URL(request.url).pathname.match(/^\\/sessions\\/([^/]+)/)?.[1] || "")) {
-      return json({ error: "session_identity_mismatch" }, 403);
-    }
     const match = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(heartbeat|events|close))?$/.exec(url.pathname);
     if (!match) return json({ error: "not_found" }, 404);
     const sessionId = match[1];
+    if (this.state.id?.name !== "session:" + tenantId + ":" + sessionId) return json({ error: "session_identity_mismatch" }, 403);
     const action = match[2] || "session";
     const key = "session:" + tenantId + ":" + sessionId;
 
