@@ -55,3 +55,11 @@ test("HTTP handler denies read scope before querying", async () => {
   assert.equal(response.status, 403);
   assert.equal(db.calls.length, 0);
 });
+
+test("cancel SQL refuses messages whose outbox item is no longer pending", async () => {
+  const db = mockDb();
+  await (await import("./message-api.js")).cancelMessage(db, "tenant-1", "msg-1", 20);
+  const update = db.calls.find((x) => x.sql?.startsWith("UPDATE messages"));
+  assert.match(update.sql, /EXISTS \(SELECT 1 FROM delivery_outbox/);
+  assert.match(update.sql, /status='pending'/);
+});
