@@ -6,7 +6,7 @@ function stateMock() {
   const data = new Map();
   return { storage: {
     async get(key) { return data.get(key); },
-    async put(key, value) {
+    async transaction(callback) {\n      return callback({\n        async get(key) { return data.get(key); },\n        async put(key, value) {\n          if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);\n          else data.set(key, value);\n        },\n      });\n    },\n    async put(key, value) {
       if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);
       else data.set(key, value);
     },
