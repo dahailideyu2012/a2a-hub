@@ -1,0 +1,101 @@
+const HOP_BY_HOP_HEADERS = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+function safeHeaders(source) {
+  const headers = new Headers(source);
+  for (const name of HOP_BY_HOP_HEADERS) headers.delete(name);
+  headers.delete("host");
+  headers.delete("content-length");
+  return headers;
+}
+
+function withSecurityHeaders(response, requestUrl) {
+  const headers = new Headers(response.headers);
+  headers.delete("server");
+  headers.delete("x-powered-by");
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  headers.set("x-frame-options", "DENY");
+  headers.set("cache-control", "no-store");
+  if (requestUrl.protocol === "https:") {
+    headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const incoming = new URL(request.url);
+
+    if (incoming.pathname === "/edge-health") {
+      return json({ status: "ok", service: "a2a-hub-edge", originConfigured: Boolean(env.HUB_ORIGIN) });
+    }
+
+    const configuredOrigin = env.HUB_ORIGIN;
+    if (!configuredOrigin) {
+      return json({ error: "edge_origin_not_configured" }, 503);
+    }
+
+    let origin;
+    try {
+      origin = new URL(configuredOrigin);
+    } catch {
+      return json({ error: "edge_origin_invalid" }, 503);
+    }
+    if (origin.protocol !== "https:" && origin.hostname !== "localhost" && origin.hostname !== "127.0.0.1") {
+      return json({ error: "edge_origin_must_use_https" }, 503);
+    }
+
+    const declaredLength = request.headers.get("content-length");
+    const maximum = Number.parseInt(env.MAX_REQUEST_BYTES || "2097152", 10);
+    if (!Number.isSafeInteger(maximum) || maximum < 1) {
+      return json({ error: "edge_request_limit_invalid" }, 503);
+    }
+    if (declaredLength !== null) {
+      if (!/^\d+$/.test(declaredLength)) return json({ error: "invalid_content_length" }, 400);
+      if (Number(declaredLength) > maximum) return json({ error: "request_too_large" }, 413);
+    }
+
+    const target = new URL(incoming.pathname + incoming.search, origin);
+    const headers = safeHeaders(request.headers);
+    headers.set("x-forwarded-host", incoming.host);
+    headers.set("x-forwarded-proto", incoming.protocol.slice(0, -1));
+    headers.set("x-a2a-edge-request-id", crypto.randomUUID());
+
+    const upstreamRequest = new Request(target, {
+      method: request.method,
+      headers,
+      body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+      redirect: "manual",
+    });
+    try {
+      const upstream = await fetch(upstreamRequest);
+      return withSecurityHeaders(upstream, incoming);
+    } catch {
+      return json({ error: "upstream_unavailable" }, 502);
+    }
+  },
+};
