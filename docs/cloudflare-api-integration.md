@@ -18,13 +18,13 @@ API key creation returns the raw credential once; list responses never include k
 
 ## Bindings
 
-The deployment must provide the existing `A2A_HUB_DB` D1 binding and configure `AGENT_SESSIONS` as the Durable Object namespace declared in `wrangler.toml`. The Worker exports `AgentSessionCoordinator`. Queue bindings and scheduled outbox dispatch remain as previously configured.
+The deployment must provide the existing `A2A_HUB_DB` D1 binding and configure `AGENT_SESSIONS` as the Durable Object namespace declared in `wrangler.toml`. The Worker exports `AgentSessionCoordinator`. The Worker schedules both message and task outbox dispatch. The `TASK_QUEUE` consumer forwards to the configured `TASK_HANDLER` service binding at `/v1/internal/tasks/execute`; that execution adapter must validate the internal queue marker and implement Agent-specific delivery. If no handler is bound, the consumer retries rather than silently acknowledging tasks.
 
 The D1 binding is intentionally not assigned a database ID in this repository; bind the intended non-production database through the deployment environment. Do not apply migrations to production as part of this PR.
 
 ## Migration order
 
-Apply `0001_commercial_core.sql`, then `0002_delivery_outbox.sql`, then `0003_a2a_tasks.sql`. Local SQLite verification must enable foreign keys explicitly before applying migrations.
+Apply `0001_commercial_core.sql`, then `0002_delivery_outbox.sql`, then `0003_a2a_tasks.sql`, then `0004_task_outbox.sql`. Local SQLite verification must enable foreign keys explicitly before applying migrations.
 
 ## MCP compatibility boundary
 
