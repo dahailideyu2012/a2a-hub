@@ -83,7 +83,7 @@ export default {
     }
 
     const target = new URL(origin);
-    target.pathname = origin.pathname.replace(/\\/+$/, "") + incoming.pathname;
+    target.pathname = origin.pathname.replace(/\/+$/, "") + incoming.pathname;
     target.search = incoming.search;
     target.hash = "";
     const headers = safeHeaders(request.headers);
