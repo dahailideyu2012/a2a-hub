@@ -179,9 +179,19 @@ class ProcessRegistry:
 
     async def kill_all(self) -> None:
         # 使用快照中的进程身份；不能在 await 之后按 task_id 误杀新登记。
+        # A failure terminating one process must not prevent cleanup of the rest.
         snapshot = list(self._procs.items())
+        first_error: Optional[Exception] = None
         for task_id, proc in snapshot:
-            await self._terminate_registered(task_id, proc)
+            try:
+                await self._terminate_registered(task_id, proc)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - finish best-effort cleanup
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
 
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
