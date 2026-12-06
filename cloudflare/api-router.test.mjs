@@ -4,12 +4,12 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write"];
-function dbMock({ agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,prepare(sql){return {bind(...args){return {
   async first(){
    calls.push({sql,args});
-   if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(scopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(scopes),expires_at:null,tenant_status:"active"};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
@@ -75,4 +75,12 @@ test("API key management route is wired through the authenticated Worker gateway
  assert.equal(response.status,200);
  assert.deepEqual((await response.json()).items,[]);
  assert.ok(db.calls.some(x=>x.sql.includes("FROM api_keys")));
+});
+
+test("tenant-wide rate limit rejects authenticated API requests at the configured ceiling", async () => {
+ const db=dbMock({rateLimit:false});
+ const response=await routeApiRequest(authorized("/v1/agents"),{A2A_HUB_DB:db,API_RATE_LIMIT_PER_MINUTE:"1"});
+ assert.equal(response.status,429);
+ assert.equal(response.headers.get("retry-after")!==null,true);
+ assert.equal((await response.json()).error,"rate_limit_exceeded");
 });
