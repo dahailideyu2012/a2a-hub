@@ -112,6 +112,28 @@ class WorkBuddyUiFixtureTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 401)
         self.assertEqual(consumed, [b"{}"])
 
+    def test_shutdown_post_drains_body_before_stopping_server(self) -> None:
+        consumed: list[bytes | None] = []
+        original_read = fixture.Handler.read_request_body
+
+        def track_read(handler):
+            value = original_read(handler)
+            consumed.append(value)
+            return value
+
+        with patch.object(fixture.Handler, "read_request_body", track_read):
+            request = urllib.request.Request(
+                self.base + "/__test__/shutdown",
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=2) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.read().decode("utf-8")),
+                                 {"shutdown": "requested"})
+
+        self.assertEqual(consumed, [b"{}"])
+
     def test_report_does_not_expose_lease_token(self) -> None:
         claim = self.request("/integrations/workbuddy/v1/claim", {})
         lease_token = claim["lease"]["lease_token"]
