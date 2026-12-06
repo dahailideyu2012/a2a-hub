@@ -358,4 +358,4 @@ async def test_cancelled_single_kill_releases_process_lock_for_retry(monkeypatch
     assert await asyncio.wait_for(registry.kill("task-1"), timeout=1) is True
     assert calls == [603, 603]
     assert process.returncode == 0
-\n
+
