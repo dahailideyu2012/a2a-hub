@@ -87,3 +87,30 @@ async def test_kill_returns_false_for_missing_or_exited_process(monkeypatch):
     assert await registry.kill("missing") is False
     assert await registry.kill("task-exited") is False
     assert called == []
+
+
+@pytest.mark.asyncio
+async def test_kill_all_rechecks_each_process_identity_after_prior_await(monkeypatch):
+    registry = base.ProcessRegistry()
+    first = FakeProcess(201)
+    stale_second = FakeProcess(202)
+    replacement_second = FakeProcess(203)
+    registry.register("task-1", first)
+    registry.register("task-2", stale_second)
+    terminated: list[int] = []
+
+    async def terminate(proc):
+        terminated.append(proc.pid)
+        proc.returncode = 0
+        if proc is first:
+            # Replace a later snapshot entry while kill_all is suspended.
+            stale_second.returncode = 0
+            registry.register("task-2", replacement_second)
+
+    monkeypatch.setattr(base, "_terminate", terminate)
+
+    await registry.kill_all()
+
+    assert terminated == [201]
+    assert registry._procs["task-2"] is replacement_second
+    assert registry.is_running("task-2")
