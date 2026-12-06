@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null) {
   const calls = [];
@@ -69,4 +69,42 @@ test("request authentication returns 401 for missing token and identity on succe
   const ok = await authenticateRequest(new Request("https://x", { headers: { authorization: `Bearer ${key}` } }), db, ["agents:write"], 200);
   assert.equal(ok.ok, true);
   assert.equal(ok.identity.tenantId, "tenant-1");
+});
+
+test("API key listing returns safe tenant-scoped metadata only", async () => {
+ const calls=[];
+ const rows=[{id:"k1",label:"Console",key_prefix:"a2a_live_abc",scopes_json:'["agents:read"]',status:"active",created_at:1,expires_at:null,last_used_at:2}];
+ const db={prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:rows};}};}};}};
+ const items=await listApiKeys(db,"tenant-1");
+ assert.equal(items[0].id,"k1");
+ assert.deepEqual(items[0].scopes,["agents:read"]);
+ assert.doesNotMatch(calls[0].sql,/key_hash/);
+ assert.match(calls[0].sql,/WHERE tenant_id=\?/);
+ assert.deepEqual(calls[0].args,["tenant-1"]);
+});
+test("API key revocation is tenant-scoped and only revokes active keys", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {async run(){calls.push({sql,args});return {meta:{changes:1}};}};}};}};
+ assert.equal(await revokeApiKey(db,"tenant-1","k1"),true);
+ assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\? AND status='active'/);
+ assert.deepEqual(calls[0].args,["tenant-1","k1"]);
+});
+test("API key HTTP creation cannot grant scopes the caller does not hold", async () => {
+ const db=fakeDb();
+ const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({label:"Escalate",scopes:["messages:send"]})}),db,{tenantId:"tenant-1",scopes:["keys:write","agents:read"]});
+ assert.equal(denied.status,403);
+ assert.equal(db.calls.length,0);
+ const allowed=await handleApiKeyRequest(new Request("https://hub/v1/api-keys",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({label:"Read Agent",scopes:["agents:read"]})}),db,{tenantId:"tenant-1",scopes:["keys:write","agents:read"]});
+ assert.equal(allowed.status,201);
+ const payload=await allowed.json();
+ assert.match(payload.key.key,/^a2a_live_/);
+ assert.equal(payload.key.scopes[0],"agents:read");
+});
+test("API key listing and revocation enforce their scopes before database access", async () => {
+ const db=fakeDb();
+ const list=await handleApiKeyRequest(new Request("https://hub/v1/api-keys"),db,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(list.status,403);
+ const revoke=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1",{method:"DELETE"}),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(revoke.status,403);
+ assert.equal(db.calls.length,0);
 });
