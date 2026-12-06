@@ -106,6 +106,7 @@ export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub"
         return response(rpcError(rpc?.id, -32600, "Invalid Request"), 400);
       }
       if (rpc.method === "initialize") {
+        if (rpc.id === undefined) return response(rpcError(null, -32600, "initialize must be a request"), 400);
         const requested = rpc.params?.protocolVersion;
         const protocolVersion = PROTOCOL_VERSIONS.has(requested) ? requested : "2025-06-18";
         return response({ jsonrpc: "2.0", id: rpc.id, result: {
