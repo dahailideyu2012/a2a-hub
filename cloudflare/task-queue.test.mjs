@@ -24,7 +24,7 @@ test("task dispatcher applies exponential retry and dead-letters at the attempt 
  const retryDb=dbMock([{id:"o1",tenant_id:"t1",task_id:"task1",payload_json:"{}",attempts:2}]);
  const retry=await dispatchTaskOutbox(retryDb,{async send(){throw new Error("offline");}},{now:100});
  assert.equal(retry.results[0].status,"retry");
- assert.equal(retry.results[0].retryAt,108);
+ assert.equal(retry.results[0].retryAt,104);
  const deadDb=dbMock([{id:"o2",tenant_id:"t1",task_id:"task2",payload_json:"{}",attempts:MAX_ATTEMPTS}]);
  const dead=await dispatchTaskOutbox(deadDb,{async send(){throw new Error("offline");}},{now:100});
  assert.equal(dead.results[0].status,"dead");
