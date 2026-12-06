@@ -19,7 +19,7 @@ export async function dispatchTaskOutbox(db, queue, { now = Math.floor(Date.now(
     } catch (error) {
       const attempts = Number(row.attempts || 0);
       const dead = attempts >= MAX_ATTEMPTS;
-      const delay = Math.min(2 ** Math.min(attempts, 10), MAX_BACKOFF_SECONDS);
+      const delay = Math.min(2 ** Math.min(attempts, 20), MAX_BACKOFF_SECONDS);
       const code = error?.name === "TypeError" ? "task_queue_send_type_error" : "task_queue_send_failed";
       await db.prepare(
         "UPDATE task_outbox SET status=?,next_attempt_at=?,lease_until=NULL,last_error_code=?,updated_at=? WHERE id=? AND status='dispatching'"
@@ -43,9 +43,9 @@ export async function handleTaskQueue(batch, env) {
         body: JSON.stringify(message.body),
       }));
       if (response.ok) message.ack();
-      else message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 10), MAX_BACKOFF_SECONDS) });
+      else message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 20), MAX_BACKOFF_SECONDS) });
     } catch {
-      message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 10), MAX_BACKOFF_SECONDS) });
+      message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 20), MAX_BACKOFF_SECONDS) });
     }
   }
 }
