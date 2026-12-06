@@ -174,6 +174,7 @@ async def test_windows_cancellation_stops_descendant_heartbeat(tmp_path: Path, s
         "import pathlib,time\n"
         f"ready=pathlib.Path({str(ready_marker)!r})\n"
         f"beat=pathlib.Path({str(heartbeat)!r})\n"
+        "beat.write_text('x', encoding='utf-8')\n"
         "ready.write_text('ready', encoding='utf-8')\n"
         "while True:\n"
         "    with beat.open('a', encoding='utf-8') as stream: stream.write('x')\n"
