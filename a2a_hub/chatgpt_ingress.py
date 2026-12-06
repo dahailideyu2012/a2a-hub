@@ -1,6 +1,6 @@
 """Restricted REST ingress for ChatGPT; deliberately not a Remote MCP server."""
 from __future__ import annotations
-import asyncio, hashlib, hmac, json, logging, re, sqlite3, time
+import asyncio, hashlib, hmac, json, logging, re, sqlite3, threading, time
 from pathlib import Path
 from typing import Any, Callable, Literal
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -33,19 +33,49 @@ class DelegateRequest(BaseModel):
 class IdempotencyConflict(Exception): pass
 class IdempotencyPending(Exception): pass
 
+_INGRESS_SCHEMA_LOCKS: dict[str, threading.Lock] = {}
+_INGRESS_SCHEMA_LOCKS_GUARD = threading.Lock()
+
+
+def _schema_lock_for(path: Path) -> threading.Lock:
+    key = str(path.resolve())
+    with _INGRESS_SCHEMA_LOCKS_GUARD:
+        return _INGRESS_SCHEMA_LOCKS.setdefault(key, threading.Lock())
+
+
 class IngressLedger:
-    """SQLite ledger for idempotency and ingress-owned task visibility."""
+    """SQLite ledger for idempotency and ingress-owned task visibility.
+
+    Schema changes happen once per database path, never on every connection.
+    SQLite's write transaction serializes initialization across processes;
+    the path lock also avoids concurrent DDL from threads in this process.
+    """
     def __init__(self, path: str) -> None:
         self.path = Path(path)
         self._lock = asyncio.Lock()
-    def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.path), timeout=5)
-        conn.execute("""CREATE TABLE IF NOT EXISTS chatgpt_ingress_requests (
-            idempotency_key TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
-            task_id TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_chatgpt_ingress_created ON chatgpt_ingress_requests(created_at DESC)")
+        self._initialize_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.path), timeout=30)
+        conn.execute("PRAGMA busy_timeout=30000")
         return conn
+
+    def _initialize_schema(self) -> None:
+        with _schema_lock_for(self.path):
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute("""CREATE TABLE IF NOT EXISTS chatgpt_ingress_requests (
+                    idempotency_key TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
+                    task_id TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_chatgpt_ingress_created ON chatgpt_ingress_requests(created_at DESC)")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
     async def reserve(self, key: str, request_hash: str) -> tuple[str, str | None]:
         async with self._lock:
             conn = self._connect()
