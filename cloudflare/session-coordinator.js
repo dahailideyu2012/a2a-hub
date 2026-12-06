@@ -64,8 +64,7 @@ export class AgentSessionCoordinator {
     if (!validId(tenantId) || !validId(agentId)) return json({ error: "unauthorized" }, 401);
     const match = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(heartbeat|events|close|stream))?$/.exec(url.pathname);
     if (!match) return json({ error: "not_found" }, 404);
-    const sessionId = match[1];
-    if (this.state.id?.name !== sessionObjectName(tenantId, sessionId)) return json({ error: "session_identity_mismatch" }, 403);
+    let sessionId;\n    try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }\n    if (!validId(sessionId)) return json({ error: "invalid_session_id" }, 400);\n    if (this.state.id?.name !== sessionObjectName(tenantId, sessionId)) return json({ error: "session_identity_mismatch" }, 403);
     const action = match[2] || "session";
     const key = sessionKey(tenantId, sessionId);
 
@@ -82,6 +81,7 @@ export class AgentSessionCoordinator {
           return true;
         });
         if (!created) return json({ error: "session_already_exists" }, 409);
+        await this.state.storage.setAlarm?.(session.expiresAt * 1000);
         return json({ session }, 201);
       }
       const session = await this.state.storage.get(key);
