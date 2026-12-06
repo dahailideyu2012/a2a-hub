@@ -98,5 +98,5 @@ test("message lookup never returns a colliding id owned by another tenant", asyn
     return foreign;
   }}; }}; } };
   assert.equal(await getMessage(db, "tenant-1", "msg-1"), null);
-  assert.match(calls[0].sql, /WHERE tenant_id=\\? AND id=\\?/);
+  assert.match(calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
 });
