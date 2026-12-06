@@ -40,21 +40,30 @@ export class AgentSessionCoordinator {
         return json({ status: "online", heartbeatAt: now });
       }
       if (action === "events" && request.method === "POST") {
-        if (session.status !== "online") return json({ error: "session_closed" }, 409);
         const body = await request.json();
         if (!validId(body.eventId) || !validId(body.type)) return json({ error: "invalid_event" }, 400);
         const encoded = JSON.stringify(body.payload ?? {});
         if (new TextEncoder().encode(encoded).byteLength > MAX_EVENT_BYTES) return json({ error: "event_too_large" }, 413);
-        const duplicate = await this.state.storage.get("dedupe:" + tenantId + ":" + sessionId + ":" + body.eventId);
-        if (duplicate) return json({ event: duplicate, replayed: true });
-        const sequence = session.sequence + 1;
-        const event = { eventId: body.eventId, type: body.type, payload: JSON.parse(encoded), sequence, createdAt: Math.floor(Date.now() / 1000) };
-        await this.state.storage.put({
-          [key]: { ...session, sequence },
-          [eventKey(tenantId, sessionId, sequence)]: event,
-          ["dedupe:" + tenantId + ":" + sessionId + ":" + body.eventId]: event,
+        const dedupeKey = "dedupe:" + tenantId + ":" + sessionId + ":" + body.eventId;
+        const result = await this.state.storage.transaction(async (txn) => {
+          const current = await txn.get(key);
+          if (!current || current.agentId !== agentId) return { kind: "missing" };
+          if (current.status !== "online") return { kind: "closed" };
+          const duplicate = await txn.get(dedupeKey);
+          if (duplicate) return { kind: "replay", event: duplicate };
+          const sequence = current.sequence + 1;
+          const event = { eventId: body.eventId, type: body.type, payload: JSON.parse(encoded), sequence, createdAt: Math.floor(Date.now() / 1000) };
+          await txn.put({
+            [key]: { ...current, sequence },
+            [eventKey(tenantId, sessionId, sequence)]: event,
+            [dedupeKey]: event,
+          });
+          return { kind: "created", event };
         });
-        return json({ event, replayed: false }, 201);
+        if (result.kind === "missing") return json({ error: "session_not_found" }, 404);
+        if (result.kind === "closed") return json({ error: "session_closed" }, 409);
+        if (result.kind === "replay") return json({ event: result.event, replayed: true });
+        return json({ event: result.event, replayed: false }, 201);
       }
       if (action === "events" && request.method === "GET") {
         const after = Number(url.searchParams.get("after") || 0);
