@@ -82,7 +82,7 @@ export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub"
     if (!contentType.toLowerCase().startsWith("application/json")) return response({ error: "unsupported_media_type" }, 415);
     try {
       const declaredLength = request.headers.get("content-length");
-      if (declaredLength && /^\\d+$/.test(declaredLength) && Number(declaredLength) > MAX_BODY_BYTES) return response({ error: "request_too_large" }, 413);
+      if (declaredLength && /^\d+$/.test(declaredLength) && Number(declaredLength) > MAX_BODY_BYTES) return response({ error: "request_too_large" }, 413);
       const raw = await request.text();
       if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) return response({ error: "request_too_large" }, 413);
       const rpc = JSON.parse(raw);
