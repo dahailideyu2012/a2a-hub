@@ -32,12 +32,16 @@ def test_reserve_retries_transient_error_at_transaction_boundary(tmp_path, monke
     original_connect = ledger._connect
     connections = []
 
+    failure_pending = [True]
+
     def connect_with_one_transient_failure():
+        statement = "BEGIN IMMEDIATE" if failure_pending[0] else "NEVER MATCH"
         connection = _ExecuteFailOnce(
             original_connect(),
-            "BEGIN IMMEDIATE",
+            statement,
             "attempt to write a readonly database",
         )
+        failure_pending[0] = False
         connections.append(connection)
         return connection
 
