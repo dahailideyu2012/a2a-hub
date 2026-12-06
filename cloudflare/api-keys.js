@@ -60,7 +60,7 @@ export async function authorizeApiKey(db, rawKey, requiredScopes = [], now = Mat
 
 export function bearerToken(request) {
   const value = request.headers.get("authorization") || "";
-  const match = /^Bearer ([A-Za-z0-9_-]+)$/.exec(value);
+  const match = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(value);
   return match ? match[1] : null;
 }
 
