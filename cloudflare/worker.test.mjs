@@ -49,3 +49,11 @@ test("proxy preserves path and query while stripping hop-by-hop headers", async 
   assert.equal(response.headers.get("x-powered-by"), null);
   assert.equal(response.headers.get("x-frame-options"), "DENY");
 });
+
+test("API routes are handled locally and fail closed instead of falling through to origin proxy", async () => {
+  const response = await worker.fetch(new Request("https://edge.example/v1/agents"), {
+    HUB_ORIGIN: "https://origin.example",
+  });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, "database_unavailable");
+});
