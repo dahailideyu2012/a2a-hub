@@ -46,3 +46,18 @@ test("notifications return no content and unknown methods use JSON-RPC errors", 
  const body=await (await handle(req({jsonrpc:"2.0",id:4,method:"no/such/method"}),identity)).json();
  assert.equal(body.error.code,-32601);
 });
+
+test("tool arguments are validated before invoking the service", async () => {
+  let called = false;
+  const handle = createMcpHandler({ services: { discoverAgents: async () => { called = true; return []; } } });
+  const missing = await handle(req({jsonrpc:"2.0",id:10,method:"tools/call",params:{name:"agents.discover",arguments:{}}}), identity);
+  assert.equal((await missing.json()).error.code, -32602);
+  const extra = await handle(req({jsonrpc:"2.0",id:11,method:"tools/call",params:{name:"agents.discover",arguments:{capability:"vision",unexpected:true}}}), identity);
+  assert.equal((await extra.json()).error.code, -32602);
+  assert.equal(called, false);
+});
+test("unknown protocol versions negotiate to the supported fallback", async () => {
+  const handle = createMcpHandler();
+  const body = await (await handle(req({jsonrpc:"2.0",id:12,method:"initialize",params:{protocolVersion:"2099-01-01"}}), identity)).json();
+  assert.equal(body.result.protocolVersion, "2025-06-18");
+});
