@@ -298,3 +298,64 @@ async def test_cancellation_after_first_cleanup_preserves_remaining_snapshot(mon
     assert first.returncode == 0
     assert second.returncode is None
     assert registry._procs["task-2"] is second
+
+@pytest.mark.asyncio
+async def test_kill_all_does_not_sweep_process_registered_after_snapshot(monkeypatch):
+    registry = base.ProcessRegistry()
+    first, late = FakeProcess(601), FakeProcess(602)
+    registry.register("task-first", first)
+    entered, release = asyncio.Event(), asyncio.Event()
+    attempted: list[int] = []
+
+    async def terminate(proc):
+        attempted.append(proc.pid)
+        if proc is first:
+            entered.set()
+            await release.wait()
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", terminate)
+    worker = asyncio.create_task(registry.kill_all())
+    await entered.wait()
+    registry.register("task-late", late)
+    release.set()
+    await worker
+
+    assert attempted == [601]
+    assert late.returncode is None
+    assert registry._procs["task-late"] is late
+    assert registry.is_running("task-late")
+
+
+@pytest.mark.asyncio
+async def test_cancelled_single_kill_releases_process_lock_for_retry(monkeypatch):
+    registry = base.ProcessRegistry()
+    process = FakeProcess(603)
+    registry.register("task-1", process)
+    entered, never_release = asyncio.Event(), asyncio.Event()
+    calls: list[int] = []
+
+    async def blocked_terminate(proc):
+        calls.append(proc.pid)
+        entered.set()
+        await never_release.wait()
+
+    monkeypatch.setattr(base, "_terminate", blocked_terminate)
+    worker = asyncio.create_task(registry.kill("task-1"))
+    await entered.wait()
+    worker.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await worker
+
+    assert registry._procs["task-1"] is process
+    assert process.returncode is None
+
+    async def successful_terminate(proc):
+        calls.append(proc.pid)
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", successful_terminate)
+    assert await asyncio.wait_for(registry.kill("task-1"), timeout=1) is True
+    assert calls == [603, 603]
+    assert process.returncode == 0
+\n
