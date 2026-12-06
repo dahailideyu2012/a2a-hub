@@ -23,8 +23,7 @@ async function handleSessionRequest(request, env, identity) {
   const match = SESSION_PATH.exec(url.pathname);
   if (!match) return json({ error: "not_found" }, 404);
   if (!env.AGENT_SESSIONS || typeof env.AGENT_SESSIONS.idFromName !== "function") return json({ error: "session_service_unavailable" }, 503);
-  const sessionId = match[1];
-  const action = match[2] || "session";
+  let sessionId;\n  try { sessionId = decodeURIComponent(match[1]); } catch { return json({ error: "invalid_session_id" }, 400); }\n  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(sessionId)) return json({ error: "invalid_session_id" }, 400);\n  const action = match[2] || "session";
   const required = request.method === "GET" ? "sessions:read" : "sessions:write";
   if (!hasScope(identity, required)) return json({ error: "insufficient_scope" }, 403);
 
@@ -54,7 +53,7 @@ async function handleSessionRequest(request, env, identity) {
   const upgrade = request.headers.get("upgrade");
   if (upgrade) headers.set("upgrade", upgrade);
   const internalUrl = new URL(request.url);
-  internalUrl.pathname = "/sessions/" + sessionId + (match[2] ? "/" + match[2] : "");
+  internalUrl.pathname = "/sessions/" + encodeURIComponent(sessionId) + (match[2] ? "/" + match[2] : "");
   const method = request.method;
   const body = bodyText !== undefined ? bodyText : (method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer());
   return stub.fetch(new Request(internalUrl, { method, headers, body }));
