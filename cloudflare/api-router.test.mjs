@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
-const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","sessions:read","sessions:write"];
+const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write"];
 function dbMock({ agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,prepare(sql){return {bind(...args){return {
@@ -67,4 +67,12 @@ test("session routing rejects inactive or foreign Agents before Durable Object a
  const response=await routeApiRequest(authorized("/v1/sessions/sess-1",{method:"POST",body:{agentId:"agent-1"}}),env);
  assert.equal(response.status,403);
  assert.equal(accessed,false);
+});
+
+test("API key management route is wired through the authenticated Worker gateway", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/api-keys"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).items,[]);
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM api_keys")));
 });
