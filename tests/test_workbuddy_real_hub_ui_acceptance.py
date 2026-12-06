@@ -319,3 +319,60 @@ def test_wait_for_http_ready_retries_delayed_server_startup():
 def test_wait_for_http_ready_reports_bounded_timeout():
     with pytest.raises(AssertionError, match="did not become ready within"):
         _wait_for_http_ready("http://127.0.0.1:1/__ready__", timeout=0.05)
+
+
+def _proxy_roundtrip_with_errors(upstream_status: int, upstream_body: bytes):
+    class UpstreamHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self.send_response(upstream_status)
+            self.send_header("Content-Length", str(len(upstream_body)))
+            self.end_headers()
+            self.wfile.write(upstream_body)
+
+        def log_message(self, *_args):
+            return
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), UpstreamHandler)
+    proxy = _new_proxy(f"http://127.0.0.1:{upstream.server_port}")
+    threads = [
+        threading.Thread(target=upstream.serve_forever, daemon=True),
+        threading.Thread(target=proxy.serve_forever, daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        _wait_for_http_ready(f"http://127.0.0.1:{upstream.server_port}/__ready__")
+        _wait_for_http_ready(f"http://127.0.0.1:{proxy.server_port}/__test__/health")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{proxy.server_port}/integrations/workbuddy/v1/claim",
+            data=b"{}",
+            headers={"X-WorkBuddy-Connector-Token": "synthetic-client-placeholder"},
+            method="POST",
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            response = opener.open(request, timeout=3)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            status = response.code if isinstance(response, urllib.error.HTTPError) else response.status
+            return status, response.read(), list(proxy.state.errors)
+    finally:
+        proxy.shutdown()
+        upstream.shutdown()
+        proxy.server_close()
+        upstream.server_close()
+        for thread in threads:
+            thread.join(timeout=2)
+
+
+def test_proxy_http_error_classification_is_not_swapped_with_transport():
+    status, body, errors = _proxy_roundtrip_with_errors(502, b"private-upstream-body")
+    assert status == 502
+    assert errors == ["claim:upstream_http_502"]
+    assert b"private-upstream-body" not in body
