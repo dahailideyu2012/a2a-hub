@@ -4,7 +4,7 @@ The Durable Object owns one logical session's presence, heartbeat lease, monoton
 
 ## Internal routes
 
-- `POST /sessions/:sessionId` — create or replace the calling Agent's session.
+- `POST /sessions/:sessionId` — create a new session; an existing ID returns 409 and is never reset.
 - `POST /sessions/:sessionId/heartbeat` — renew online presence.
 - `POST /sessions/:sessionId/events` — append an idempotent event.
 - `GET /sessions/:sessionId/events?after=0&limit=50` — read an ordered event page.
