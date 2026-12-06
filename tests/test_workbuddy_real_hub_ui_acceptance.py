@@ -13,6 +13,17 @@ import pytest
 from scripts import workbuddy_real_hub_ui_acceptance as ui
 
 
+def _new_proxy(internal_url: str):
+    # Give each server its own handler subclass as well as its own state.
+    # This prevents class-level handler attributes from leaking across tests.
+    class IsolatedWorkBuddyProxyHandler(ui.WorkBuddyProxyHandler):
+        pass
+
+    proxy = ui.LoopbackProxy(("127.0.0.1", 0), IsolatedWorkBuddyProxyHandler)
+    proxy.state = ui.ProxyState(internal_url)
+    return proxy
+
+
 def test_http_json_refuses_non_loopback_before_network():
     with patch.object(urllib.request, "build_opener", side_effect=AssertionError("network must not be used")):
         with pytest.raises(RuntimeError, match="loopback HTTP only"):
@@ -90,8 +101,7 @@ def test_proxy_replaces_user_connector_token_with_synthetic_token():
             return
 
     upstream = ThreadingHTTPServer(("127.0.0.1", 0), UpstreamHandler)
-    proxy = ui.LoopbackProxy(("127.0.0.1", 0), ui.WorkBuddyProxyHandler)
-    proxy.state = ui.ProxyState(f"http://127.0.0.1:{upstream.server_port}")
+    proxy = _new_proxy(f"http://127.0.0.1:{upstream.server_port}")
     threads = [
         threading.Thread(target=upstream.serve_forever, daemon=True),
         threading.Thread(target=proxy.serve_forever, daemon=True),
@@ -155,8 +165,7 @@ def _proxy_roundtrip(upstream_status: int, upstream_body: bytes) -> tuple[int, b
             return
 
     upstream = ThreadingHTTPServer(("127.0.0.1", 0), UpstreamHandler)
-    proxy = ui.LoopbackProxy(("127.0.0.1", 0), ui.WorkBuddyProxyHandler)
-    proxy.state = ui.ProxyState(f"http://127.0.0.1:{upstream.server_port}")
+    proxy = _new_proxy(f"http://127.0.0.1:{upstream.server_port}")
     threads = [
         threading.Thread(target=upstream.serve_forever, daemon=True),
         threading.Thread(target=proxy.serve_forever, daemon=True),
@@ -239,3 +248,15 @@ def test_cleanup_failure_prevents_pass(hub_stopped, temporary_directory_cleaned,
     assert report["hub_process_exited"] is hub_stopped
     if not expected:
         assert report["result"] == "FAIL"
+
+
+
+def test_proxy_instances_do_not_share_handler_or_event_state():
+    first = _new_proxy("http://127.0.0.1:10001")
+    second = _new_proxy("http://127.0.0.1:10002")
+
+    assert first.RequestHandlerClass is not second.RequestHandlerClass
+    assert first.state is not second.state
+    first.state.record("claim", 200)
+    assert [event["action"] for event in first.state.events] == ["claim"]
+    assert second.state.events == []
