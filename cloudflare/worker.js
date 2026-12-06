@@ -25,6 +25,9 @@ function safeHeaders(source) {
   for (const name of HOP_BY_HOP_HEADERS) headers.delete(name);
   headers.delete("host");
   headers.delete("content-length");
+  headers.delete("x-forwarded-for");
+  headers.delete("x-forwarded-host");
+  headers.delete("x-forwarded-proto");
   return headers;
 }
 
@@ -79,19 +82,26 @@ export default {
       if (Number(declaredLength) > maximum) return json({ error: "request_too_large" }, 413);
     }
 
-    const target = new URL(incoming.pathname + incoming.search, origin);
+    const target = new URL(origin);
+    target.pathname = origin.pathname.replace(/\\/+$/, "") + incoming.pathname;
+    target.search = incoming.search;
+    target.hash = "";
     const headers = safeHeaders(request.headers);
     headers.set("x-forwarded-host", incoming.host);
     headers.set("x-forwarded-proto", incoming.protocol.slice(0, -1));
     headers.set("x-a2a-edge-request-id", crypto.randomUUID());
 
-    const upstreamRequest = new Request(target, {
-      method: request.method,
-      headers,
-      body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
-      redirect: "manual",
-    });
+    const clientIp = request.headers.get("cf-connecting-ip");
+    if (clientIp) headers.set("x-forwarded-for", clientIp);
+
     try {
+      const upstreamRequest = new Request(target, {
+        method: request.method,
+        headers,
+        body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+        ...(request.method === "GET" || request.method === "HEAD" ? {} : { duplex: "half" }),
+        redirect: "manual",
+      });
       const upstream = await fetch(upstreamRequest);
       return withSecurityHeaders(upstream, incoming);
     } catch {
