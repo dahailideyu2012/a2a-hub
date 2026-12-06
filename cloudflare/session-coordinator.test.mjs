@@ -4,9 +4,22 @@ import { AgentSessionCoordinator } from "./session-coordinator.js";
 
 function stateMock() {
   const data = new Map();
-  return { storage: {
+  const sockets = new Map();
+  return { sockets,
+    acceptWebSocket(socket, tags) { for (const tag of tags) sockets.set(tag, [...(sockets.get(tag) || []), socket]); },
+    getWebSockets(tag) { return sockets.get(tag) || []; },
+    storage: {
     async get(key) { return data.get(key); },
-    async transaction(callback) {\n      return callback({\n        async get(key) { return data.get(key); },\n        async put(key, value) {\n          if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);\n          else data.set(key, value);\n        },\n      });\n    },\n    async put(key, value) {
+    async transaction(callback) {
+      return callback({
+        async get(key) { return data.get(key); },
+        async put(key, value) {
+          if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);
+          else data.set(key, value);
+        },
+      });
+    },
+    async put(key, value) {
       if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);
       else data.set(key, value);
     },
@@ -49,4 +62,38 @@ test("rejects missing identity, malformed cursors and oversized event payloads",
   await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }));
   assert.equal((await doObject.fetch(req("/sessions/s1/events?after=-1"))).status, 400);
   assert.equal((await doObject.fetch(req("/sessions/s1/events", "POST", { eventId: "e2", type: "big", payload: { text: "x".repeat(17000) } }))).status, 413);
+});
+
+test("authenticated WebSocket stream receives ready and event frames", async () => {
+  const state = stateMock();
+  const sent = [];
+  class Pair {
+    constructor() {
+      this[0] = { client: true };
+      this[1] = {
+        send(value) { sent.push(JSON.parse(value)); },
+        serializeAttachment(value) { this.attachment = value; },
+      };
+    }
+  }
+  const doObject = new AgentSessionCoordinator(state, {
+    WebSocketPair: Pair,
+    createWebSocketResponse: () => new Response("upgraded", { status: 200 }),
+  });
+  await doObject.fetch(req("/sessions/s2", "POST", { agentId: "agent-1" }));
+  const upgrade = new Request("https://do.internal/sessions/s2/stream", {
+    headers: { "x-a2a-tenant-id": "tenant-1", "x-a2a-agent-id": "agent-1", upgrade: "websocket" },
+  });
+  assert.equal((await doObject.fetch(upgrade)).status, 200);
+  assert.equal(sent[0].type, "session.ready");
+  const pushed = await doObject.fetch(req("/sessions/s2/events", "POST", { eventId: "e2", type: "task.progress", payload: { percent: 20 } }));
+  assert.equal(pushed.status, 201);
+  assert.equal(sent[1].type, "session.event");
+  assert.equal(sent[1].event.eventId, "e2");
+});
+test("WebSocket route requires upgrade and rejects missing session", async () => {
+  const doObject = new AgentSessionCoordinator(stateMock(), {});
+  assert.equal((await doObject.fetch(req("/sessions/missing/stream"))).status, 404);
+  await doObject.fetch(req("/sessions/s3", "POST", { agentId: "agent-1" }));
+  assert.equal((await doObject.fetch(req("/sessions/s3/stream"))).status, 426);
 });
