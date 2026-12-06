@@ -69,3 +69,13 @@ test("POST proxy forwards streaming request bodies with Node-compatible duplex",
   assert.equal(await captured.text(),"payload");
   assert.equal(captured.method,"POST");
 });
+
+test("task execution Queue consumer routes only the task queue to TASK_HANDLER", async () => {
+ let acked=0;
+ let captured;
+ await worker.queue({queue:"a2a-hub-task-execution",messages:[{body:{taskId:"t1"},attempts:1,ack(){acked++;},retry(){}}]},{
+  TASK_HANDLER:{async fetch(request){captured=request;return new Response("ok");}}
+ });
+ assert.equal(acked,1);
+ assert.equal(new URL(captured.url).pathname,"/v1/internal/tasks/execute");
+});
