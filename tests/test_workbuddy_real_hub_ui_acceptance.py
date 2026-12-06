@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +12,24 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts import workbuddy_real_hub_ui_acceptance as ui
+
+
+def _wait_for_http_ready(url: str, timeout: float = 3.0) -> None:
+    """Wait until a test HTTP server can actually handle requests, not just bind."""
+    deadline = time.monotonic() + timeout
+    last_error = "no response"
+    while time.monotonic() < deadline:
+        try:
+            request = urllib.request.Request(url, method="GET")
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(request, timeout=0.2) as response:
+                if response.status in (200, 204):
+                    return
+                last_error = f"HTTP {response.status}"
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_error = type(exc).__name__
+        time.sleep(0.01)
+    raise AssertionError(f"test server did not become ready within {timeout:.1f}s ({last_error})")
 
 
 def _new_proxy(internal_url: str):
@@ -89,6 +108,10 @@ def test_proxy_replaces_user_connector_token_with_synthetic_token():
     captured = {}
 
     class UpstreamHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
         def do_POST(self):
             captured["token"] = self.headers.get("X-WorkBuddy-Connector-Token")
             body = b'{"ok":true}'
@@ -109,6 +132,8 @@ def test_proxy_replaces_user_connector_token_with_synthetic_token():
     for thread in threads:
         thread.start()
     try:
+        _wait_for_http_ready(f"http://127.0.0.1:{upstream.server_port}/__ready__")
+        _wait_for_http_ready(f"http://127.0.0.1:{proxy.server_port}/__test__/health")
         request = urllib.request.Request(
             f"http://127.0.0.1:{proxy.server_port}/integrations/workbuddy/v1/claim",
             data=b"{}",
@@ -154,6 +179,10 @@ def test_stop_process_none_is_already_stopped():
 
 def _proxy_roundtrip(upstream_status: int, upstream_body: bytes) -> tuple[int, bytes]:
     class UpstreamHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", "0")))
             self.send_response(upstream_status)
@@ -173,6 +202,8 @@ def _proxy_roundtrip(upstream_status: int, upstream_body: bytes) -> tuple[int, b
     for thread in threads:
         thread.start()
     try:
+        _wait_for_http_ready(f"http://127.0.0.1:{upstream.server_port}/__ready__")
+        _wait_for_http_ready(f"http://127.0.0.1:{proxy.server_port}/__test__/health")
         request = urllib.request.Request(
             f"http://127.0.0.1:{proxy.server_port}/integrations/workbuddy/v1/claim",
             data=b"{}",
@@ -260,3 +291,31 @@ def test_proxy_instances_do_not_share_handler_or_event_state():
     first.state.record("claim", 200)
     assert [event["action"] for event in first.state.events] == ["claim"]
     assert second.state.events == []
+
+
+def test_wait_for_http_ready_retries_delayed_server_startup():
+    class DelayedHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), DelayedHandler)
+    thread = threading.Thread(
+        target=lambda: (time.sleep(0.15), server.serve_forever()),
+        daemon=True,
+    )
+    thread.start()
+    try:
+        _wait_for_http_ready(f"http://127.0.0.1:{server.server_port}/__ready__", timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_wait_for_http_ready_reports_bounded_timeout():
+    with pytest.raises(AssertionError, match="did not become ready within"):
+        _wait_for_http_ready("http://127.0.0.1:1/__ready__", timeout=0.05)
