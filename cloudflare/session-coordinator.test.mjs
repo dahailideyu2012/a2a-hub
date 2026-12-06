@@ -2,11 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { AgentSessionCoordinator } from "./session-coordinator.js";
 
-function stateMock() {
+function stateMock(name = "session:tenant-1:s1") {
   const data = new Map();
-  return { storage: {
+  return { id: { name }, storage: {
     async get(key) { return data.get(key); },
-    async transaction(callback) {\n      return callback({\n        async get(key) { return data.get(key); },\n        async put(key, value) {\n          if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);\n          else data.set(key, value);\n        },\n      });\n    },\n    async put(key, value) {
+    async transaction(callback) {
+      return callback({
+        async get(key) { return data.get(key); },
+        async put(key, value) {
+          if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);
+          else data.set(key, value);
+        },
+      });
+    },
+    async put(key, value) {
       if (typeof key === "object") for (const [k, v] of Object.entries(key)) data.set(k, v);
       else data.set(key, value);
     },
@@ -49,4 +58,20 @@ test("rejects missing identity, malformed cursors and oversized event payloads",
   await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }));
   assert.equal((await doObject.fetch(req("/sessions/s1/events?after=-1"))).status, 400);
   assert.equal((await doObject.fetch(req("/sessions/s1/events", "POST", { eventId: "e2", type: "big", payload: { text: "x".repeat(17000) } }))).status, 413);
+});
+
+test("session id cannot be reopened and sequence cannot reset", async () => {
+  const doObject = new AgentSessionCoordinator(stateMock(), {});
+  const first = await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }));
+  assert.equal(first.status, 201);
+  await doObject.fetch(req("/sessions/s1/events", "POST", { eventId: "e1", type: "task.progress", payload: {} }));
+  const second = await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }));
+  assert.equal(second.status, 409);
+  const feed = await (await doObject.fetch(req("/sessions/s1/events?after=0"))).json();
+  assert.equal(feed.events.length, 1);
+  assert.equal(feed.events[0].sequence, 1);
+});
+test("Durable Object name is bound to tenant and session path", async () => {
+  const doObject = new AgentSessionCoordinator(stateMock("session:tenant-2:s1"), {});
+  assert.equal((await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }))).status, 403);
 });
