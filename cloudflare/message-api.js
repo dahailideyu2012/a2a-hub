@@ -59,7 +59,14 @@ export async function createMessage(db, identity, input, now = Math.floor(Date.n
   ]);
   const row = await db.prepare(SELECT_MESSAGE + " WHERE tenant_id=? AND idempotency_key=? LIMIT 1").bind(tenantId, idempotencyKey).first();
   if (!row) throw new Error("message persistence failed");
-  return { message: present(row), replayed: row.id !== messageId };
+  const replayed = row.id !== messageId;
+  if (replayed && (row.payload_json !== payloadJson || row.conversation_id !== conversationId ||
+      row.sender_agent_id !== senderAgentId || (row.recipient_agent_id ?? null) !== recipientAgentId)) {
+    const error = new Error("idempotency key reused with a different message request");
+    error.code = "idempotency_conflict";
+    throw error;
+  }
+  return { message: present(row), replayed };
 }
 
 export async function getMessage(db, tenantId, messageId) {
@@ -115,6 +122,7 @@ export async function handleMessageRequest(request, db, identity) {
     }
     return json({ error: "not_found" }, 404);
   } catch (error) {
+    if (error.code === "idempotency_conflict") return json({ error: "idempotency_conflict" }, 409);
     if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.message === "insufficient_scope") return json({ error: "insufficient_scope" }, 403);
     return json({ error: "message_service_unavailable" }, 503);
