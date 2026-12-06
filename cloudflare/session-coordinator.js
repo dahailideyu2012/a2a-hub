@@ -6,7 +6,12 @@ function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
 function validId(value) { return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value); }
-function eventKey(tenantId, sessionId, sequence) { return "event:" + tenantId + ":" + sessionId + ":" + String(sequence).padStart(12, "0"); }
+function encoded(value) { return encodeURIComponent(value); }
+function sessionObjectName(tenantId, sessionId) { return "session:" + encoded(tenantId) + ":" + encoded(sessionId); }
+function sessionKey(tenantId, sessionId) { return sessionObjectName(tenantId, sessionId); }
+function eventPrefix(tenantId, sessionId) { return "event:" + encoded(tenantId) + ":" + encoded(sessionId) + ":"; }
+function dedupePrefix(tenantId, sessionId) { return "dedupe:" + encoded(tenantId) + ":" + encoded(sessionId) + ":"; }
+function eventKey(tenantId, sessionId, sequence) { return eventPrefix(tenantId, sessionId) + String(sequence).padStart(12, "0"); }
 
 export class AgentSessionCoordinator {
   constructor(state, env) { this.state = state; this.env = env; }
@@ -35,6 +40,23 @@ export class AgentSessionCoordinator {
     try { socket.close(1000, "closed"); } catch {}
   }
 
+  async alarm() {
+    const prefix = "session:";
+    const entries = await this.state.storage.list({ prefix });
+    const current = [...entries.values()].find((value) => value && value.tenantId && value.sessionId);
+    if (!current) return;
+    const now = Math.floor(Date.now() / 1000);
+    if (current.expiresAt > now) {
+      await this.state.storage.setAlarm(current.expiresAt * 1000);
+      return;
+    }
+    const tag = sessionObjectName(current.tenantId, current.sessionId);
+    for (const socket of this.state.getWebSockets?.(tag) || []) {
+      try { socket.close(1001, "session expired"); } catch {}
+    }
+    await this.state.storage.deleteAll();
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const tenantId = request.headers.get("x-a2a-tenant-id");
@@ -43,9 +65,9 @@ export class AgentSessionCoordinator {
     const match = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\/(heartbeat|events|close|stream))?$/.exec(url.pathname);
     if (!match) return json({ error: "not_found" }, 404);
     const sessionId = match[1];
-    if (this.state.id?.name !== "session:" + tenantId + ":" + sessionId) return json({ error: "session_identity_mismatch" }, 403);
+    if (this.state.id?.name !== sessionObjectName(tenantId, sessionId)) return json({ error: "session_identity_mismatch" }, 403);
     const action = match[2] || "session";
-    const key = "session:" + tenantId + ":" + sessionId;
+    const key = sessionKey(tenantId, sessionId);
 
     try {
       if (action === "session" && request.method === "POST") {
@@ -72,7 +94,7 @@ export class AgentSessionCoordinator {
         const pair = new Pair();
         const client = pair[0];
         const server = pair[1];
-        const tag = "session:" + tenantId + ":" + sessionId;
+        const tag = sessionObjectName(tenantId, sessionId);
         server.serializeAttachment?.({ tenantId, sessionId, agentId });
         this.state.acceptWebSocket(server, [tag]);
         server.send(JSON.stringify({ type: "session.ready", sessionId, sequence: session.sequence }));
@@ -83,6 +105,7 @@ export class AgentSessionCoordinator {
         const now = Math.floor(Date.now() / 1000);
         const updated = { ...session, status: "online", heartbeatAt: now, expiresAt: now + SESSION_TTL_SECONDS };
         await this.state.storage.put(key, updated);
+        await this.state.storage.setAlarm?.(updated.expiresAt * 1000);
         return json({ status: "online", heartbeatAt: now });
       }
       if (action === "events" && request.method === "POST") {
@@ -90,7 +113,7 @@ export class AgentSessionCoordinator {
         if (!validId(body.eventId) || !validId(body.type)) return json({ error: "invalid_event" }, 400);
         const encoded = JSON.stringify(body.payload ?? {});
         if (new TextEncoder().encode(encoded).byteLength > MAX_EVENT_BYTES) return json({ error: "event_too_large" }, 413);
-        const dedupeKey = "dedupe:" + tenantId + ":" + sessionId + ":" + body.eventId;
+        const dedupeKey = dedupePrefix(tenantId, sessionId) + encoded(body.eventId);
         const result = await this.state.storage.transaction(async (txn) => {
           const current = await txn.get(key);
           if (!current || current.agentId !== agentId) return { kind: "missing" };
@@ -119,12 +142,15 @@ export class AgentSessionCoordinator {
         const after = Number(url.searchParams.get("after") || 0);
         const limit = Number(url.searchParams.get("limit") || 50);
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EVENTS) return json({ error: "invalid_cursor" }, 400);
-        const stored = await this.state.storage.list({ prefix: "event:" + tenantId + ":" + sessionId + ":", startAfter: eventKey(tenantId, sessionId, after), limit });
+        const stored = await this.state.storage.list({ prefix: eventPrefix(tenantId, sessionId), startAfter: eventKey(tenantId, sessionId, after), limit });
         const events = [...stored.values()];
         return json({ events, nextCursor: events.length ? events[events.length - 1].sequence : after, hasMore: events.length === limit });
       }
       if (action === "close" && request.method === "POST") {
-        await this.state.storage.put(key, { ...session, status: "closed", closedAt: Math.floor(Date.now() / 1000) });
+        const closedAt = Math.floor(Date.now() / 1000);
+        const closed = { ...session, status: "closed", closedAt, expiresAt: closedAt + 3600 };
+        await this.state.storage.put(key, closed);
+        await this.state.storage.setAlarm?.(closed.expiresAt * 1000);
         return json({ status: "closed" });
       }
       return json({ error: "method_not_allowed" }, 405);
