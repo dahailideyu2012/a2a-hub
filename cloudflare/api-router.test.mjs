@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { routeApiRequest } from "./api-router.js";
+
+const token = "a2a_live_" + "A".repeat(43);
+const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","sessions:read","sessions:write"];
+function dbMock({ agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+ const calls=[];
+ return {calls,prepare(sql){return {bind(...args){return {
+  async first(){
+   calls.push({sql,args});
+   if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(scopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
+   return null;
+  },
+  async all(){calls.push({sql,args});return {results:[]};},
+  async run(){calls.push({sql,args});return {meta:{changes:1}};}
+ };}};}};
+}
+function authorized(path, {method="GET",body,headers={}}={}) {
+ return new Request("https://hub.example"+path,{method,headers:{authorization:"Bearer "+token,...(body===undefined?{}:{"content-type":"application/json"}),...headers},body:body===undefined?undefined:JSON.stringify(body)});
+}
+
+test("non-API paths are left to the edge proxy", async () => {
+ assert.equal(await routeApiRequest(new Request("https://hub.example/ordinary"),{}),null);
+});
+test("API routes fail closed without a configured D1 binding", async () => {
+ const response=await routeApiRequest(new Request("https://hub.example/v1/agents"),{});
+ assert.equal(response.status,503);
+});
+test("tenant API rejects missing bearer credentials", async () => {
+ const response=await routeApiRequest(new Request("https://hub.example/v1/agents"),{A2A_HUB_DB:dbMock()});
+ assert.equal(response.status,401);
+});
+test("Agent registry is routed after API-key authentication", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/agents"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).items,[]);
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM api_keys")));
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM agents WHERE tenant_id=? AND id>?")));
+});
+test("MCP tools/list is served by the same authenticated tenant gateway", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1,method:"tools/list"}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.ok(body.result.tools.some(x=>x.name==="tasks.submit"));
+});
+test("session routing derives tenant identity from API key and validates active Agent", async () => {
+ const db=dbMock();
+ let captured;
+ const env={A2A_HUB_DB:db,AGENT_SESSIONS:{
+  idFromName(name){assert.equal(name,"session:tenant-1:sess-1");return "do-id";},
+  get(id){assert.equal(id,"do-id");return {async fetch(request){captured=request;return new Response(JSON.stringify({ok:true}),{status:201});}};}
+ }};
+ const response=await routeApiRequest(authorized("/v1/sessions/sess-1",{method:"POST",body:{agentId:"agent-1"}}),env);
+ assert.equal(response.status,201);
+ assert.equal(captured.headers.get("x-a2a-tenant-id"),"tenant-1");
+ assert.equal(captured.headers.get("x-a2a-agent-id"),"agent-1");
+ assert.equal(new URL(captured.url).pathname,"/sessions/sess-1");
+});
+test("session routing rejects inactive or foreign Agents before Durable Object access", async () => {
+ const db=dbMock({agent:null});
+ let accessed=false;
+ const env={A2A_HUB_DB:db,AGENT_SESSIONS:{idFromName(){accessed=true;return "do";},get(){accessed=true;return {fetch(){}};}}};
+ const response=await routeApiRequest(authorized("/v1/sessions/sess-1",{method:"POST",body:{agentId:"agent-1"}}),env);
+ assert.equal(response.status,403);
+ assert.equal(accessed,false);
+});

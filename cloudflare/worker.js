@@ -1,3 +1,7 @@
+import { routeApiRequest } from "./api-router.js";
+import { AgentSessionCoordinator } from "./session-coordinator.js";
+export { AgentSessionCoordinator };
+
 import { dispatchOutbox, handleDeliveryQueue } from "./delivery-queue.js";
 
 const HOP_BY_HOP_HEADERS = new Set([
@@ -65,6 +69,11 @@ export default {
       return json({ status: "ok", service: "a2a-hub-edge", originConfigured: Boolean(env.HUB_ORIGIN) });
     }
 
+    if (incoming.pathname.startsWith("/v1/") || incoming.pathname === "/mcp") {
+      const apiResponse = await routeApiRequest(request, env);
+      if (apiResponse) return withSecurityHeaders(apiResponse, incoming);
+    }
+
     const configuredOrigin = env.HUB_ORIGIN;
     if (!configuredOrigin) {
       return json({ error: "edge_origin_not_configured" }, 503);
@@ -100,6 +109,7 @@ export default {
       method: request.method,
       headers,
       body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+      duplex: request.method === "GET" || request.method === "HEAD" ? undefined : "half",
       redirect: "manual",
     });
     try {
