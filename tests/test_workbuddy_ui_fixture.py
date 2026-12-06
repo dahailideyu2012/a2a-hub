@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -82,6 +83,34 @@ class WorkBuddyUiFixtureTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(request, timeout=10)
         self.assertEqual(caught.exception.code, 401)
+
+    def test_unauthorized_post_drains_body_before_auth_response(self) -> None:
+        consumed: list[bytes | None] = []
+        original_read = fixture.Handler.read_request_body
+        original_auth = fixture.Handler.authorized_header_present
+
+        def track_read(handler):
+            value = original_read(handler)
+            consumed.append(value)
+            return value
+
+        def assert_drained_before_auth(handler):
+            self.assertEqual(consumed, [b"{}"])
+            return original_auth(handler)
+
+        with patch.object(fixture.Handler, "read_request_body", track_read), patch.object(
+            fixture.Handler, "authorized_header_present", assert_drained_before_auth
+        ):
+            request = urllib.request.Request(
+                self.base + "/integrations/workbuddy/v1/claim",
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(request, timeout=2)
+
+        self.assertEqual(caught.exception.code, 401)
+        self.assertEqual(consumed, [b"{}"])
 
     def test_report_does_not_expose_lease_token(self) -> None:
         claim = self.request("/integrations/workbuddy/v1/claim", {})
