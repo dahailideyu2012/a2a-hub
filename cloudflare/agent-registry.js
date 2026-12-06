@@ -7,6 +7,14 @@ function json(body, status = 200) {
   });
 }
 
+function isNonPublicHostname(hostname) {
+  const host = hostname.toLowerCase();
+  if (!host || host.includes(":") || /^\d+(?:\.\d+){3}$/.test(host)) return true;
+  return host === "localhost" || host.endsWith(".localhost") ||
+    host.endsWith(".local") || host.endsWith(".internal") ||
+    host.endsWith(".test") || !host.includes(".");
+}
+
 function validateAgent(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("agent body must be an object");
   if (typeof input.externalId !== "string" || !ID_RE.test(input.externalId)) throw new TypeError("externalId is invalid");
@@ -15,7 +23,7 @@ function validateAgent(input) {
   if (input.endpoint !== undefined && input.endpoint !== null) {
     let endpoint;
     try { endpoint = new URL(input.endpoint); } catch { throw new TypeError("endpoint must be an absolute HTTPS URL"); }
-    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hostname === "localhost" || endpoint.hostname.endsWith(".local")) {
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || isNonPublicHostname(endpoint.hostname)) {
       throw new TypeError("endpoint must use public HTTPS without credentials");
     }
   }
@@ -109,6 +117,12 @@ export async function handleAgentRequest(request, db, identity) {
   if (!tenantId) return json({ error: "unauthorized" }, 401);
   const has = (scope) => scopes.includes("*") || scopes.includes(scope);
   try {
+    if (path === "/v1/agents/discover" && request.method === "GET") {
+      if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
+      const capability = url.searchParams.get("capability") || "";
+      const result = await discoverAgents(db, tenantId, capability);
+      return json(result);
+    }
     if (path === "/v1/agents" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
       const limitRaw = url.searchParams.get("limit") || "50";
