@@ -38,7 +38,7 @@ test("rejects invalid JSON-RPC, non-JSON media and oversized requests", async ()
  const handle=createMcpHandler();
  assert.equal((await handle(new Request("https://hub/mcp",{method:"POST",headers:{"content-type":"text/plain"},body:"x"}),identity)).status,415);
  assert.equal((await handle(req({jsonrpc:"1.0",id:1,method:"ping"}),identity)).status,400);
- const large=await handle(new Request("https://hub/mcp",{method:"POST",headers:{"content-type":"application/json"},body:" ".repeat(131073)}),identity);
+ const large=await handle(new Request("https://hub/mcp",{method:"POST",headers:{"content-type":"application/json","accept":"application/json, text/event-stream"},body:" ".repeat(131073)}),identity);
  assert.equal(large.status,413);
 });
 test("notifications return no content and unknown methods use JSON-RPC errors", async () => {
