@@ -376,3 +376,42 @@ def test_proxy_http_error_classification_is_not_swapped_with_transport():
     assert status == 502
     assert errors == ["claim:upstream_http_502"]
     assert b"private-upstream-body" not in body
+
+
+def test_proxy_transport_exception_message_is_never_exposed(monkeypatch):
+    import http.client
+
+    secret = "transport-secret-must-never-escape"
+    proxy = _new_proxy("http://127.0.0.1:12345")
+    thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+    thread.start()
+
+    class FailingOpener:
+        def open(self, *_args, **_kwargs):
+            raise urllib.error.URLError(secret)
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *_args, **_kwargs: FailingOpener()
+    )
+    connection = http.client.HTTPConnection("127.0.0.1", proxy.server_port, timeout=3)
+    try:
+        connection.request(
+            "POST",
+            "/integrations/workbuddy/v1/claim",
+            body=b"{}",
+            headers={
+                "Content-Type": "application/json",
+                "X-WorkBuddy-Connector-Token": "synthetic-client-placeholder",
+            },
+        )
+        response = connection.getresponse()
+        body = response.read()
+        assert response.status == 502
+        assert secret.encode() not in body
+        assert proxy.state.errors == ["claim:upstream_transport_URLError"]
+        assert secret not in json.dumps(proxy.state.errors)
+    finally:
+        connection.close()
+        proxy.shutdown()
+        proxy.server_close()
+        thread.join(timeout=2)
