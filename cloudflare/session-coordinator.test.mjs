@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { AgentSessionCoordinator } from "./session-coordinator.js";
 
-function stateMock() {
+function stateMock(name = "session:tenant-1:s1") {
   const data = new Map();
   const sockets = new Map();
-  return { sockets,
+  return { id: { name }, sockets,
     acceptWebSocket(socket, tags) { for (const tag of tags) sockets.set(tag, [...(sockets.get(tag) || []), socket]); },
     getWebSockets(tag) { return sockets.get(tag) || []; },
     storage: {
@@ -36,7 +36,7 @@ function req(path, method = "GET", body) {
   }, body: body === undefined ? undefined : JSON.stringify(body) });
 }
 test("session lifecycle is persisted and tenant/agent bound", async () => {
-  const doObject = new AgentSessionCoordinator(stateMock(), {});
+  const doObject = new AgentSessionCoordinator(stateMock("session:tenant-1:s2"), {});
   const opened = await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }));
   assert.equal(opened.status, 201);
   assert.equal((await doObject.fetch(req("/sessions/s1/heartbeat", "POST"))).status, 200);
@@ -65,7 +65,7 @@ test("rejects missing identity, malformed cursors and oversized event payloads",
 });
 
 test("authenticated WebSocket stream receives ready and event frames", async () => {
-  const state = stateMock();
+  const state = stateMock("session:tenant-1:s2");
   const sent = [];
   class Pair {
     constructor() {
@@ -92,8 +92,23 @@ test("authenticated WebSocket stream receives ready and event frames", async () 
   assert.equal(sent[1].event.eventId, "e2");
 });
 test("WebSocket route requires upgrade and rejects missing session", async () => {
-  const doObject = new AgentSessionCoordinator(stateMock(), {});
-  assert.equal((await doObject.fetch(req("/sessions/missing/stream"))).status, 404);
+  const missing = new AgentSessionCoordinator(stateMock("session:tenant-1:missing"), {});
+  assert.equal((await missing.fetch(req("/sessions/missing/stream"))).status, 404);
+  const doObject = new AgentSessionCoordinator(stateMock("session:tenant-1:s3"), {});
   await doObject.fetch(req("/sessions/s3", "POST", { agentId: "agent-1" }));
   assert.equal((await doObject.fetch(req("/sessions/s3/stream"))).status, 426);
+});
+
+test("duplicate session creation cannot reset event sequence", async () => {
+  const doObject = new AgentSessionCoordinator(stateMock("session:tenant-1:s2"), {});
+  assert.equal((await doObject.fetch(req("/sessions/s2", "POST", { agentId: "agent-1" }))).status, 201);
+  await doObject.fetch(req("/sessions/s2/events", "POST", { eventId: "e1", type: "task.progress", payload: {} }));
+  assert.equal((await doObject.fetch(req("/sessions/s2", "POST", { agentId: "agent-1" }))).status, 409);
+  const feed = await (await doObject.fetch(req("/sessions/s2/events?after=0"))).json();
+  assert.equal(feed.events.length, 1);
+  assert.equal(feed.events[0].sequence, 1);
+});
+test("Durable Object name rejects tenant/session header mismatch", async () => {
+  const doObject = new AgentSessionCoordinator(stateMock("session:tenant-2:s1"), {});
+  assert.equal((await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }))).status, 403);
 });
