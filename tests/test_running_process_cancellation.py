@@ -68,15 +68,20 @@ async def test_canceling_live_stream_reaps_child_and_stdin_feeder(monkeypatch):
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process-group behavior is not verified on Windows")
 async def test_canceling_stream_terminates_descendant_process_group(tmp_path: Path):
     registry = base.ProcessRegistry()
-    marker = tmp_path / "child-received-sigterm"
+    ready_marker = tmp_path / "child-handler-ready"
+    terminated_marker = tmp_path / "child-received-sigterm"
     child_code = (
         "import signal,time,pathlib; "
-        f"signal.signal(signal.SIGTERM, lambda *_: pathlib.Path({str(marker)!r}).write_text('terminated')); "
+        f"signal.signal(signal.SIGTERM, lambda *_: pathlib.Path({str(terminated_marker)!r}).write_text('terminated')); "
+        f"pathlib.Path({str(ready_marker)!r}).write_text('ready'); "
         "time.sleep(60)"
     )
     parent_code = (
-        "import subprocess,sys,time; "
+        "import pathlib,subprocess,sys,time; "
         f"child=subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+        f"deadline=time.monotonic()+5; "
+        f"ready=pathlib.Path({str(ready_marker)!r}); "
+        "while not ready.exists() and time.monotonic() < deadline: time.sleep(0.01); "
         "print(child.pid, flush=True); time.sleep(60)"
     )
     ready = asyncio.Event()
@@ -88,19 +93,20 @@ async def test_canceling_stream_terminates_descendant_process_group(tmp_path: Pa
         registry=registry,
     )
     consumer = asyncio.create_task(_consume(stream, ready, lines))
-    await asyncio.wait_for(ready.wait(), timeout=5)
+    await asyncio.wait_for(ready.wait(), timeout=8)
     assert len(lines) == 1 and lines[0].isdigit()
+    assert ready_marker.read_text(encoding="utf-8") == "ready"
 
     consumer.cancel()
     with pytest.raises(asyncio.CancelledError):
         await consumer
 
     deadline = asyncio.get_running_loop().time() + 3
-    while not marker.exists() and asyncio.get_running_loop().time() < deadline:
+    while not terminated_marker.exists() and asyncio.get_running_loop().time() < deadline:
         await asyncio.sleep(0.05)
-    assert marker.read_text(encoding="utf-8") == "terminated"
+    assert terminated_marker.exists()
+    assert terminated_marker.read_text(encoding="utf-8") == "terminated"
     assert not registry.is_running("cancel-tree")
-
 
 @pytest.mark.asyncio
 async def test_timeout_reaps_process_and_clears_registry(monkeypatch):
