@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -78,9 +79,9 @@ class WorkBuddyUiFixtureTests(unittest.TestCase):
             data=b"{}",
             headers={"Content-Type": "application/json"},
         )
-        with self.assertRaises(Exception) as caught:
-            urllib.request.urlopen(request, timeout=2)
-        self.assertEqual(getattr(caught.exception, "code", None), 401)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(caught.exception.code, 401)
 
     def test_report_does_not_expose_lease_token(self) -> None:
         claim = self.request("/integrations/workbuddy/v1/claim", {})
