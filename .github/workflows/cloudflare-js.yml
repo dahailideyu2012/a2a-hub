@@ -1,0 +1,24 @@
+name: Cloudflare JavaScript CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  cloudflare-js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax-check Cloudflare JavaScript
+        shell: bash
+        run: |
+          find cloudflare -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -r -n1 node --check
+      - name: Run Cloudflare contract tests
+        working-directory: cloudflare
+        run: npm test
