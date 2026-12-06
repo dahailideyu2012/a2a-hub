@@ -114,3 +114,76 @@ async def test_kill_all_rechecks_each_process_identity_after_prior_await(monkeyp
     assert terminated == [201]
     assert registry._procs["task-2"] is replacement_second
     assert registry.is_running("task-2")
+
+
+@pytest.mark.asyncio
+async def test_concurrent_kill_requests_terminate_a_process_once(monkeypatch):
+    registry = base.ProcessRegistry()
+    process = FakeProcess(301)
+    registry.register("task-1", process)
+    entered = __import__("asyncio").Event()
+    release = __import__("asyncio").Event()
+    calls: list[int] = []
+
+    async def terminate(proc):
+        calls.append(proc.pid)
+        entered.set()
+        await release.wait()
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", terminate)
+    first = __import__("asyncio").create_task(registry.kill("task-1"))
+    await entered.wait()
+    second = __import__("asyncio").create_task(registry.kill("task-1"))
+    await __import__("asyncio").sleep(0)
+    release.set()
+
+    assert await first is True
+    assert await second is False
+    assert calls == [301]
+
+
+@pytest.mark.asyncio
+async def test_kill_and_kill_all_share_the_same_termination_lock(monkeypatch):
+    registry = base.ProcessRegistry()
+    process = FakeProcess(302)
+    registry.register("task-1", process)
+    entered = __import__("asyncio").Event()
+    release = __import__("asyncio").Event()
+    calls: list[int] = []
+
+    async def terminate(proc):
+        calls.append(proc.pid)
+        entered.set()
+        await release.wait()
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", terminate)
+    single = __import__("asyncio").create_task(registry.kill("task-1"))
+    await entered.wait()
+    all_tasks = __import__("asyncio").create_task(registry.kill_all())
+    await __import__("asyncio").sleep(0)
+    release.set()
+
+    assert await single is True
+    await all_tasks
+    assert calls == [302]
+
+
+@pytest.mark.asyncio
+async def test_repeated_kill_after_process_exit_is_a_noop(monkeypatch):
+    registry = base.ProcessRegistry()
+    process = FakeProcess(303)
+    registry.register("task-1", process)
+    calls: list[int] = []
+
+    async def terminate(proc):
+        calls.append(proc.pid)
+        proc.returncode = 0
+
+    monkeypatch.setattr(base, "_terminate", terminate)
+
+    assert await registry.kill("task-1") is True
+    assert await registry.kill("task-1") is False
+    assert await registry.kill_all() is None
+    assert calls == [303]
