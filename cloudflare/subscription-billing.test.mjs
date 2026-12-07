@@ -176,3 +176,26 @@ test("invoice history accepts one bounded limit and one non-empty cursor",async(
  assert.deepEqual(db.calls[0].args,["tenant-1","inv-001",26]);
  assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id>?"));
 });
+
+
+test("invoice history rejects zero limit before DB access",async()=>{
+ const db=dbMock();
+ const response=await handleBillingReadRequest(
+  new Request("https://hub/v1/billing/invoices?limit=0"),
+  db,
+  {tenantId:"tenant-1",scopes:["billing:read"]},
+ );
+ assert.equal(response.status,400);
+ assert.equal(db.calls.length,0);
+});
+
+test("invoice history defaults to 50 rows and fetches one lookahead row",async()=>{
+ const db=dbMock({allRows:[]});
+ const response=await handleBillingReadRequest(
+  new Request("https://hub/v1/billing/invoices"),
+  db,
+  {tenantId:"tenant-1",scopes:["billing:read"]},
+ );
+ assert.equal(response.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1","",51]);
+});
