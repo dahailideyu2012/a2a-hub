@@ -12,7 +12,7 @@ test("subscription reads are tenant-scoped and never return provider secrets",as
 });
 test("subscription transition validates state graph and appends event in one batch",async()=>{
  const db=mock();const result=await transitionSubscription(db,{tenantId:"tenant-1",subscriptionId:"sub-1",toStatus:"past_due",idempotencyKey:"evt-1",metadata:{source:"provider"},now:10});
- assert.equal(result.changed,true);assert.equal(db.calls.length,2);
+ assert.equal(result.changed,true);assert.equal(db.calls.length,3);
  assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? AND status=\?/);
  assert.match(db.calls[1].sql,/subscription.status_changed/);
  await assert.rejects(()=>transitionSubscription(db,{tenantId:"tenant-1",subscriptionId:"sub-1",toStatus:"trialing",idempotencyKey:"evt-2"}),e=>e.code==="invalid_subscription_transition");
