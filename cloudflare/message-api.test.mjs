@@ -40,7 +40,7 @@ test("message creation verifies tenant-owned active sender and atomically writes
   const result = await createMessage(db, identity, { conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "req-1", payload: { text: "hello" } }, 10);
   assert.equal(result.message.id, "msg-1");
   assert.equal(db.calls.find((x) => x.batch).batch, 3);
-  assert.match(db.calls.find((x) => x.inBatch && x.sql?.startsWith("INSERT INTO usage_events")).sql, /SUM\\(units\\)/);
+  assert.match(db.calls.find((x) => x.inBatch && x.sql?.startsWith("INSERT INTO usage_events")).sql, /SUM\(units\)/);
   assert.equal(db.calls.find((x) => x.sql?.startsWith("SELECT id FROM agents")).args[0], "tenant-1");
 });
 test("message submission rejects inactive or cross-tenant sender before writing", async () => {
