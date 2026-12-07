@@ -9,6 +9,15 @@ function validId(value, name, max = 128) {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new TypeError(name + " is invalid");
   return value.trim();
 }
+function resolvePlanLimit(row) {
+  const configured = row?.included_units;
+  if (configured !== null && configured !== undefined) {
+    const value = Number(configured);
+    if (Number.isSafeInteger(value) && value >= 0) return value;
+  }
+  return PLAN_LIMITS[row?.plan_code] ?? PLAN_LIMITS.free;
+}
+
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
@@ -16,10 +25,10 @@ function json(body, status = 200) {
 export async function getUsageSummary(db, tenantId, now = Math.floor(Date.now() / 1000)) {
   validId(tenantId, "tenantId");
   const start = monthStart(now);
-  const row = await db.prepare("SELECT t.plan_code, COALESCE(SUM(u.units),0) AS used FROM tenants t LEFT JOIN usage_events u ON u.tenant_id=t.id AND u.occurred_at>=? WHERE t.id=? GROUP BY t.id,t.plan_code")
+  const row = await db.prepare("SELECT t.plan_code,p.included_units,COALESCE(SUM(u.units),0) AS used FROM tenants t LEFT JOIN plan_catalog p ON p.plan_code=t.plan_code AND p.active=1 LEFT JOIN usage_events u ON u.tenant_id=t.id AND u.occurred_at>=? WHERE t.id=? AND t.status='active' GROUP BY t.id,t.plan_code,p.included_units")
     .bind(start, tenantId).first();
   if (!row) return null;
-  const limit = PLAN_LIMITS[row.plan_code] ?? PLAN_LIMITS.free;
+  const limit = resolvePlanLimit(row);
   const used = Number(row.used || 0);
   return { tenantId, plan: row.plan_code, periodStart: start, used, limit, remaining: Math.max(0, limit - used), exceeded: used >= limit };
 }
@@ -31,13 +40,13 @@ export async function prepareUsageReservation(db, input, now = Math.floor(Date.n
   if (!EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
   const units = input.units ?? 1;
   if (!Number.isSafeInteger(units) || units < 1 || units > 1000000) throw new RangeError("units must be between 1 and 1000000");
-  const tenant = await db.prepare("SELECT plan_code FROM tenants WHERE id=? AND status='active'").bind(tenantId).first();
+  const tenant = await db.prepare("SELECT t.plan_code,p.included_units FROM tenants t LEFT JOIN plan_catalog p ON p.plan_code=t.plan_code AND p.active=1 WHERE t.id=? AND t.status='active'").bind(tenantId).first();
   if (!tenant) {
     const error = new Error("tenant_inactive");
     error.code = "tenant_inactive";
     throw error;
   }
-  const limit = PLAN_LIMITS[tenant.plan_code] ?? PLAN_LIMITS.free;
+  const limit = resolvePlanLimit(tenant);
   const periodStart = monthStart(now);
   const id = crypto.randomUUID();
   const apiKeyId = input.apiKeyId ?? null;
@@ -57,7 +66,9 @@ export async function recordUsage(db, input, now = Math.floor(Date.now() / 1000)
   if (!Number.isSafeInteger(units) || units < 1 || units > 1000000) throw new RangeError("units must be between 1 and 1000000");
   const periodStart = monthStart(now);
   const rowId = crypto.randomUUID();
-  const limit = PLAN_LIMITS[(await db.prepare("SELECT plan_code FROM tenants WHERE id=? AND status='active'").bind(tenantId).first())?.plan_code] ?? PLAN_LIMITS.free;
+  const tenant = await db.prepare("SELECT t.plan_code,p.included_units FROM tenants t LEFT JOIN plan_catalog p ON p.plan_code=t.plan_code AND p.active=1 WHERE t.id=? AND t.status='active'").bind(tenantId).first();
+  if (!tenant) return { accepted: false, reason: "tenant_inactive" };
+  const limit = resolvePlanLimit(tenant);
   const inserted = await db.prepare(
     "INSERT INTO usage_events(id,tenant_id,api_key_id,agent_id,event_type,units,request_id,occurred_at) SELECT ?,t.id,?,?,?,?,?,? FROM tenants t WHERE t.id=? AND t.status='active' AND (SELECT COALESCE(SUM(units),0) FROM usage_events WHERE tenant_id=t.id AND occurred_at>=?) + ? <= ? ON CONFLICT(tenant_id,request_id) DO NOTHING"
   ).bind(rowId, input.apiKeyId ?? null, input.agentId ?? null, eventType, units, requestId, now, tenantId, periodStart, units, limit).run();
