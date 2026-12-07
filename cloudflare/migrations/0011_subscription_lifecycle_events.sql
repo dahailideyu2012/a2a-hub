@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS subscription_lifecycle_events (
   to_status TEXT NOT NULL,
   idempotency_key TEXT NOT NULL,
   metadata_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','applied','rejected')),
+  rejection_code TEXT,
   occurred_at INTEGER NOT NULL,
   UNIQUE (tenant_id, idempotency_key),
   FOREIGN KEY (tenant_id, subscription_id) REFERENCES subscriptions(tenant_id, id) ON DELETE CASCADE
