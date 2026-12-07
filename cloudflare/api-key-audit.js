@@ -52,7 +52,7 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   if (after && !ID.test(after)) throw new TypeError("cursor is invalid");
   if (action && !ACTION.test(action)) throw new TypeError("action is invalid");
   const result = await db.prepare(
-    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR action=?) ORDER BY occurred_at DESC,id DESC LIMIT ?"
+    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR action=?) ORDER BY id ASC LIMIT ?"
   ).bind(tenantId, since, until, after, action, action, limit + 1).all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => {
