@@ -43,6 +43,34 @@ export async function issueApiKey(db, { tenantId, label, scopes = [], expiresAt 
   return { id: keyId, key: rawKey, prefix: rawKey.slice(0, 16), scopes: normalizedScopes, expiresAt };
 }
 
+export async function rotateApiKey(db, tenantId, keyId, now = Math.floor(Date.now() / 1000)) {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (typeof keyId !== "string" || !keyId.trim() || keyId.length > 128) throw new TypeError("keyId is invalid");
+  const current = await db.prepare(
+    "SELECT id,label,scopes_json,expires_at FROM api_keys WHERE tenant_id=? AND id=? AND status='active' LIMIT 1"
+  ).bind(tenantId, keyId).first();
+  if (!current || (current.expires_at !== null && current.expires_at <= now)) return null;
+  let scopes;
+  try { scopes = JSON.parse(current.scopes_json || "[]"); } catch { return null; }
+  if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) return null;
+  const random = crypto.getRandomValues(new Uint8Array(KEY_BYTES));
+  let binary = "";
+  for (const byte of random) binary += String.fromCharCode(byte);
+  const rawKey = KEY_PREFIX + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const keyHash = await hashApiKey(rawKey);
+  const newKeyId = crypto.randomUUID();
+  const normalizedScopes = [...new Set(scopes)].sort();
+  const inserted = await db.prepare(
+    "INSERT INTO api_keys(id,tenant_id,label,key_prefix,key_hash,scopes_json,status,created_at,expires_at) SELECT ?,tenant_id,?,?,?,?,'active',?,expires_at FROM api_keys WHERE tenant_id=? AND id=? AND status='active' AND (expires_at IS NULL OR expires_at>?)"
+  ).bind(newKeyId, current.label, rawKey.slice(0, 16), keyHash, JSON.stringify(normalizedScopes), now, tenantId, keyId, now).run();
+  if (Number(inserted.meta?.changes || 0) !== 1) return null;
+  const revoked = await db.prepare(
+    "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active' AND EXISTS (SELECT 1 FROM api_keys WHERE tenant_id=? AND id=? AND status='active')"
+  ).bind(tenantId, keyId, tenantId, newKeyId).run();
+  if (Number(revoked.meta?.changes || 0) !== 1) return null;
+  return { id: newKeyId, key: rawKey, prefix: rawKey.slice(0, 16), scopes: normalizedScopes, expiresAt: current.expires_at };
+}
+
 export async function authorizeApiKey(db, rawKey, requiredScopes = [], now = Math.floor(Date.now() / 1000)) {
   if (typeof rawKey !== "string" || !rawKey.startsWith(KEY_PREFIX) || rawKey.length > 128) return null;
   const keyHash = await hashApiKey(rawKey);
@@ -143,6 +171,13 @@ export async function handleApiKeyRequest(request, db, identity) {
         expiresAt: body.expiresAt ?? null,
       });
       return apiKeyJson({ key }, 201);
+    }
+    const rotateMatch = /^\/v1\/api-keys\/([^/]+)\/rotate$/.exec(path);
+    if (rotateMatch && request.method === "POST") {
+      if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      const keyId = decodeURIComponent(rotateMatch[1]);
+      const key = await rotateApiKey(db, identity.tenantId, keyId);
+      return key ? apiKeyJson({ key }, 201) : apiKeyJson({ error: "api_key_not_found_or_expired" }, 404);
     }
     const match = /^\/v1\/api-keys\/([^/]+)$/.exec(path);
     if (match && request.method === "DELETE") {
