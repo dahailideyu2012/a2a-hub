@@ -32,4 +32,6 @@ The MCP endpoint implements a stateless Streamable HTTP POST profile: clients mu
 
 ## Verification
 
+The dependency-free JavaScript client is documented in [JavaScript SDK](javascript-sdk.md) and lives at `sdk/javascript/client.js`.
+
 Run `cd cloudflare && npm test`. CI runs JavaScript syntax checks and the Cloudflare Node contract suite on the head tree and PR merge tree. Real Cloudflare D1, Durable Objects, Queues and production bindings still require isolated Wrangler/staging verification.
