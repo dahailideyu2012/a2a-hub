@@ -52,3 +52,11 @@ test("billing read endpoints enforce scope before DB",async()=>{
  assert.equal(response.status,403);
  assert.equal(db.calls.length,0);
 });
+
+test("invoice upsert cannot overwrite a provider invoice owned by another tenant",async()=>{
+ const db=dbMock({changes:0,firstRows:[{tenant_id:"tenant-2"}]});
+ await assert.rejects(()=>upsertInvoiceSnapshot(db,{tenantId:"tenant-1",provider:"stripe",providerInvoiceId:"inv-shared",currency:"USD",status:"paid",amountDue:100,amountPaid:100}),e=>e.code==="invoice_conflict");
+ assert.match(db.calls[0].sql,/WHERE billing_invoices\.tenant_id=excluded\.tenant_id/);
+ assert.equal(db.calls[1].args[0],"stripe");
+ assert.equal(db.calls[1].args[1],"inv-shared");
+});
