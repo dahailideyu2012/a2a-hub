@@ -56,7 +56,8 @@ test("same usage request id with changed units is rejected", async () => {
 
 test("usage reservation accepts task submission events and returns a quota-guarded batch statement", async () => {
   let selected;
-  const db = { prepare(sql) { return { bind(...args) { return {
+  const db = { prepare(sql) { return { sql, bind(...args) { return {
+    sql, args,
     async first() { selected = { sql, args }; return { plan_code: "free" }; },
   }; } }; } };
   const reservation = await prepareUsageReservation(db, {
