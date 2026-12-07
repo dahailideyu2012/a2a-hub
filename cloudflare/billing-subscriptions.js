@@ -42,7 +42,7 @@ export async function transitionSubscription(db,{tenantId,subscriptionId,toStatu
   const results=await db.batch([
     db.prepare("UPDATE subscriptions SET status=?,cancel_at_period_end=CASE WHEN ?='canceled' THEN 0 ELSE cancel_at_period_end END,updated_at=? WHERE tenant_id=? AND id=? AND status=?")
       .bind(toStatus,toStatus,now,tenantId,subscriptionId,from),
-    db.prepare("INSERT INTO subscription_events(id,tenant_id,subscription_id,event_type,from_status,to_status,idempotency_key,metadata_json,occurred_at) SELECT ?,tenant_id,id,'subscription.status_changed',?,?, ?,?,?,? FROM subscriptions WHERE tenant_id=? AND id=? AND status=?")
+    db.prepare("INSERT INTO subscription_events(id,tenant_id,subscription_id,event_type,from_status,to_status,idempotency_key,metadata_json,occurred_at) SELECT ?,tenant_id,id,'subscription.status_changed',?,?, ?,?,?,? FROM subscriptions WHERE tenant_id=? AND id=? AND status=? AND changes()=1")
       .bind(eventId,from,toStatus,idempotencyKey,JSON.stringify(safe),now,tenantId,subscriptionId,toStatus)
   ]);
   if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1)throw Object.assign(new Error("subscription_transition_conflict"),{code:"subscription_transition_conflict"});
@@ -53,7 +53,7 @@ export async function scheduleSubscriptionCancellation(db,{tenantId,subscription
   const id=crypto.randomUUID();
   const results=await db.batch([
     db.prepare("UPDATE subscriptions SET cancel_at_period_end=1,updated_at=? WHERE tenant_id=? AND id=? AND status IN ('trialing','active','past_due') AND cancel_at_period_end=0").bind(now,tenantId,subscriptionId),
-    db.prepare("INSERT INTO subscription_events(id,tenant_id,subscription_id,event_type,from_status,to_status,idempotency_key,metadata_json,occurred_at) SELECT ?,tenant_id,id,'subscription.cancellation_scheduled',status,status,?,'{}',? FROM subscriptions WHERE tenant_id=? AND id=? AND cancel_at_period_end=1")
+    db.prepare("INSERT INTO subscription_events(id,tenant_id,subscription_id,event_type,from_status,to_status,idempotency_key,metadata_json,occurred_at) SELECT ?,tenant_id,id,'subscription.cancellation_scheduled',status,status,?,'{}',? FROM subscriptions WHERE tenant_id=? AND id=? AND cancel_at_period_end=1 AND changes()=1")
       .bind(id,idempotencyKey,now,tenantId,subscriptionId)
   ]);
   if(Number(results?.[0]?.meta?.changes||0)!==1||Number(results?.[1]?.meta?.changes||0)!==1)throw Object.assign(new Error("subscription_not_cancellable"),{code:"subscription_not_cancellable"});
@@ -75,7 +75,7 @@ export async function handleSubscriptionRequest(request,db,identity){
       const result=await scheduleSubscriptionCancellation(db,{tenantId:identity.tenantId,subscriptionId:decodeURIComponent(match[1]),idempotencyKey:body.idempotencyKey});
       return json(result,202);
     }catch(error){
-      if(error instanceof TypeError||error instanceof SyntaxError)return json({error:"invalid_request",detail:error.message},400);
+      if(error instanceof TypeError||error instanceof SyntaxError||error instanceof URIError)return json({error:"invalid_request",detail:error.message},400);
       if(error.code==="subscription_not_cancellable")return json({error:"subscription_not_cancellable"},409);
       return json({error:"subscription_unavailable"},503);
     }
