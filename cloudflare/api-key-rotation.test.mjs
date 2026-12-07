@@ -4,7 +4,7 @@ import { rotateApiKey, handleApiKeyRotationRequest } from "./api-key-rotation.js
 
 function dbMock(results = [{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]) {
  const calls=[];
- return {calls,async batch(statements){calls.push(...statements.map(s=>({sql:s.sql,args:s.args})));return results;}};
+ return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;}};},async batch(statements){calls.push(...statements.map(s=>({sql:s.sql,args:s.args})));return results;}};
 }
 
 test("rotation atomically inserts replacement, revokes prior key and audits without storing raw secret", async()=>{
