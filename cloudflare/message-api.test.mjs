@@ -117,3 +117,13 @@ test("message acceptance is denied when the atomic usage reservation cannot be i
   assert.ok(batch[1].sql.includes("WHERE EXISTS (SELECT 1 FROM usage_events"));
   assert.ok(batch[2].sql.startsWith("INSERT INTO delivery_outbox"));
 });
+
+test("HTTP message submission returns 429 when the tenant monthly allowance is exhausted", async () => {
+  const db = mockDb({ row: null });
+  const response = await handleMessageRequest(new Request("https://hub/v1/messages", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "over-limit-http", payload: { text: "hello" } }),
+  }), db, identity);
+  assert.equal(response.status, 429);
+  assert.equal((await response.json()).error, "monthly_usage_quota_exceeded");
+});
