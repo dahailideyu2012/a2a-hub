@@ -8,7 +8,7 @@ test("subscription reads are tenant-scoped and never return provider secrets",as
  const db=mock({row:{id:"sub-1",provider:"stripe",provider_subscription_id:"remote-1",plan_code:"pro",status:"active",current_period_start:1,current_period_end:2,cancel_at_period_end:0,created_at:1,updated_at:2}});
  const value=await getSubscription(db,"tenant-1");
  assert.equal(value.planCode,"pro");assert.equal(value.cancelAtPeriodEnd,false);
- assert.match(db.calls[1].sql,/WHERE tenant_id=\?/);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
 });
 test("subscription transition validates state graph and appends event in one batch",async()=>{
  const db=mock();const result=await transitionSubscription(db,{tenantId:"tenant-1",subscriptionId:"sub-1",toStatus:"past_due",idempotencyKey:"evt-1",metadata:{source:"provider"},now:10});
