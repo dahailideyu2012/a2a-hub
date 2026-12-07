@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMcpHandler, TOOL_DEFINITIONS } from "./mcp-server.js";
 
-const identity = { tenantId: "tenant-1", scopes: ["agents:read", "messages:send", "tasks:write", "usage:read"] };
+const identity = { tenantId: "tenant-1", scopes: ["agents:read", "messages:send", "tasks:write", "tasks:read", "tasks:cancel", "usage:read"] };
 function req(body, headers = {}) {
  return new Request("https://hub/mcp", { method:"POST", headers:{"content-type":"application/json","accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-06-18",...headers}, body:JSON.stringify(body) });
 }
