@@ -88,3 +88,12 @@ test("initialize notifications are rejected because initialize requires a reques
  const response=await handle(req({jsonrpc:"2.0",method:"initialize",params:{protocolVersion:"2025-06-18"}}),identity);
  assert.equal(response.status,400);
 });
+
+
+test("MCP rejects media types explicitly assigned zero quality", async () => {
+ const handle=createMcpHandler();
+ const eventStreamExcluded=await handle(req({jsonrpc:"2.0",id:30,method:"ping"},{accept:"application/json, text/event-stream;q=0"}),identity);
+ assert.equal(eventStreamExcluded.status,406);
+ const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
+ assert.equal(jsonExcluded.status,406);
+});

@@ -4,13 +4,13 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write"];
-function dbMock({ rateLimit = true, usageError = false, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,prepare(sql){return {bind(...args){return {
   async first(){
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
-   if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(scopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
@@ -112,4 +112,18 @@ test("unexpected downstream failures become 503 responses with rate-limit header
  assert.equal(response.headers.get("x-ratelimit-limit"),"120");
  assert.equal(response.headers.get("x-ratelimit-remaining"),"119");
  assert.equal(response.headers.get("x-ratelimit-reset")!==null,true);
+});
+
+
+test("session creation requires sessions:write even for an active tenant Agent", async () => {
+ const db=dbMock({keyScopes:["agents:read","sessions:read"]});
+ let accessed=false;
+ const env={A2A_HUB_DB:db,AGENT_SESSIONS:{
+  idFromName(){accessed=true;return "do-id";},
+  get(){accessed=true;return {fetch(){throw new Error("must not reach Durable Object");}};}
+ }};
+ const response=await routeApiRequest(authorized("/v1/sessions/sess-1",{method:"POST",body:{agentId:"agent-1"}}),env);
+ assert.equal(response.status,403);
+ assert.equal((await response.json()).error,"insufficient_scope");
+ assert.equal(accessed,false);
 });

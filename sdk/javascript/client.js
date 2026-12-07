@@ -30,6 +30,7 @@ export class A2AHubClient {
       throw new TypeError("baseUrl must use HTTPS (HTTP is allowed only for localhost tests)");
     }
     if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new TypeError("baseUrl must not contain credentials, query or fragment");
+    if (parsed.pathname !== "/") throw new TypeError("baseUrl must be an origin without a path");
     if (!/^a2a_live_[A-Za-z0-9_-]{43}$/.test(apiKey || "")) throw new TypeError("apiKey format is invalid");
     if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
     this.baseUrl = parsed.toString().replace(/\/$/, "");
