@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { enqueueDelivery, dispatchOutbox, handleDeliveryQueue, outboxHealth, MAX_ATTEMPTS } from "./delivery-queue.js";
 
-function mockDb(rows = [], existingOutbox = { id: "out-1", payload_json: '{"text":"hello"}', status: "pending" }) {
+function mockDb(rows = [], existingOutbox = { id: "out-1", payload_json: '{"text":"hello"}', status: "pending" }, runChanges = 1) {
   const calls = [];
   return {
     calls,
@@ -11,11 +11,11 @@ function mockDb(rows = [], existingOutbox = { id: "out-1", payload_json: '{"text
         sql,
         args: [],
         bind(...args) { this.args = args; return this; },
-        async run() { calls.push({ sql, args: this.args }); return { success: true, meta: { changes: 1 } }; },
+        async run() { calls.push({ sql, args: this.args }); return { success: true, meta: { changes: runChanges } }; },
         async all() {
           calls.push({ sql, args: this.args });
           return { results: rows.map((row) => sql.startsWith("UPDATE delivery_outbox") && sql.includes("RETURNING")
-            ? { ...row, attempts: Number(row.attempts || 0) + 1 } : row) };
+            ? { ...row, attempts: Number(row.attempts || 0) + 1, lease_token: row.lease_token || "lease-token" } : row) };
         },
         async first() {
           calls.push({ sql, args: this.args });
@@ -52,7 +52,9 @@ test("dispatch marks sent rows and returns a bounded summary", async () => {
   assert.equal(sent.length, 1);
   assert.equal(sent[0].messageId, "m1");
   assert.equal(result.results[0].status, "dispatched");
-  assert.match(db.calls.at(-1).sql, /status='dispatching'/);
+  assert.match(db.calls[0].sql, /lease_token=lower\(hex\(randomblob\(16\)\)\)/);
+  assert.match(db.calls.at(-1).sql, /status='dispatching' AND lease_token=\?/);
+  assert.equal(db.calls.at(-1).args.at(-1), "lease-token");
 });
 
 test("dispatch schedules exponential retry on queue failure", async () => {
@@ -115,4 +117,21 @@ test("delivery queue consumer cancels handler response body before ack", async (
   });
   assert.equal(acked, 1);
   assert.equal(canceled, 1);
+});
+
+
+test("stale delivery dispatcher cannot finalize a lease reclaimed by another worker", async () => {
+  const db = mockDb([{ id: "o4", tenant_id: "t1", message_id: "m4", payload_json: "{}", attempts: 1, lease_token: "old-token" }], undefined, 0);
+  const result = await dispatchOutbox(db, { async send() {} }, { now: 500 });
+  assert.equal(result.results[0].status, "lease_lost");
+  assert.match(db.calls.at(-1).sql, /AND lease_token=\?/);
+  assert.equal(db.calls.at(-1).args.at(-1), "old-token");
+});
+
+test("stale delivery dispatcher cannot reschedule a reclaimed lease after send failure", async () => {
+  const db = mockDb([{ id: "o5", tenant_id: "t1", message_id: "m5", payload_json: "{}", attempts: 2, lease_token: "old-token" }], undefined, 0);
+  const result = await dispatchOutbox(db, { async send() { throw new Error("offline"); } }, { now: 500 });
+  assert.equal(result.results[0].status, "lease_lost");
+  assert.match(db.calls.at(-1).sql, /AND lease_token=\?/);
+  assert.equal(db.calls.at(-1).args.at(-1), "old-token");
 });

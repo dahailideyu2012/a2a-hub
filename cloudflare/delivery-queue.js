@@ -51,7 +51,7 @@ export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 
   }
   const leaseUntil = now + 120;
   const rows = await db.prepare(
-    "UPDATE delivery_outbox SET status='dispatching', attempts=attempts+1, lease_until=?, updated_at=? WHERE id IN (SELECT id FROM delivery_outbox WHERE (status='pending' AND next_attempt_at<=?) OR (status='dispatching' AND lease_until<=?) ORDER BY created_at, id LIMIT ?) RETURNING id, tenant_id, message_id, payload_json, attempts"
+    "UPDATE delivery_outbox SET status='dispatching', attempts=attempts+1, lease_until=?, lease_token=lower(hex(randomblob(16))), updated_at=? WHERE id IN (SELECT id FROM delivery_outbox WHERE (status='pending' AND next_attempt_at<=?) OR (status='dispatching' AND lease_until<=?) ORDER BY created_at, id LIMIT ?) RETURNING id, tenant_id, message_id, payload_json, attempts, lease_token"
   ).bind(leaseUntil, now, now, now, limit).all();
   const results = [];
   for (const row of rows.results || []) {
@@ -62,19 +62,21 @@ export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 
         messageId: row.message_id,
         payload: JSON.parse(row.payload_json),
       });
-      await db.prepare(
-        "UPDATE delivery_outbox SET status='dispatched', dispatched_at=?, updated_at=?, last_error_code=NULL WHERE id=? AND status='dispatching'"
-      ).bind(now, now, row.id).run();
-      results.push({ id: row.id, status: "dispatched" });
+      const finalized = await db.prepare(
+        "UPDATE delivery_outbox SET status='dispatched', dispatched_at=?, updated_at=?, lease_until=NULL, lease_token=NULL, last_error_code=NULL WHERE id=? AND status='dispatching' AND lease_token=?"
+      ).bind(now, now, row.id, row.lease_token).run();
+      results.push({ id: row.id, status: Number(finalized.meta?.changes || 0) === 1 ? "dispatched" : "lease_lost" });
     } catch (error) {
       const attempts = Number(row.attempts || 0);
       const dead = attempts >= MAX_ATTEMPTS;
       const delay = Math.min(2 ** Math.min(attempts, 10), MAX_BACKOFF_SECONDS);
       const code = error?.name === "TypeError" ? "queue_send_type_error" : "queue_send_failed";
-      await db.prepare(
-        "UPDATE delivery_outbox SET status=?, attempts=?, next_attempt_at=?, lease_until=NULL, last_error_code=?, updated_at=? WHERE id=? AND status='dispatching'"
-      ).bind(dead ? "dead" : "pending", attempts, now + delay, code, now, row.id).run();
-      results.push({ id: row.id, status: dead ? "dead" : "retry", retryAt: now + delay, errorCode: code });
+      const finalized = await db.prepare(
+        "UPDATE delivery_outbox SET status=?, attempts=?, next_attempt_at=?, lease_until=NULL, lease_token=NULL, last_error_code=?, updated_at=? WHERE id=? AND status='dispatching' AND lease_token=?"
+      ).bind(dead ? "dead" : "pending", attempts, now + delay, code, now, row.id, row.lease_token).run();
+      results.push(Number(finalized.meta?.changes || 0) === 1
+        ? { id: row.id, status: dead ? "dead" : "retry", retryAt: now + delay, errorCode: code }
+        : { id: row.id, status: "lease_lost" });
     }
   }
   return { scanned: (rows.results || []).length, results };

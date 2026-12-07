@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dispatchTaskOutbox, handleTaskQueue, MAX_ATTEMPTS } from "./task-queue.js";
 
-function dbMock(rows) {
+function dbMock(rows, runChanges = 1) {
  const calls=[];
  return {calls,prepare(sql){return {bind(...args){return {
-  async all(){calls.push({sql,args});return {results:rows};},
-  async run(){calls.push({sql,args});return {meta:{changes:1}};},
+  async all(){calls.push({sql,args});return {results:rows.map(row=>sql.includes("RETURNING") ? {...row,lease_token:row.lease_token || "lease-token"} : row)};},
+  async run(){calls.push({sql,args});return {meta:{changes:runChanges}};},
  };}};}};
 }
 test("task dispatcher leases due outbox rows and sends tenant-bound payloads", async () => {
@@ -17,8 +17,10 @@ test("task dispatcher leases due outbox rows and sends tenant-bound payloads", a
  assert.equal(result.results[0].status,"dispatched");
  assert.equal(sent[0].tenantId,"t1");
  assert.equal(sent[0].taskId,"task1");
- assert.match(db.calls[0].sql,/RETURNING id,tenant_id,task_id/);
- assert.match(db.calls[1].sql,/status='dispatched'/);
+ assert.match(db.calls[0].sql,/lease_token=lower\(hex\(randomblob\(16\)\)\)/);
+ assert.match(db.calls[0].sql,/RETURNING id,tenant_id,task_id.*lease_token/);
+ assert.match(db.calls[1].sql,/status='dispatching' AND lease_token=\?/);
+ assert.equal(db.calls[1].args.at(-1),"lease-token");
 });
 test("task dispatcher applies exponential retry and dead-letters at the attempt ceiling", async () => {
  const retryDb=dbMock([{id:"o1",tenant_id:"t1",task_id:"task1",payload_json:"{}",attempts:2}]);
@@ -66,4 +68,21 @@ test("task queue consumer cancels handler response body before ack", async () =>
   });
   assert.equal(acked, 1);
   assert.equal(canceled, 1);
+});
+
+
+test("stale task dispatcher cannot finalize a lease reclaimed by another worker", async () => {
+ const db=dbMock([{id:"o1",tenant_id:"t1",task_id:"task1",payload_json:"{}",attempts:1,lease_token:"old-token"}],0);
+ const result=await dispatchTaskOutbox(db,{async send(){}},{now:500});
+ assert.equal(result.results[0].status,"lease_lost");
+ assert.match(db.calls[1].sql,/AND lease_token=\?/);
+ assert.equal(db.calls[1].args.at(-1),"old-token");
+});
+
+test("stale task dispatcher cannot reschedule a reclaimed lease after send failure", async () => {
+ const db=dbMock([{id:"o2",tenant_id:"t1",task_id:"task2",payload_json:"{}",attempts:2,lease_token:"old-token"}],0);
+ const result=await dispatchTaskOutbox(db,{async send(){throw new Error("offline");}},{now:500});
+ assert.equal(result.results[0].status,"lease_lost");
+ assert.match(db.calls[1].sql,/AND lease_token=\?/);
+ assert.equal(db.calls[1].args.at(-1),"old-token");
 });
