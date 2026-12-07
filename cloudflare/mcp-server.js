@@ -38,6 +38,8 @@ function validateArguments(schema, value) {
     if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
     const actual = value[key];
     if (spec.type === "string" && (typeof actual !== "string" || (spec.minLength && actual.length < spec.minLength) || (spec.maxLength && actual.length > spec.maxLength))) return "invalid string argument: " + key;
+    if (spec.type === "integer" && (!Number.isSafeInteger(actual) || (spec.minimum !== undefined && actual < spec.minimum) || (spec.maximum !== undefined && actual > spec.maximum))) return "invalid integer argument: " + key;
+    if (spec.enum && !spec.enum.includes(actual)) return "invalid enum argument: " + key;
     if (spec.type === "object" && (!actual || typeof actual !== "object" || Array.isArray(actual))) return "invalid object argument: " + key;
   }
   return null;
@@ -73,6 +75,33 @@ const TOOL_DEFINITIONS = [
       task: { type: "object" },
     }, required: ["contextId", "initiatorAgentId", "idempotencyKey", "task"], additionalProperties: false },
     scope: "tasks:write", service: "submitTask",
+  },
+  {
+    name: "tasks.get",
+    description: "Read one task owned by the authenticated tenant, including its status, result, and error.",
+    inputSchema: { type: "object", properties: {
+      taskId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:read", service: "getTask",
+  },
+  {
+    name: "tasks.list",
+    description: "List tasks owned by the authenticated tenant using a stable cursor and optional context/status filters.",
+    inputSchema: { type: "object", properties: {
+      contextId: { type: "string", minLength: 1, maxLength: 128 },
+      status: { type: "string", enum: ["submitted", "working", "input_required", "completed", "failed", "canceled"] },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "tasks:read", service: "listTasks",
+  },
+  {
+    name: "tasks.cancel",
+    description: "Cancel a tenant-owned task when its queued execution has not started.",
+    inputSchema: { type: "object", properties: {
+      taskId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:cancel", service: "cancelTask",
   },
   {
     name: "usage.summary",
