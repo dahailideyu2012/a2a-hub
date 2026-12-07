@@ -45,7 +45,13 @@ export async function handleTaskQueue(batch, env) {
     try {
       const response = await env.TASK_HANDLER.fetch(new Request("https://task.internal/v1/internal/tasks/execute", {
         method: "POST",
-        headers: {\n          "content-type": "application/json",\n          "x-a2a-internal": "task-queue",\n          "x-a2a-tenant-id": String(message.body?.tenantId || ""),\n          "x-a2a-task-id": String(message.body?.taskId || ""),\n          "x-a2a-outbox-id": String(message.body?.outboxId || ""),\n        },
+        headers: {
+          "content-type": "application/json",
+          "x-a2a-internal": "task-queue",
+          "x-a2a-tenant-id": String(message.body?.tenantId || ""),
+          "x-a2a-task-id": String(message.body?.taskId || ""),
+          "x-a2a-outbox-id": String(message.body?.outboxId || ""),
+        },
         body: JSON.stringify(message.body),
       }));
       const succeeded = response.ok;
