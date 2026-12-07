@@ -11,7 +11,7 @@ function makeSecret() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return PREFIX + btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return PREFIX + btoa(binary).split("+").join("-").split("/").join("_").replace(/=+$/g, "");
 }
 
 export async function rotateApiKey(db, { tenantId, keyId, actorKeyId = null }, now = Math.floor(Date.now() / 1000)) {
