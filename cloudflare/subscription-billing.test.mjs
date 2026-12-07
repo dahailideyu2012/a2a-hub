@@ -101,7 +101,7 @@ test("billing provider event history is tenant scoped, sanitized and cursor boun
  assert.equal(out.items[0].type,"invoice.paid");
  assert.equal(Object.hasOwn(out.items[0],"payloadDigest"),false);
  assert.equal(Object.hasOwn(out.items[0],"rawPayload"),false);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND id>\\? AND status=\\? AND event_type=\\?/);
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id>? AND status=? AND event_type=?"));
  assert.deepEqual(db.calls[0].args,["tenant-1","","applied","invoice.paid",3]);
 });
 test("billing event history rejects invalid filters and enforces billing read scope before DB",async()=>{
