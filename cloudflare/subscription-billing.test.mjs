@@ -28,7 +28,7 @@ test("provider event is idempotent and rejects event-id payload collision",async
  await assert.rejects(()=>applyVerifiedSubscriptionEvent(collision,event,150),e=>e.code==="event_conflict");
 });
 test("subscription status transitions reject canceled-to-active resurrection",async()=>{
- const db=dbMock({firstRows:[null,{id:"s1",status:"canceled"}]});
+ const db=dbMock({firstRows:[{id:"s1",status:"canceled"}]});
  const out=await applyVerifiedSubscriptionEvent(db,event,150);
  assert.deepEqual(out,{applied:false,replayed:false,reason:"invalid_status_transition"});
  assert.ok(db.calls.some(c=>c.sql.includes("status='rejected'")));
