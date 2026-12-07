@@ -1,5 +1,6 @@
 import { authenticateRequest, handleApiKeyRequest } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
+import { handleSubscriptionRequest } from "./billing-subscriptions.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
@@ -96,6 +97,7 @@ export async function routeApiRequest(request, env) {
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
+    if (path === "/v1/billing/subscription" || path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/api-keys" || path.startsWith("/v1/api-keys/")) return handleApiKeyRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
