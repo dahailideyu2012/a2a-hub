@@ -116,3 +116,34 @@ test("billing event history rejects invalid filters and enforces billing read sc
  assert.equal(badParam.status,400);
  assert.equal(db.calls.length,0);
 });
+
+
+test("billing event history rejects duplicate and empty query parameters before DB access",async()=>{
+ const db=dbMock();
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ for(const query of [
+  "?limit=1&limit=2",
+  "?status=applied&status=rejected",
+  "?type=",
+  "?after=x&after=y",
+  "?unknown=1",
+ ]) {
+  const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/events"+query),db,identity);
+  assert.equal(response.status,400,query);
+ }
+ assert.equal(db.calls.length,0);
+});
+
+test("billing event history cursor is carried into the next filtered page",async()=>{
+ const db=dbMock({allRows:[
+  {id:"evt-001",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:1,processed_at:2,rejection_code:null},
+  {id:"evt-002",provider:"stripe",provider_event_id:"evt_2",event_type:"invoice.paid",status:"applied",received_at:3,processed_at:4,rejection_code:null},
+  {id:"evt-003",provider:"stripe",provider_event_id:"evt_3",event_type:"invoice.paid",status:"applied",received_at:5,processed_at:6,rejection_code:null},
+ ]});
+ const first=await listBillingProviderEvents(db,"tenant-1",{limit:2,status:"applied",type:"invoice.paid"});
+ assert.equal(first.nextCursor,"evt-002");
+ await listBillingProviderEvents(db,"tenant-1",{limit:2,after:first.nextCursor,status:"applied",type:"invoice.paid"});
+ const calls=db.calls.filter(c=>c.kind==="all");
+ assert.deepEqual(calls[1].args,["tenant-1","evt-002","applied","invoice.paid",3]);
+ assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND id>? AND status=? AND event_type=?"));
+});
