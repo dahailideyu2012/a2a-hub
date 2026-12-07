@@ -2,6 +2,10 @@ const MAX_BATCH = 100;
 const MAX_ATTEMPTS = 12;
 const MAX_BACKOFF_SECONDS = 3600;
 
+async function releaseResponseBody(response) {
+  try { await response.body?.cancel(); } catch { /* response cleanup must not change queue disposition */ }
+}
+
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -88,7 +92,9 @@ export async function handleDeliveryQueue(batch, env) {
         headers: { "content-type": "application/json", "x-a2a-internal": "queue" },
         body: JSON.stringify(message.body),
       }));
-      if (response.ok) message.ack();
+      const succeeded = response.ok;
+      await releaseResponseBody(response);
+      if (succeeded) message.ack();
       else message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 10), MAX_BACKOFF_SECONDS) });
     } catch {
       message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 10), MAX_BACKOFF_SECONDS) });
