@@ -77,9 +77,13 @@ export async function upsertInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()
   for(const key of ["amountDue","amountPaid"])if(!Number.isSafeInteger(invoice[key])||invoice[key]<0)throw new TypeError(key+" must be a non-negative integer in minor currency units");
   if(invoice.amountPaid>invoice.amountDue)throw new RangeError("amountPaid cannot exceed amountDue");
   const id=crypto.randomUUID();
-  const result=await db.prepare("INSERT INTO billing_invoices(id,tenant_id,subscription_id,provider,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at) SELECT ?,?,s.id,?,?,?,?,?,?,?,?,?,?,?,? FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id=t.id AND s.provider=? AND s.provider_subscription_id=? WHERE t.id=? AND t.status='active' ON CONFLICT(provider,provider_invoice_id) DO UPDATE SET status=excluded.status,amount_due=excluded.amount_due,amount_paid=excluded.amount_paid,paid_at=excluded.paid_at")
+  const result=await db.prepare("INSERT INTO billing_invoices(id,tenant_id,subscription_id,provider,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at) SELECT ?,?,s.id,?,?,?,?,?,?,?,?,?,?,?,? FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id=t.id AND s.provider=? AND s.provider_subscription_id=? WHERE t.id=? AND t.status='active' ON CONFLICT(provider,provider_invoice_id) DO UPDATE SET status=excluded.status,amount_due=excluded.amount_due,amount_paid=excluded.amount_paid,paid_at=excluded.paid_at WHERE billing_invoices.tenant_id=excluded.tenant_id")
     .bind(id,tenantId,provider,providerInvoiceId,invoice.invoiceNumber??null,invoice.status,currency,invoice.amountDue,invoice.amountPaid,invoice.periodStart??null,invoice.periodEnd??null,invoice.issuedAt??null,invoice.paidAt??null,now,provider,invoice.providerSubscriptionId??"",tenantId).run();
-  if(Number(result.meta?.changes||0)!==1)throw new Error("invoice tenant is inactive or missing");
+  if(Number(result.meta?.changes||0)!==1){
+    const prior=await db.prepare("SELECT tenant_id FROM billing_invoices WHERE provider=? AND provider_invoice_id=?").bind(provider,providerInvoiceId).first();
+    if(prior&&prior.tenant_id!==tenantId){const error=new Error("provider invoice id is already bound to another tenant");error.code="invoice_conflict";throw error;}
+    throw new Error("invoice tenant is inactive or missing");
+  }
   return {accepted:true,providerInvoiceId};
 }
 
@@ -99,6 +103,7 @@ export async function handleBillingReadRequest(request,db,identity){
     return json({error:"not_found"},404);
   }catch(error){
     if(error instanceof TypeError||error instanceof RangeError)return json({error:"invalid_request",detail:error.message},400);
+    if(error.code==="invoice_conflict")return json({error:"invoice_conflict"},409);
     return json({error:"billing_unavailable"},503);
   }
 }
