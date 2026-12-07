@@ -3,6 +3,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
+import { handleRemoteTaskPollRequest } from "./remote-task-poller.js";
 import { handleUsageRequest, getUsageSummary } from "./usage-metering.js";
 import { createMcpHandler } from "./mcp-server.js";
 
@@ -91,6 +92,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/api-keys" || path.startsWith("/v1/api-keys/")) return handleApiKeyRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
+    if (path.endsWith("/poll") && path.startsWith("/v1/a2a/tasks/")) return handleRemoteTaskPollRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/usage") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === MCP_PATH) {
