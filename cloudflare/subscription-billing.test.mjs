@@ -11,7 +11,7 @@ test("subscription snapshot is always tenant scoped and projects entitlement uni
  const db=dbMock({firstRows:[{id:"s1",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"sub1",current_period_start:10,current_period_end:20,cancel_at_period_end:0,canceled_at:null,created_at:1,updated_at:2,included_units:100000}]});
  const out=await getSubscription(db,"tenant-1");
  assert.equal(out.includedUnits,100000);
- assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id>?"));
+ assert.match(db.calls[0].sql,/WHERE s\.tenant_id=\?/);
  assert.deepEqual(db.calls[0].args,["tenant-1"]);
 });
 test("provider events require verified signature and digest before any DB write",async()=>{
@@ -174,5 +174,5 @@ test("invoice history accepts one bounded limit and one non-empty cursor",async(
  assert.equal(response.status,200);
  assert.equal(db.calls.length,1);
  assert.deepEqual(db.calls[0].args,["tenant-1","inv-001",26]);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND id>\\?/);
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id>?"));
 });
