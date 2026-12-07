@@ -10,7 +10,9 @@ function dbMock(results = [{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:
 test("rotation atomically inserts replacement, revokes prior key and audits without storing raw secret", async()=>{
  const db=dbMock();
  const out=await rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",actorKeyId:"key-actor"},123);
- assert.match(out.key,/^a2a_live_/);
+ assert.match(out.key,/^a2a_live_[A-Za-z0-9_-]+$/);
+ const encoded=out.key.slice("a2a_live_".length).replace(/-/g,"+").replace(/_/g,"/");
+ assert.equal(atob(encoded + "=".repeat((4-encoded.length%4)%4)).length,32);
  assert.equal(out.previousKeyRevoked,true);
  assert.equal(db.calls.length,3);
  assert.match(db.calls[0].sql,/old\.tenant_id=\? AND old\.id=\? AND old\.status='active'/);
