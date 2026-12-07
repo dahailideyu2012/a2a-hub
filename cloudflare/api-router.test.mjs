@@ -127,3 +127,16 @@ test("session creation requires sessions:write even for an active tenant Agent",
  assert.equal((await response.json()).error,"insufficient_scope");
  assert.equal(accessed,false);
 });
+
+
+test("MCP task lifecycle tools are wired through tenant-scoped task services", async () => {
+ const db = dbMock({task:null});
+ const response = await routeApiRequest(authorized("/mcp",{method:"POST",body:{
+   jsonrpc:"2.0",id:90,method:"tools/call",params:{name:"tasks.get",arguments:{taskId:"task-404"}}
+ }}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const body = await response.json();
+ assert.equal(body.result.isError,false);
+ assert.equal(body.result.structuredContent,null);
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM a2a_tasks WHERE tenant_id=? AND id=?")));
+});
