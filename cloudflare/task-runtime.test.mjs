@@ -105,7 +105,7 @@ test("runtime claims a submitted task once and persists completed result", async
 
 test("runtime does not re-execute terminal or already-claimed tasks", async () => {
   for (const taskStatus of ["completed", "working"]) {
-    const { db } = runtimeDb({ taskStatus });
+    const { db } = runtimeDb({ taskStatus, executionLeaseUntil: taskStatus === "working" ? Number.MAX_SAFE_INTEGER : null });
     let executions = 0;
     const runtime = createTaskRuntime({ db, adapters: [{ protocol: "http-json", async execute() { executions++; } }] });
     const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
@@ -131,7 +131,7 @@ test("runtime fails unsupported Agent protocols without calling an adapter", asy
   const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
   assert.equal(result.status, "failed");
   assert.equal(result.error.code, "agent_protocol_unsupported");
-  assert.ok(db.calls.some((call) => call.sql.includes("SET status='failed'")));
+  assert.ok(db.calls.some((call) => call.sql.includes("SET status=?") && call.args[0] === "failed"));
 });
 
 test("private handler rejects non-queue requests and tenant/task header mismatches", async () => {
