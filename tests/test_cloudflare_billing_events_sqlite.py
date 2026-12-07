@@ -160,3 +160,26 @@ def test_production_invoice_history_query_is_tenant_scoped_and_projection_is_all
     route = source.split('if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){', 1)[1]
     assert "keys.some(k=>url.searchParams.getAll(k).length!==1)" in route
     assert 'url.searchParams.has("after")&&url.searchParams.get("after")===""' in route
+
+
+
+def test_invoice_history_sql_order_is_ascending_and_cursor_is_exclusive() -> None:
+    db = make_db()
+    try:
+        for invoice_id in ("inv-003", "inv-001", "inv-002"):
+            insert_invoice(db, invoice_id, "tenant-1", "provider-" + invoice_id)
+        source = (ROOT / "cloudflare" / "subscription-billing.js").read_text(encoding="utf-8")
+        sql = source.split('db.prepare("SELECT id,subscription_id,provider_invoice_id', 1)[1].split('").bind(tenantId,after,limit+1)', 1)[0]
+        assert "WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?" in sql
+        rows = db.execute(
+            "SELECT id FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?",
+            ("tenant-1", "", 4),
+        ).fetchall()
+        assert [row["id"] for row in rows] == ["inv-001", "inv-002", "inv-003"]
+        next_page = db.execute(
+            "SELECT id FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?",
+            ("tenant-1", "inv-001", 4),
+        ).fetchall()
+        assert [row["id"] for row in next_page] == ["inv-002", "inv-003"]
+    finally:
+        db.close()
