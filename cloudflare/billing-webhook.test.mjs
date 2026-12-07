@@ -27,7 +27,7 @@ async function requestFor(event = SUB_EVENT, timestamp = NOW, secret = SECRET) {
     body,
   });
 }
-function dbMock({ insertChanges = 1, prior = null, existingSubscription = null, invoiceChanges = 1, markChanges = 1 } = {}) {
+function dbMock({ insertChanges = 1, prior = null, existingSubscription = null, invoiceChanges = 1, markChanges = 1, batchResults = null } = {}) {
   const calls = [];
   return {
     calls,
@@ -53,6 +53,15 @@ function dbMock({ insertChanges = 1, prior = null, existingSubscription = null, 
           };
         },
       };
+    },
+    async batch(statements) {
+      calls.push(...statements.map((statement) => ({ kind: "batch", sql: statement.sql, args: statement.args })));
+      return batchResults || [
+        { meta: { changes: insertChanges } },
+        { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
+      ];
     },
   };
 }
@@ -113,9 +122,9 @@ test("body bounds, provider configuration and method are enforced", async () => 
 });
 
 test("webhook application rejects missing tenant and invoice ownership conflicts", async () => {
-  const noTenant = dbMock({ insertChanges: 0, prior: null });
+  const noTenant = dbMock({ batchResults: [{ meta: { changes: 0 } }, { meta: { changes: 0 } }, { meta: { changes: 0 } }, { meta: { changes: 0 } }], prior: null });
   const missing = await handleBillingWebhook(await requestFor(), noTenant, SECRET, "generic", NOW);
-  assert.equal(missing.status, 409);
+  assert.equal(missing.status, 404);
 
   const invoiceConflictDb = dbMock({ invoiceChanges: 0 });
   // A zero-row invoice upsert is treated as a persistence failure unless the underlying
