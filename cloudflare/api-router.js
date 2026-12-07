@@ -92,7 +92,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
-    if (path === "/v1/usage") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/usage" || path === "/v1/usage/events") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === MCP_PATH) {
       const handler = createMcpHandler({
         services: {
