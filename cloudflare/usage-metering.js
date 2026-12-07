@@ -5,8 +5,8 @@ function monthStart(timestamp) {
   const date = new Date(timestamp * 1000);
   return Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000);
 }
-function validId(value, name) {
-  if (typeof value !== "string" || !value.trim() || value.length > 128) throw new TypeError(name + " is invalid");
+function validId(value, name, max = 128) {
+  if (typeof value !== "string" || !value.trim() || value.length > max) throw new TypeError(name + " is invalid");
   return value.trim();
 }
 function json(body, status = 200) {
@@ -26,7 +26,7 @@ export async function getUsageSummary(db, tenantId, now = Math.floor(Date.now() 
 
 export async function prepareUsageReservation(db, input, now = Math.floor(Date.now() / 1000)) {
   const tenantId = validId(input?.tenantId, "tenantId");
-  const requestId = validId(input?.requestId, "requestId");
+  const requestId = validId(input?.requestId, "requestId", 256);
   const eventType = validId(input?.eventType, "eventType");
   if (!EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
   const units = input.units ?? 1;
