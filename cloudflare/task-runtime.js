@@ -9,6 +9,34 @@ function executionError(code, message, retryable = false) {
   return error;
 }
 
+async function readLimitedText(response, maximumBytes) {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maximumBytes) {
+        try { await reader.cancel(); } catch {}
+        throw executionError("agent_result_too_large", "Agent result exceeds 96 KiB");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
+}
+
 function validateEndpoint(value) {
   let endpoint;
   try { endpoint = new URL(value); } catch {
@@ -69,10 +97,7 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
         try { await response.body?.cancel(); } catch {}
         throw executionError("agent_response_not_json", "Agent response must be JSON");
       }
-      const text = await response.text();
-      if (new TextEncoder().encode(text).byteLength > MAX_RESULT_BYTES) {
-        throw executionError("agent_result_too_large", "Agent result exceeds 96 KiB");
-      }
+      const text = await readLimitedText(response, MAX_RESULT_BYTES);
       let decoded;
       try { decoded = JSON.parse(text); } catch {
         throw executionError("agent_response_invalid_json", "Agent response is not valid JSON");
@@ -106,6 +131,16 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter()], no
       const claimedAt = now();
       if (taskRow.status === "working" && Number(taskRow.execution_lease_until || 0) > claimedAt) {
         return { status: "ignored", reason: "task_execution_lease_active" };
+      }
+      if (taskRow.status === "submitted" && Number(taskRow.execution_attempts || 0) >= maxExecutionAttempts) {
+        const failedAt = now();
+        await db.batch([
+          db.prepare("UPDATE a2a_tasks SET status='failed',error_json=?,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='submitted' AND execution_attempts>=?")
+            .bind(JSON.stringify({ code: "task_execution_attempts_exhausted", message: "Task execution attempt limit reached" }), failedAt, failedAt, tenantId, taskId, maxExecutionAttempts),
+          db.prepare("UPDATE task_outbox SET status='dead',lease_until=NULL,lease_token=NULL,last_error_code='task_execution_attempts_exhausted',updated_at=? WHERE tenant_id=? AND task_id=? AND status!='dead'")
+            .bind(failedAt, tenantId, taskId),
+        ]);
+        return { status: "failed", error: { code: "task_execution_attempts_exhausted", message: "Task execution attempt limit reached" } };
       }
       if (!["submitted", "working"].includes(taskRow.status)) {
         return { status: "ignored", reason: "task_state_not_executable" };
