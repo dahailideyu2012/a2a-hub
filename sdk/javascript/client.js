@@ -33,6 +33,7 @@ export class A2AHubClient {
     if (!/^a2a_live_[A-Za-z0-9_-]{43}$/.test(apiKey || "")) throw new TypeError("apiKey format is invalid");
     if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
     this.baseUrl = parsed.toString().replace(/\/$/, "");
+    this.origin = parsed.origin;
     this.apiKey = apiKey;
     this.fetchImpl = fetchImpl;
     this.protocolVersion = requiredString(protocolVersion, "protocolVersion", 32);
@@ -40,6 +41,7 @@ export class A2AHubClient {
 
   async request(path, { method = "GET", body, headers = {} } = {}) {
     const url = new URL(path, this.baseUrl + "/");
+    if (url.origin !== this.origin) throw new TypeError("API request path must remain on the configured origin");
     const requestHeaders = new Headers(headers);
     requestHeaders.set("authorization", "Bearer " + this.apiKey);
     requestHeaders.set("accept", "application/json");
@@ -150,17 +152,25 @@ export class A2AHubClient {
 
   async callMcp(method, params = {}, { requestId = "mcp-" + crypto.randomUUID(), protocolVersion = this.protocolVersion } = {}) {
     requiredString(method, "method", 128);
-    const response = await this.fetchImpl(new URL("/mcp", this.baseUrl), {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + this.apiKey,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "MCP-Protocol-Version": protocolVersion,
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
-      redirect: "manual",
-    });
+    let response;
+    try {
+      response = await this.fetchImpl(new URL("/mcp", this.baseUrl), {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + this.apiKey,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": protocolVersion,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
+        redirect: "manual",
+      });
+    } catch (error) {
+      throw new A2AHubError("MCP request could not reach the server", {
+        code: "network_error",
+        details: { cause: error?.message || "fetch_failed" },
+      });
+    }
     const raw = await response.text();
     let data = null;
     if (raw) {
