@@ -253,3 +253,42 @@ def test_usage_summary_query_hides_suspended_tenant() -> None:
         assert row is None
     finally:
         db.close()
+
+
+
+def test_subscription_update_changes_fence_blocks_write_after_zero_change_statement() -> None:
+    db = make_db()
+    try:
+        db.execute(
+            "INSERT INTO subscriptions "
+            "(id,tenant_id,plan_code,status,provider,provider_subscription_id,current_period_start,"
+            "current_period_end,cancel_at_period_end,canceled_at,created_at,updated_at) "
+            "VALUES('sub-1','tenant-1','free','active','stripe','sub-provider-1',100,200,0,NULL,1,1)"
+        )
+        source = (ROOT / "cloudflare" / "subscription-billing.js").read_text(encoding="utf-8")
+        match = re.search(r'db\.prepare\("(UPDATE subscriptions SET .*?)"\)\s*\.bind', source)
+        assert match is not None, "production subscription update statement must be present"
+        sql = match.group(1)
+        assert "AND changes()=1" in sql
+        args = ("pro", "past_due", 100, 200, 0, None, 150,
+                "tenant-1", "sub-1", "active", "tenant-1")
+
+        # A preceding statement that changed zero rows must fence the subscription update.
+        db.execute("UPDATE tenants SET updated_at=updated_at WHERE id='missing-tenant'")
+        blocked = db.execute(sql, args)
+        assert blocked.rowcount == 0
+        row = db.execute(
+            "SELECT plan_code,status FROM subscriptions WHERE id='sub-1'"
+        ).fetchone()
+        assert tuple(row) == ("free", "active")
+
+        # A preceding successful write permits the guarded update.
+        db.execute("UPDATE tenants SET updated_at=updated_at+1 WHERE id='tenant-1'")
+        applied = db.execute(sql, args)
+        assert applied.rowcount == 1
+        row = db.execute(
+            "SELECT plan_code,status FROM subscriptions WHERE id='sub-1'"
+        ).fetchone()
+        assert tuple(row) == ("pro", "past_due")
+    finally:
+        db.close()
