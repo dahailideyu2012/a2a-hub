@@ -24,7 +24,7 @@ LIMIT = 1000
 def reservation_sql() -> str:
     source = SOURCE.read_text(encoding="utf-8")
     match = re.search(
-        r"const statement = db\\.prepare\\(\\s*(\"(?:\\\\.|[^\\"\\\\])*\")\\s*\\)\\.bind\\(",
+        r'const statement = db\.prepare\(\s*("(?:\\.|[^"\\])*")\s*\)\.bind\(',
         source,
         re.DOTALL,
     )
