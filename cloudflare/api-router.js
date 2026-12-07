@@ -2,7 +2,7 @@ import { authenticateRequest, handleApiKeyRequest } from "./api-keys.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
-import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
+import { handleA2ATaskRequest, submitTask, getTask, listTasks, cancelTask } from "./a2a-task-api.js";
 import { handleUsageRequest, getUsageSummary } from "./usage-metering.js";
 import { createMcpHandler } from "./mcp-server.js";
 
@@ -99,6 +99,9 @@ export async function routeApiRequest(request, env) {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
+          getTask: (authIdentity, args) => getTask(env.A2A_HUB_DB, authIdentity.tenantId, args.taskId),
+          listTasks: (authIdentity, args) => listTasks(env.A2A_HUB_DB, authIdentity.tenantId, args),
+          cancelTask: (authIdentity, args) => cancelTask(env.A2A_HUB_DB, authIdentity.tenantId, args.taskId),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
         },
       });
