@@ -21,7 +21,7 @@ function mockDb({ row = null, rows = [], changes = 1 } = {}) {
 const dbRow = {
   id: "agent-1", tenant_id: "tenant-1", external_id: "workbuddy",
   display_name: "WorkBuddy", protocol: "a2a", endpoint: "https://agent.example/a2a",
-  status: "active", capabilities_json: '{"messages":true,"skills":["code-review"]}',
+  status: "active", capabilities_json: '{"messages":true,"skills":["code-review"],"agentVersion":"1.2.3","protocolVersion":"0.3.0","description":"Code review agent","defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],"streaming":false,"pushNotifications":false,"stateTransitionHistory":false}',
   created_at: 1, updated_at: 2,
 };
 
@@ -174,4 +174,13 @@ test("Agent Card requires read scope before database access and rejects non-A2A 
     tenantId: "tenant-1", scopes: ["agents:read"],
   });
   assert.equal(rejected.status, 409);
+});
+
+test("Agent Card refuses to invent version, modalities or capabilities", async () => {
+  const db = mockDb({ row: { ...dbRow, capabilities_json: '{"skills":["code-review"]}' } });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/card"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "agent_card_metadata_incomplete");
 });
