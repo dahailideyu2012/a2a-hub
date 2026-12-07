@@ -84,3 +84,25 @@ test("event shape, body size, and missing secret fail closed", async () => {
   assert.equal((await handleBillingWebhook(await requestFor(), db, "", "generic", NOW)).status, 503);
   assert.equal(db.calls.length, 0);
 });
+
+test("signature timestamp accepts the exact five-minute boundary and rejects beyond it", async () => {
+  for (const timestamp of [NOW - 300, NOW + 300]) {
+    const db = dbMock();
+    const response = await handleBillingWebhook(await requestFor(EVENT, timestamp), db, SECRET, "generic", NOW);
+    assert.equal(response.status, 202);
+  }
+  const outside = await handleBillingWebhook(await requestFor(EVENT, NOW + 301), dbMock(), SECRET, "generic", NOW);
+  assert.equal(outside.status, 401);
+});
+
+test("method, provider configuration and database failures fail closed", async () => {
+  const db = dbMock();
+  const get = new Request("https://hub.example/v1/billing/webhook", { method: "GET" });
+  assert.equal((await handleBillingWebhook(get, db, SECRET, "generic", NOW)).status, 405);
+  assert.equal((await handleBillingWebhook(await requestFor(), db, SECRET, "invalid provider!", NOW)).status, 503);
+  const failingDb = {
+    prepare() { return { bind() { return { async run() { throw new Error("db unavailable"); } }; } }; },
+  };
+  assert.equal((await handleBillingWebhook(await requestFor(), failingDb, SECRET, "generic", NOW)).status, 503);
+  assert.equal(db.calls.length, 0);
+});
