@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, existing = null, used = 0, changes = 1 } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, existing = null, used = 0, changes = 1, events = [] } = {}) {
   const calls = [];
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
@@ -13,6 +13,7 @@ function fakeDb({ tenant = { plan_code: "free", status: "active" }, existing = n
       if (sql.includes("SUM(u.units)")) return tenant && { plan_code: tenant.plan_code, used };
       return null;
     },
+    async all() { calls.push({ sql, args }); return { results: events }; },
     async run() { calls.push({ sql, args }); return { meta: { changes } }; },
   }; } }; } };
 }
@@ -69,4 +70,43 @@ test("usage reservation accepts task submission events and returns a quota-guard
   assert.equal(reservation.requestId.length, 133);
   assert.match(reservation.statement.sql, /SUM\(units\)/);
   assert.match(reservation.statement.sql, /ON CONFLICT\(tenant_id,request_id\) DO NOTHING/);
+});
+
+test("usage event history is tenant-scoped, filtered and cursor-paginated", async () => {
+  const events = [
+    { id: "event-1", event_type: "message.accepted", units: 2, agent_id: "agent-1", occurred_at: 1764547201 },
+    { id: "event-2", event_type: "message.accepted", units: 3, agent_id: "agent-2", occurred_at: 1764547202 },
+  ];
+  const db = fakeDb({ events });
+  const result = await listUsageEvents(db, "tenant-1", {
+    since: 1764547200, until: 1764547300, eventType: "message.accepted", limit: 1,
+  }, 1764547200);
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].units, 2);
+  assert.equal(result.nextCursor, "event-1");
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "", "message.accepted", "message.accepted", 2]);
+  await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 100, until: 100 }), /time range is invalid/);
+  await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 1, until: 40000000 }), /366 days/);
+});
+
+test("usage event history route enforces scope before DB and rejects invalid filters", async () => {
+  const db = fakeDb({ events: [{ id: "event-1", event_type: "task.submitted", units: 1, agent_id: null, occurred_at: 1764547201 }] });
+  const denied = await handleUsageRequest(new Request("https://hub/v1/usage/events"), db, { tenantId: "tenant-1", scopes: [] });
+  assert.equal(denied.status, 403);
+  assert.equal(db.calls.length, 0);
+
+  const response = await handleUsageRequest(new Request("https://hub/v1/usage/events?eventType=task.submitted&limit=10"), db, {
+    tenantId: "tenant-1", scopes: ["usage:read"],
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).items[0].eventType, "task.submitted");
+  const invalid = await handleUsageRequest(new Request("https://hub/v1/usage/events?tenantId=tenant-2"), db, {
+    tenantId: "tenant-1", scopes: ["usage:read"],
+  });
+  assert.equal(invalid.status, 400);
+  const badType = await handleUsageRequest(new Request("https://hub/v1/usage/events?eventType=unknown"), db, {
+    tenantId: "tenant-1", scopes: ["usage:read"],
+  });
+  assert.equal(badType.status, 400);
 });
