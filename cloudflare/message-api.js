@@ -147,7 +147,7 @@ export async function handleMessageRequest(request, db, identity) {
     return json({ error: "not_found" }, 404);
   } catch (error) {
     if (error.code === "idempotency_conflict") return json({ error: "idempotency_conflict" }, 409);
-    if (error.code === "quota_exceeded") return json({ error: "monthly_usage_quota_exceeded" }, 429, { "cache-control": "no-store" });
+    if (error.code === "quota_exceeded") return json({ error: "monthly_usage_quota_exceeded" }, 429);
     if (error.code === "tenant_inactive") return json({ error: "tenant_not_active" }, 403);
     if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError || error instanceof URIError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.message === "insufficient_scope") return json({ error: "insufficient_scope" }, 403);
