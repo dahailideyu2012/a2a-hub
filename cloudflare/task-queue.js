@@ -36,6 +36,31 @@ export async function dispatchTaskOutbox(db, queue, { now = Math.floor(Date.now(
   return { scanned: (claimed.results || []).length, results };
 }
 
+export async function recoverStaleTaskExecutions(db, { now = Math.floor(Date.now() / 1000), limit = 50, maxExecutionAttempts = 8 } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH) throw new RangeError("limit must be between 1 and 100");
+  if (!Number.isInteger(maxExecutionAttempts) || maxExecutionAttempts < 1 || maxExecutionAttempts > 32) {
+    throw new RangeError("maxExecutionAttempts must be between 1 and 32");
+  }
+  const expired = await db.prepare(
+    "UPDATE a2a_tasks SET status=CASE WHEN execution_attempts>=? THEN 'failed' ELSE 'submitted' END,error_json=json_object('code','task_execution_lease_expired','message','Task execution lease expired'),updated_at=?,completed_at=CASE WHEN execution_attempts>=? THEN ? ELSE NULL END,execution_lease_until=NULL,execution_lease_token=NULL WHERE id IN (SELECT id FROM a2a_tasks WHERE status='working' AND execution_lease_until<=? ORDER BY execution_lease_until,id LIMIT ?) RETURNING id,tenant_id,status,execution_attempts"
+  ).bind(maxExecutionAttempts, now, maxExecutionAttempts, now, now, limit).all();
+  const rows = expired.results || [];
+  if (rows.length === 0) return { scanned: 0, requeued: 0, exhausted: 0 };
+  const results = await db.batch([
+    db.prepare(
+      "UPDATE task_outbox SET status='pending',attempts=0,next_attempt_at=?,lease_until=NULL,lease_token=NULL,last_error_code='task_execution_lease_expired',updated_at=? WHERE status IN ('dispatched','dead') AND task_id IN (SELECT id FROM a2a_tasks WHERE status='submitted' AND updated_at=? AND json_extract(error_json,'$.code')='task_execution_lease_expired')"
+    ).bind(now, now, now),
+    db.prepare(
+      "UPDATE task_outbox SET status='dead',lease_until=NULL,lease_token=NULL,last_error_code='task_execution_attempts_exhausted',updated_at=? WHERE task_id IN (SELECT id FROM a2a_tasks WHERE status='failed' AND updated_at=? AND json_extract(error_json,'$.code')='task_execution_lease_expired') AND status!='dead'"
+    ).bind(now, now),
+  ]);
+  return {
+    scanned: rows.length,
+    requeued: Number(results?.[0]?.meta?.changes || 0),
+    exhausted: Number(results?.[1]?.meta?.changes || 0),
+  };
+}
+
 export async function handleTaskQueue(batch, env) {
   if (!env.TASK_HANDLER || typeof env.TASK_HANDLER.fetch !== "function") {
     for (const message of batch.messages) message.retry({ delaySeconds: 60 });
