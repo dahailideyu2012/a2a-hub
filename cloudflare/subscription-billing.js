@@ -115,12 +115,43 @@ export async function upsertInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()
   return {accepted:true,providerInvoiceId};
 }
 
+export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",status="",type=""}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
+  if(after&&!ID.test(after))throw new TypeError("cursor is invalid");
+  if(status&&!["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
+  if(type&&!ID.test(type))throw new TypeError("type is invalid");
+  const clauses=["tenant_id=?","id>?"];
+  const args=[tenantId,after];
+  if(status){clauses.push("status=?");args.push(status);}
+  if(type){clauses.push("event_type=?");args.push(type);}
+  args.push(limit+1);
+  const result=await db.prepare("SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE "+clauses.join(" AND ")+" ORDER BY id ASC LIMIT ?").bind(...args).all();
+  const rows=result.results||[];
+  return {
+    items:rows.slice(0,limit).map(row=>({
+      id:row.id,provider:row.provider,providerEventId:row.provider_event_id,
+      type:row.event_type,status:row.status,receivedAt:row.received_at,
+      processedAt:row.processed_at,rejectionCode:row.rejection_code,
+    })),
+    nextCursor:rows.length>limit?rows[limit-1].id:null,
+  };
+}
+
+
 export async function handleBillingReadRequest(request,db,identity){
   if(!identity?.tenantId)return json({error:"unauthorized"},401);
   if(!(identity.scopes||[]).some(s=>s==="*"||s==="billing:read"))return json({error:"insufficient_scope"},403);
   const url=new URL(request.url);
   try{
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
+    if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
+      const allowed=new Set(["limit","after","status","type"]);
+      if([...url.searchParams.keys()].some(k=>!allowed.has(k)))return json({error:"invalid_billing_parameter"},400);
+      const raw=url.searchParams.get("limit");
+      if(raw!==null&&!/^\\d+$/.test(raw))return json({error:"invalid_limit"},400);
+      return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){
       const allowed=new Set(["limit","after"]);
       if([...url.searchParams.keys()].some(k=>!allowed.has(k)))return json({error:"invalid_billing_parameter"},400);
