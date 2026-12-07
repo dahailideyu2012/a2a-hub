@@ -27,11 +27,11 @@ test("provider event is idempotent and rejects event-id payload collision",async
  const collision=dbMock({changes:0,firstRows:[{tenant_id:"tenant-2",payload_digest:"b".repeat(64),status:"applied"}]});
  await assert.rejects(()=>applyVerifiedSubscriptionEvent(collision,event,150),e=>e.code==="event_conflict");
 });
-test("subscription status transitions reject canceled-to-active resurrection",async()=>{
- const db=dbMock({firstRows:[{id:"s1",status:"canceled"}]});
+test("subscription status transitions reject canceled-to-active resurrection before writes",async()=>{
+ const db=dbMock({firstRows:[null,{id:"s1",status:"canceled"}]});
  const out=await applyVerifiedSubscriptionEvent(db,event,150);
  assert.deepEqual(out,{applied:false,replayed:false,reason:"invalid_status_transition"});
- assert.ok(db.calls.some(c=>c.sql.includes("status='rejected'")));
+ assert.equal(db.calls.some(c=>c.kind==="batch"),false);
 });
 test("invoice snapshots validate integer minor units and currency",async()=>{
  const db=dbMock();
@@ -59,4 +59,30 @@ test("invoice upsert cannot overwrite a provider invoice owned by another tenant
  assert.match(db.calls[0].sql,/WHERE billing_invoices\.tenant_id=excluded\.tenant_id/);
  assert.equal(db.calls[1].args[0],"stripe");
  assert.equal(db.calls[1].args[1],"inv-shared");
+});
+
+test("verified subscription event applies all tenant, subscription and ledger writes in one fenced batch",async()=>{
+ const db=dbMock({firstRows:[null,null]});
+ const out=await applyVerifiedSubscriptionEvent(db,event,150);
+ assert.equal(out.applied,true);assert.equal(out.replayed,false);
+ const writes=db.calls.filter(c=>c.kind==="batch");
+ assert.equal(writes.length,4);
+ assert.match(writes[0].sql,/billing_provider_events/);
+ assert.match(writes[1].sql,/changes\(\)=1/);
+ assert.match(writes[2].sql,/changes\(\)=1/);
+ assert.match(writes[3].sql,/status='applied'.*changes\(\)=1/);
+});
+
+test("concurrent subscription state change rejects the provider event without applying entitlement",async()=>{
+ const db=dbMock({firstRows:[null,{id:"s1",status:"active"}],batchResults:[{meta:{changes:1}},{meta:{changes:0}},{meta:{changes:0}},{meta:{changes:0}}]});
+ const out=await applyVerifiedSubscriptionEvent(db,event,150);
+ assert.deepEqual(out,{applied:false,replayed:false,reason:"subscription_changed_concurrently"});
+ assert.ok(db.calls.some(c=>c.kind==="run"&&c.sql.includes("status='rejected'")));
+});
+
+test("same provider event replay is detected before attempting a second batch",async()=>{
+ const db=dbMock({firstRows:[{tenant_id:"tenant-1",payload_digest:"a".repeat(64),status:"applied"}]});
+ const out=await applyVerifiedSubscriptionEvent(db,event,150);
+ assert.deepEqual(out,{applied:true,replayed:true});
+ assert.equal(db.calls.some(c=>c.kind==="batch"),false);
 });
