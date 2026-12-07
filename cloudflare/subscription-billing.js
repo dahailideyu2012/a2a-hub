@@ -1,0 +1,104 @@
+const SUBSCRIPTION_STATUSES = new Set(["incomplete","trialing","active","past_due","canceled","unpaid"]);
+const TRANSITIONS = Object.freeze({
+  incomplete: new Set(["incomplete","trialing","active","canceled","unpaid"]),
+  trialing: new Set(["trialing","active","past_due","canceled","unpaid"]),
+  active: new Set(["active","past_due","canceled","unpaid"]),
+  past_due: new Set(["past_due","active","canceled","unpaid"]),
+  unpaid: new Set(["unpaid","active","canceled"]),
+  canceled: new Set(["canceled"]),
+});
+const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+function json(body,status=200){return new Response(JSON.stringify(body),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"}});}
+function valid(value,name){if(typeof value!=="string"||!ID.test(value))throw new TypeError(name+" is invalid");return value;}
+function safeCurrency(value){if(typeof value!=="string"||!/^[A-Z]{3}$/.test(value))throw new TypeError("currency must be an uppercase ISO currency code");return value;}
+
+export async function getSubscription(db,tenantId){
+  valid(tenantId,"tenantId");
+  const row=await db.prepare("SELECT s.id,s.plan_code,s.status,s.provider,s.provider_subscription_id,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=? ORDER BY s.updated_at DESC,s.id DESC LIMIT 1").bind(tenantId).first();
+  if(!row)return null;
+  return {id:row.id,plan:row.plan_code,status:row.status,provider:row.provider,providerSubscriptionId:row.provider_subscription_id,currentPeriodStart:row.current_period_start,currentPeriodEnd:row.current_period_end,cancelAtPeriodEnd:Boolean(row.cancel_at_period_end),canceledAt:row.canceled_at,includedUnits:Number(row.included_units),createdAt:row.created_at,updatedAt:row.updated_at};
+}
+
+export async function listBillingInvoices(db,tenantId,{limit=50,after=""}={}){
+  valid(tenantId,"tenantId");
+  if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
+  if(after&&!ID.test(after))throw new TypeError("cursor is invalid");
+  const result=await db.prepare("SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?").bind(tenantId,after,limit+1).all();
+  const rows=result.results||[];
+  return {items:rows.slice(0,limit).map(r=>({id:r.id,subscriptionId:r.subscription_id,providerInvoiceId:r.provider_invoice_id,invoiceNumber:r.invoice_number,status:r.status,currency:r.currency,amountDue:Number(r.amount_due),amountPaid:Number(r.amount_paid),periodStart:r.period_start,periodEnd:r.period_end,issuedAt:r.issued_at,paidAt:r.paid_at,createdAt:r.created_at})),nextCursor:rows.length>limit?rows[limit-1].id:null};
+}
+
+// Call only after the provider signature has been verified by the webhook adapter.
+export async function applyVerifiedSubscriptionEvent(db,event,now=Math.floor(Date.now()/1000)){
+  if(event?.verified!==true)throw new TypeError("provider event must be signature-verified");
+  const provider=valid(event.provider,"provider");
+  const providerEventId=valid(event.providerEventId,"providerEventId");
+  const tenantId=valid(event.tenantId,"tenantId");
+  const providerSubscriptionId=valid(event.providerSubscriptionId,"providerSubscriptionId");
+  const planCode=valid(event.planCode,"planCode");
+  const status=event.status;
+  if(!SUBSCRIPTION_STATUSES.has(status))throw new TypeError("subscription status is invalid");
+  if(!Number.isSafeInteger(now)||now<0)throw new TypeError("timestamp is invalid");
+  const periodStart=event.currentPeriodStart??null,periodEnd=event.currentPeriodEnd??null;
+  if(periodStart!==null&&(!Number.isSafeInteger(periodStart)||periodStart<0))throw new TypeError("period start is invalid");
+  if(periodEnd!==null&&(!Number.isSafeInteger(periodEnd)||periodEnd<= (periodStart??0)))throw new TypeError("period end is invalid");
+  const digest=event.payloadDigest;
+  if(typeof digest!=="string"||!/^[a-f0-9]{64}$/.test(digest))throw new TypeError("payload digest must be SHA-256 hex");
+  const eventId=crypto.randomUUID(),subscriptionId=crypto.randomUUID();
+  const inserted=await db.prepare("INSERT INTO billing_provider_events(id,provider,provider_event_id,tenant_id,event_type,payload_digest,status,received_at) SELECT ?,?,?,?,?,?,'pending',? FROM tenants WHERE id=? AND status='active' ON CONFLICT(provider,provider_event_id) DO NOTHING").bind(eventId,provider,providerEventId,tenantId,event.type||"subscription.updated",digest,now,tenantId).run();
+  if(Number(inserted.meta?.changes||0)===0){
+    const prior=await db.prepare("SELECT tenant_id,payload_digest,status FROM billing_provider_events WHERE provider=? AND provider_event_id=?").bind(provider,providerEventId).first();
+    if(!prior||prior.tenant_id!==tenantId||prior.payload_digest!==digest){const error=new Error("provider event id conflicts with different content");error.code="event_conflict";throw error;}
+    if(prior.status==="applied")return {applied:true,replayed:true};
+    if(prior.status==="rejected")return {applied:false,replayed:true,reason:"previously_rejected"};
+  }
+  const existing=await db.prepare("SELECT id,status FROM subscriptions WHERE tenant_id=? AND provider=? AND provider_subscription_id=?").bind(tenantId,provider,providerSubscriptionId).first();
+  if(existing&&!TRANSITIONS[existing.status]?.has(status)){
+    await db.prepare("UPDATE billing_provider_events SET status='rejected',rejection_code='invalid_status_transition',processed_at=? WHERE provider=? AND provider_event_id=? AND status='pending'").bind(now,provider,providerEventId).run();
+    return {applied:false,replayed:false,reason:"invalid_status_transition"};
+  }
+  if(existing){
+    const updated=await db.prepare("UPDATE subscriptions SET plan_code=?,status=?,current_period_start=?,current_period_end=?,cancel_at_period_end=?,canceled_at=?,updated_at=? WHERE tenant_id=? AND id=? AND status=?")
+      .bind(planCode,status,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,now,tenantId,existing.id,existing.status).run();
+    if(Number(updated.meta?.changes||0)!==1)throw new Error("subscription changed concurrently");
+  }else{
+    await db.prepare("INSERT INTO subscriptions(id,tenant_id,plan_code,status,provider,provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end,canceled_at,created_at,updated_at) SELECT ?,id,?,?,?,?,?,?,?,?,?,? FROM tenants WHERE id=? AND status='active'")
+      .bind(subscriptionId,planCode,status,provider,providerSubscriptionId,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,now,now,tenantId).run();
+  }
+  await db.prepare("UPDATE tenants SET plan_code=?,updated_at=? WHERE id=? AND status='active'").bind(status==="active"||status==="trialing"?planCode:"free",now,tenantId).run();
+  await db.prepare("UPDATE billing_provider_events SET status='applied',processed_at=? WHERE provider=? AND provider_event_id=? AND status='pending'").bind(now,provider,providerEventId).run();
+  return {applied:true,replayed:false,subscriptionId:existing?.id??subscriptionId};
+}
+
+export async function upsertInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()/1000)){
+  const tenantId=valid(invoice?.tenantId,"tenantId"),provider=valid(invoice.provider,"provider"),providerInvoiceId=valid(invoice.providerInvoiceId,"providerInvoiceId");
+  const currency=safeCurrency(invoice.currency);
+  if(!["draft","open","paid","void","uncollectible"].includes(invoice.status))throw new TypeError("invoice status is invalid");
+  for(const key of ["amountDue","amountPaid"])if(!Number.isSafeInteger(invoice[key])||invoice[key]<0)throw new TypeError(key+" must be a non-negative integer in minor currency units");
+  if(invoice.amountPaid>invoice.amountDue)throw new RangeError("amountPaid cannot exceed amountDue");
+  const id=crypto.randomUUID();
+  const result=await db.prepare("INSERT INTO billing_invoices(id,tenant_id,subscription_id,provider,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at) SELECT ?,?,s.id,?,?,?,?,?,?,?,?,?,?,?,? FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id=t.id AND s.provider=? AND s.provider_subscription_id=? WHERE t.id=? AND t.status='active' ON CONFLICT(provider,provider_invoice_id) DO UPDATE SET status=excluded.status,amount_due=excluded.amount_due,amount_paid=excluded.amount_paid,paid_at=excluded.paid_at")
+    .bind(id,tenantId,provider,providerInvoiceId,invoice.invoiceNumber??null,invoice.status,currency,invoice.amountDue,invoice.amountPaid,invoice.periodStart??null,invoice.periodEnd??null,invoice.issuedAt??null,invoice.paidAt??null,now,provider,invoice.providerSubscriptionId??"",tenantId).run();
+  if(Number(result.meta?.changes||0)!==1)throw new Error("invoice tenant is inactive or missing");
+  return {accepted:true,providerInvoiceId};
+}
+
+export async function handleBillingReadRequest(request,db,identity){
+  if(!identity?.tenantId)return json({error:"unauthorized"},401);
+  if(!(identity.scopes||[]).some(s=>s==="*"||s==="billing:read"))return json({error:"insufficient_scope"},403);
+  const url=new URL(request.url);
+  try{
+    if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
+    if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){
+      const allowed=new Set(["limit","after"]);
+      if([...url.searchParams.keys()].some(k=>!allowed.has(k)))return json({error:"invalid_billing_parameter"},400);
+      const raw=url.searchParams.get("limit");
+      if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
+      return json(await listBillingInvoices(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||""}));
+    }
+    return json({error:"not_found"},404);
+  }catch(error){
+    if(error instanceof TypeError||error instanceof RangeError)return json({error:"invalid_request",detail:error.message},400);
+    return json({error:"billing_unavailable"},503);
+  }
+}
