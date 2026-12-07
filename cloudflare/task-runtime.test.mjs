@@ -2,12 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHttpJsonAdapter, createTaskRuntime, handleTaskExecutionRequest, MAX_RESULT_BYTES } from "./task-runtime.js";
 
-function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null } = {}) {
+function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null, executionAttempts = 0 } = {}) {
   const calls = [];
-  const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson, execution_lease_until: executionLeaseUntil };
+  const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson, execution_lease_until: executionLeaseUntil, execution_attempts: executionAttempts };
   const agent = { id: targetAgentId, tenant_id: "tenant-1", protocol, endpoint, status: agentStatus };
   const db = {
     calls,
+    async batch(statements) {
+      calls.push({ sql: "BATCH", statements });
+      return statements.map(() => ({ meta: { changes: 1 } }));
+    },
     prepare(sql) {
       return { bind(...args) {
         return {
@@ -177,4 +181,35 @@ test("runtime does not steal a non-expired working task lease", async () => {
   assert.deepEqual(result, { status: "ignored", reason: "task_execution_lease_active" });
   assert.equal(executions, 0);
   assert.equal(db.calls.some((call) => call.sql.includes("RETURNING execution_lease_token")), false);
+});
+
+
+test("runtime marks submitted tasks failed and dead-letters when execution attempts are exhausted", async () => {
+  const { db } = runtimeDb({ executionAttempts: 8 });
+  let executions = 0;
+  const runtime = createTaskRuntime({
+    db, adapters: [{ protocol: "http-json", async execute() { executions++; return {}; } }], now: () => 700,
+  });
+  const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+  assert.equal(result.status, "failed");
+  assert.equal(result.error.code, "task_execution_attempts_exhausted");
+  assert.equal(executions, 0);
+  const batch = db.calls.find((call) => call.sql === "BATCH");
+  assert.equal(batch.statements.length, 2);
+  assert.ok(batch.statements[0].sql.includes("status='failed'"));
+  assert.ok(batch.statements[1].sql.includes("status='dead'"));
+});
+
+test("http-json adapter cancels an oversized response stream without buffering it fully", async () => {
+  let canceled = 0;
+  const adapter = createHttpJsonAdapter({
+    fetchImpl: async () => new Response(new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(MAX_RESULT_BYTES + 1)); },
+      cancel() { canceled++; },
+    }), { headers: { "content-type": "application/json" } }),
+  });
+  await assert.rejects(() => adapter.execute({
+    agent: { protocol: "http-json", endpoint: "https://agent.example/run" }, task: {}, taskId: "t1", contextId: "c1",
+  }), (error) => error.code === "agent_result_too_large");
+  assert.equal(canceled, 1);
 });
