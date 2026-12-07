@@ -37,6 +37,7 @@ function dbMock({ insertChanges = 1, prior = null, existingSubscription = null, 
         bind(...args) {
           this.args = args;
           return {
+            sql, args,
             async run() {
               calls.push({ kind: "run", sql, args });
               if (sql.includes("INSERT INTO billing_provider_events")) return { meta: { changes: insertChanges } };
