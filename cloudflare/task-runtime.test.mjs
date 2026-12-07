@@ -1,0 +1,148 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHttpJsonAdapter, createTaskRuntime, handleTaskExecutionRequest, MAX_RESULT_BYTES } from "./task-runtime.js";
+
+function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1 } = {}) {
+  const calls = [];
+  const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson };
+  const agent = { id: targetAgentId, tenant_id: "tenant-1", protocol, endpoint, status: agentStatus };
+  const db = {
+    calls,
+    prepare(sql) {
+      return { bind(...args) {
+        return {
+          async first() {
+            calls.push({ sql, args, method: "first" });
+            if (sql.includes("FROM a2a_tasks")) return task;
+            if (sql.includes("FROM agents")) return agent;
+            return null;
+          },
+          async run() {
+            calls.push({ sql, args, method: "run" });
+            if (sql.includes("SET status='working'")) {
+              if (claimChanges === 1) task.status = "working";
+              return { meta: { changes: claimChanges } };
+            }
+            if (sql.includes("SET status='completed'")) {
+              if (finalChanges === 1) task.status = "completed";
+              return { meta: { changes: finalChanges } };
+            }
+            if (sql.includes("SET status='failed'")) task.status = "failed";
+            if (sql.includes("SET status=?")) task.status = args[0];
+            return { meta: { changes: 1 } };
+          },
+        };
+      } };
+    },
+  };
+  return { db, task, agent };
+}
+
+test("http-json adapter sends a versioned task envelope and accepts a JSON result", async () => {
+  let captured;
+  const adapter = createHttpJsonAdapter({
+    fetchImpl: async (url, init) => {
+      captured = { url: String(url), init };
+      return new Response(JSON.stringify({ result: { answer: 42 } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  const result = await adapter.execute({
+    agent: { protocol: "http-json", endpoint: "https://agent.example/run" },
+    task: { prompt: "hello" }, taskId: "t1", contextId: "c1",
+  });
+  assert.deepEqual(result, { answer: 42 });
+  assert.equal(captured.url, "https://agent.example/run");
+  assert.equal(captured.init.redirect, "manual");
+  assert.deepEqual(JSON.parse(captured.init.body), {
+    protocol: "a2a-hub.task.execute.v1", taskId: "t1", contextId: "c1", task: { prompt: "hello" },
+  });
+});
+
+test("http-json adapter rejects redirects and marks transient HTTP failures retryable", async () => {
+  const redirect = createHttpJsonAdapter({ fetchImpl: async () => new Response(null, { status: 302 }) });
+  await assert.rejects(() => redirect.execute({
+    agent: { protocol: "http-json", endpoint: "https://agent.example/run" }, task: {}, taskId: "t1", contextId: "c1",
+  }), (error) => error.code === "agent_redirect_rejected" && error.retryable !== true);
+  const unavailable = createHttpJsonAdapter({ fetchImpl: async () => new Response("busy", { status: 503 }) });
+  await assert.rejects(() => unavailable.execute({
+    agent: { protocol: "http-json", endpoint: "https://agent.example/run" }, task: {}, taskId: "t1", contextId: "c1",
+  }), (error) => error.code === "agent_http_503" && error.retryable === true);
+});
+
+test("http-json adapter rejects unsafe endpoints and oversized results", async () => {
+  const adapter = createHttpJsonAdapter({ fetchImpl: async () => new Response("{}") });
+  await assert.rejects(() => adapter.execute({
+    agent: { protocol: "http-json", endpoint: "http://agent.example/run" }, task: {}, taskId: "t1", contextId: "c1",
+  }), (error) => error.code === "agent_endpoint_unsafe");
+  const oversized = createHttpJsonAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({ result: "x".repeat(MAX_RESULT_BYTES + 1) }), {
+      headers: { "content-type": "application/json" },
+    }),
+  });
+  await assert.rejects(() => oversized.execute({
+    agent: { protocol: "http-json", endpoint: "https://agent.example/run" }, task: {}, taskId: "t1", contextId: "c1",
+  }), (error) => error.code === "agent_result_too_large");
+});
+
+test("runtime claims a submitted task once and persists completed result", async () => {
+  const { db } = runtimeDb();
+  const runtime = createTaskRuntime({
+    db, adapters: [{ protocol: "http-json", async execute(input) {
+      assert.equal(input.tenantId, "tenant-1");
+      assert.deepEqual(input.task, { input: "hello" });
+      return { output: "done" };
+    } }],
+    now: () => 123,
+  });
+  const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+  assert.deepEqual(result, { status: "completed", result: { output: "done" } });
+  assert.ok(db.calls.some((call) => call.sql.includes("status='working'")));
+  assert.ok(db.calls.some((call) => call.sql.includes("status='completed'")));
+});
+
+test("runtime does not re-execute terminal or already-claimed tasks", async () => {
+  for (const taskStatus of ["completed", "working"]) {
+    const { db } = runtimeDb({ taskStatus });
+    let executions = 0;
+    const runtime = createTaskRuntime({ db, adapters: [{ protocol: "http-json", async execute() { executions++; } }] });
+    const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+    assert.equal(result.status, "ignored");
+    assert.equal(executions, 0);
+  }
+});
+
+test("runtime restores submitted state for retryable Agent failures", async () => {
+  const { db } = runtimeDb();
+  const runtime = createTaskRuntime({
+    db,
+    adapters: [{ protocol: "http-json", async execute() { const error = new Error("busy"); error.code = "agent_busy"; error.retryable = true; throw error; } }],
+    now: () => 456,
+  });
+  await assert.rejects(() => runtime.execute({ tenantId: "tenant-1", taskId: "task-1" }), (error) => error.retryable === true);
+  assert.ok(db.calls.some((call) => call.sql.includes("SET status=?") && call.args[0] === "submitted"));
+});
+
+test("runtime fails unsupported Agent protocols without calling an adapter", async () => {
+  const { db } = runtimeDb({ protocol: "unknown-protocol" });
+  const runtime = createTaskRuntime({ db, adapters: [] });
+  const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+  assert.equal(result.status, "failed");
+  assert.equal(result.error.code, "agent_protocol_unsupported");
+  assert.ok(db.calls.some((call) => call.sql.includes("SET status='failed'")));
+});
+
+test("private handler rejects non-queue requests and tenant/task header mismatches", async () => {
+  const { db } = runtimeDb();
+  const wrongMethod = await handleTaskExecutionRequest(new Request("https://internal.example/execute", {
+    method: "GET", headers: { "x-a2a-internal": "task-queue" },
+  }), { A2A_HUB_DB: db });
+  assert.equal(wrongMethod.status, 404);
+  const mismatch = await handleTaskExecutionRequest(new Request("https://internal.example/execute", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-a2a-internal": "task-queue", "x-a2a-tenant-id": "tenant-1", "x-a2a-task-id": "task-1" },
+    body: JSON.stringify({ tenantId: "other-tenant", taskId: "task-1" }),
+  }), { A2A_HUB_DB: db });
+  assert.equal(mismatch.status, 400);
+});
