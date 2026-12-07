@@ -181,25 +181,45 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
       if (!decoded || decoded.jsonrpc !== "2.0" || decoded.id !== taskId) {
         throw executionError("a2a_response_invalid", "A2A JSON-RPC response id or version does not match");
       }
-      if (decoded.error) {
-        const code = Number(decoded.error.code);
-        const retryable = Number.isFinite(code) && code >= -32099 && code <= -32000;
-        throw executionError("a2a_rpc_" + String(decoded.error.code), "A2A Agent returned a JSON-RPC error", retryable);
+      const hasResult = Object.prototype.hasOwnProperty.call(decoded, "result");
+      const hasError = Object.prototype.hasOwnProperty.call(decoded, "error");
+      if (hasResult === hasError) {
+        throw executionError("a2a_response_invalid", "A2A JSON-RPC response must contain exactly one of result or error");
       }
-      const result = decoded.result?.task || decoded.result?.message || decoded.result;
+      if (hasError) {
+        const rpcError = decoded.error;
+        if (!rpcError || typeof rpcError !== "object" || Array.isArray(rpcError) ||
+            !Number.isInteger(rpcError.code) || typeof rpcError.message !== "string" || !rpcError.message.trim()) {
+          throw executionError("a2a_response_invalid", "A2A JSON-RPC error object is malformed");
+        }
+        // JSON-RPC application errors are protocol-level responses, not transport failures.
+        // Retry only when a future adapter explicitly defines a retryable error contract.
+        throw executionError("a2a_rpc_" + String(rpcError.code), "A2A Agent returned a JSON-RPC error");
+      }
+      const result = decoded.result;
       if (!result || typeof result !== "object" || Array.isArray(result)) {
         throw executionError("a2a_result_invalid", "A2A result must be a Task or Message object");
       }
-      if (result.status && typeof result.status.state === "string") {
-        const state = result.status.state.toLowerCase().replaceAll("_", "-");
+      if (Object.prototype.hasOwnProperty.call(result, "status")) {
+        const state = result.status && typeof result.status.state === "string"
+          ? result.status.state.toLowerCase()
+          : "";
+        const validStates = new Set(["submitted", "working", "input-required", "completed", "canceled", "failed", "rejected", "auth-required"]);
+        if (typeof result.id !== "string" || !result.id.trim() || !validStates.has(state)) {
+          throw executionError("a2a_result_invalid", "A2A Task must include an id and a supported status state");
+        }
         if (state === "completed") return result;
         if (state === "failed" || state === "canceled" || state === "rejected") {
           throw executionError("a2a_remote_task_" + state, "Remote A2A task ended in " + state);
         }
+        if (state === "input-required" || state === "auth-required") {
+          throw executionError("a2a_remote_task_" + state, "Remote A2A task requires " + (state === "input-required" ? "additional input" : "authentication") + "; interactive continuation is not supported");
+        }
         throw executionError("a2a_remote_task_pending", "Remote A2A task is not terminal", true);
       }
-      if (result.role === "agent" && Array.isArray(result.parts)) return result;
-      throw executionError("a2a_result_invalid", "A2A result must contain a Task status or an Agent Message");
+      if (result.role === "agent" && typeof result.messageId === "string" &&
+          result.messageId.trim() && Array.isArray(result.parts)) return result;
+      throw executionError("a2a_result_invalid", "A2A result must be a valid Task or Agent Message");
     },
   };
 }
