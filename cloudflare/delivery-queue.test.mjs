@@ -8,20 +8,31 @@ function deliveryAuditDb(messageStatus = "queued", existingAttempt = null, batch
   return {
     calls,
     prepare(sql) {
-      return { bind(...args) { return {
+      const statement = {
+        sql,
+        args: [],
+        bind(...args) { this.args = args; return this; },
         async first() {
-          calls.push({sql,args});
+          calls.push({sql,args:this.args});
           if (sql.includes("FROM messages")) return {status: messageStatus};
-          if (sql.includes("FROM delivery_attempts")) return existingAttempt || (insertedAttempt ? { status: "started" } : null);
+          if (sql.includes("FROM delivery_attempts")) return existingAttempt || (insertedAttempt ? {status:"started"} : null);
           return null;
         },
-        async run() { calls.push({sql,args}); if (sql.includes("INSERT OR IGNORE INTO delivery_attempts")) insertedAttempt = true; return {meta:{changes:1}}; },
-      }; } };
+        async run() {
+          calls.push({sql,args:this.args});
+          if (sql.includes("INSERT OR IGNORE INTO delivery_attempts")) insertedAttempt = true;
+          return {meta:{changes:1}};
+        },
+      };
+      return statement;
     },
-    async batch(statements) { calls.push({batch:statements.length, statements:statements.map(s=>({sql:s.sql,args:s.args}))}); if (batchError) throw batchError; return statements.map(()=>({meta:{changes:1}})); },
+    async batch(statements) {
+      calls.push({batch:statements.length, statements:statements.map(s=>({sql:s.sql,args:s.args}))});
+      if (batchError) throw batchError;
+      return statements.map(()=>({meta:{changes:1}}));
+    },
   };
 }
-
 function mockDb(rows = [], existingOutbox = { id: "out-1", payload_json: '{"text":"hello"}', status: "pending" }, runChanges = 1) {
   const calls = [];
   return {
