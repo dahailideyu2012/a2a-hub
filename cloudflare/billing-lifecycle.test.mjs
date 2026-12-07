@@ -21,10 +21,10 @@ test("cancellation uses one atomic D1 batch and preserves current status",async(
 });
 
 test("same idempotency key replays; cross-operation reuse conflicts",async()=>{
-  const replay=mock({firstRows:[{subscription_id:"sub-1",event_type:"subscription.cancellation_scheduled"}]});
+  const replay=mock({firstRows:[{subscription_id:"sub-1",event_type:"subscription.cancellation_scheduled",status:"applied"}]});
   assert.deepEqual(await scheduleSubscriptionCancellation(replay,{tenantId:"tenant-1",subscriptionId:"sub-1",idempotencyKey:"cancel-1"}),{scheduled:true,replayed:true});
   assert.equal(replay.calls.length,1);
-  const conflict=mock({firstRows:[{subscription_id:"sub-2",event_type:"subscription.cancellation_scheduled"}]});
+  const conflict=mock({firstRows:[{subscription_id:"sub-2",event_type:"subscription.cancellation_scheduled",status:"applied"}]});
   await assert.rejects(()=>scheduleSubscriptionCancellation(conflict,{tenantId:"tenant-1",subscriptionId:"sub-1",idempotencyKey:"cancel-1"}),e=>e.code==="idempotency_conflict");
 });
 
