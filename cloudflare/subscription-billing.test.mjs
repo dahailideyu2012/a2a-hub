@@ -1,0 +1,54 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {getSubscription,listBillingInvoices,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest} from "./subscription-billing.js";
+function dbMock({firstRows=[],allRows=[],changes=1}={}){
+ const calls=[];
+ return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({sql,args:this.args});return {results:allRows};},async run(){calls.push({sql,args:this.args});return {meta:{changes}};}};}};
+}
+const event={verified:true,provider:"stripe",providerEventId:"evt_123",tenantId:"tenant-1",providerSubscriptionId:"sub_1",type:"subscription.updated",planCode:"pro",status:"active",payloadDigest:"a".repeat(64),currentPeriodStart:100,currentPeriodEnd:200};
+test("subscription snapshot is always tenant scoped and projects entitlement units",async()=>{
+ const db=dbMock({firstRows:[{id:"s1",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"sub1",current_period_start:10,current_period_end:20,cancel_at_period_end:0,canceled_at:null,created_at:1,updated_at:2,included_units:100000}]});
+ const out=await getSubscription(db,"tenant-1");
+ assert.equal(out.includedUnits,100000);
+ assert.match(db.calls[0].sql,/WHERE s\.tenant_id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1"]);
+});
+test("provider events require verified signature and digest before any DB write",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>applyVerifiedSubscriptionEvent(db,{...event,verified:false}),/signature-verified/);
+ assert.equal(db.calls.length,0);
+ await assert.rejects(()=>applyVerifiedSubscriptionEvent(db,{...event,payloadDigest:"bad"}),/SHA-256/);
+ assert.equal(db.calls.length,0);
+});
+test("provider event is idempotent and rejects event-id payload collision",async()=>{
+ const replay=dbMock({changes:0,firstRows:[{tenant_id:"tenant-1",payload_digest:"a".repeat(64),status:"applied"}]});
+ const out=await applyVerifiedSubscriptionEvent(replay,event,150);
+ assert.deepEqual(out,{applied:true,replayed:true});
+ const collision=dbMock({changes:0,firstRows:[{tenant_id:"tenant-2",payload_digest:"b".repeat(64),status:"applied"}]});
+ await assert.rejects(()=>applyVerifiedSubscriptionEvent(collision,event,150),e=>e.code==="event_conflict");
+});
+test("subscription status transitions reject canceled-to-active resurrection",async()=>{
+ const db=dbMock({firstRows:[null,{id:"s1",status:"canceled"}]});
+ const out=await applyVerifiedSubscriptionEvent(db,event,150);
+ assert.deepEqual(out,{applied:false,replayed:false,reason:"invalid_status_transition"});
+ assert.ok(db.calls.some(c=>c.sql.includes("status='rejected'")));
+});
+test("invoice snapshots validate integer minor units and currency",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>upsertInvoiceSnapshot(db,{tenantId:"tenant-1",provider:"stripe",providerInvoiceId:"inv1",currency:"USD",status:"paid",amountDue:100,amountPaid:101}),/cannot exceed/);
+ await assert.rejects(()=>upsertInvoiceSnapshot(db,{tenantId:"tenant-1",provider:"stripe",providerInvoiceId:"inv1",currency:"usd",status:"paid",amountDue:100,amountPaid:50}),/uppercase/);
+ assert.equal(db.calls.length,0);
+});
+test("invoice listing uses tenant predicate and bounded cursor",async()=>{
+ const db=dbMock({allRows:[{id:"i1",provider_invoice_id:"in1",status:"paid",currency:"USD",amount_due:100,amount_paid:100,created_at:1}]});
+ const out=await listBillingInvoices(db,"tenant-1",{limit:10});
+ assert.equal(out.items[0].amountPaid,100);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id>\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","",11]);
+});
+test("billing read endpoints enforce scope before DB",async()=>{
+ const db=dbMock();
+ const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscription"),db,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(response.status,403);
+ assert.equal(db.calls.length,0);
+});
