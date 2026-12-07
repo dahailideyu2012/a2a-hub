@@ -116,7 +116,7 @@ test("API key rotation preserves scopes and expiry while replacing the old key",
  const db = {prepare(sql){return {bind(...args){return {
    async first(){calls.push({kind:"first",sql,args});return current;},
    async run(){calls.push({kind:"run",sql,args});return {meta:{changes:1}};}
- };}};}};
+ };}};}, async batch(statements){const results=[];for(const statement of statements)results.push(await statement.run());return results;}};
  const rotated = await rotateApiKey(db,"tenant-1","old-key",100);
  assert.match(rotated.key,/^a2a_live_/);
  assert.deepEqual(rotated.scopes,["agents:read","tasks:read"]);
@@ -139,7 +139,7 @@ test("API key rotation route requires keys:write and returns replacement secret 
  const db = {prepare(){return {bind(){return {
    async first(){return {id:"k1",label:"Console",scopes_json:'["agents:read"]',expires_at:null};},
    async run(){called=true;return {meta:{changes:1}};}
- };}};}};
+ };}};}, async batch(statements){const results=[];for(const statement of statements)results.push(await statement.run());return results;}};
  const denied = await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1/rotate",{method:"POST"}),db,{tenantId:"tenant-1",scopes:["keys:read"]});
  assert.equal(denied.status,403);
  assert.equal(called,false);
