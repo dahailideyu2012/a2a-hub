@@ -7,6 +7,7 @@ import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, getUsageSummary } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
+import { handleSubscriptionLifecycleRequest } from "./subscription-lifecycle.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -103,6 +104,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/usage" || path === "/v1/usage/events") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/audit/events") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
+    if (path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionLifecycleRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription" || path === "/v1/billing/invoices") return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
     if (path === MCP_PATH) {
       const handler = createMcpHandler({
