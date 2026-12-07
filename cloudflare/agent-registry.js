@@ -195,6 +195,11 @@ export async function handleAgentRequest(request, db, identity) {
       if (!agent || agent.status !== "active") return json({ error: "agent_not_found" }, 404);
       if (agent.protocol !== "a2a") return json({ error: "agent_protocol_not_a2a" }, 409);
       if (!agent.endpoint) return json({ error: "agent_endpoint_unavailable" }, 409);
+      let endpoint;
+      try { endpoint = new URL(agent.endpoint); } catch { return json({ error: "agent_endpoint_unavailable" }, 409); }
+      if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || isNonPublicHostname(endpoint.hostname)) {
+        return json({ error: "agent_endpoint_unsafe" }, 409);
+      }
       const agentCard = toAgentCard(agent);
       if (!agentCard) return json({ error: "agent_card_metadata_incomplete" }, 409);
       return json({ agentCard });
