@@ -122,7 +122,7 @@ test("delivery consumer records a successful attempt and marks the message deliv
   assert.equal(acked, 1);
   assert.equal(db.calls.some(x => x.sql?.includes("INSERT OR IGNORE INTO delivery_attempts")), true);
   assert.equal(db.calls.some(x => x.batch === 2 && x.statements.some(s => s.sql.includes("UPDATE messages SET status='delivered'"))), true);
-  assert.equal(db.calls.some(x => x.batch === 2 && x.statements.some(s => s.sql.includes("UPDATE delivery_attempts SET status='succeeded'"))), true);
+  assert.equal(db.calls.some(x => x.batch === 2 && x.statements.some(s => s.sql.includes("UPDATE delivery_attempts SET status=?") && s.args[0] === "succeeded")), true);
   assert.equal(captured.headers.get("idempotency-key"), "m1");
   assert.equal(captured.headers.get("x-a2a-tenant-id"), "t1");
 });
@@ -135,7 +135,7 @@ test("delivery consumer retries transient handler failures and records retryable
     DELIVERY_HANDLER: { async fetch() { return new Response("busy", { status: 503 }); } },
   });
   assert.equal(retried, 1);
-  assert.equal(db.calls.some(x => x.batch === 1 && x.statements.some(s => s.sql.includes("UPDATE delivery_attempts SET status='retryable_failure'"))), true);
+  assert.equal(db.calls.some(x => x.batch === 1 && x.statements.some(s => s.sql.includes("UPDATE delivery_attempts SET status=?") && s.args[0] === "retryable_failure")), true);
 });
 
 test("delivery consumer does not redeliver messages already terminal in D1", async () => {
