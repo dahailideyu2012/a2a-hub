@@ -163,7 +163,9 @@ export async function handleBillingReadRequest(request,db,identity){
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){
       const allowed=new Set(["limit","after"]);
-      if([...url.searchParams.keys()].some(k=>!allowed.has(k)))return json({error:"invalid_billing_parameter"},400);
+      const keys=[...url.searchParams.keys()];
+      if(keys.some(k=>!allowed.has(k))||keys.some(k=>url.searchParams.getAll(k).length!==1))return json({error:"invalid_billing_parameter"},400);
+      if(url.searchParams.has("after")&&url.searchParams.get("after")==="")return json({error:"invalid_billing_parameter"},400);
       const raw=url.searchParams.get("limit");
       if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
       return json(await listBillingInvoices(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||""}));
