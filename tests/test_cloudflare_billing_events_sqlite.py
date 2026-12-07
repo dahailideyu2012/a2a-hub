@@ -110,3 +110,53 @@ def test_production_event_history_query_keeps_tenant_filter_and_safe_projection(
     )
     assert projection in source
     assert "payload_digest,raw_payload,signature" not in projection
+
+
+
+def insert_invoice(db: sqlite3.Connection, invoice_id: str, tenant_id: str,
+                   provider_invoice_id: str, amount_due: int = 100) -> None:
+    db.execute(
+        "INSERT INTO billing_invoices "
+        "(id,tenant_id,subscription_id,provider,provider_invoice_id,invoice_number,status,currency,"
+        "amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at) "
+        "VALUES(?,?,NULL,?,?,NULL,'open','USD',?,0,NULL,NULL,100,NULL,100)",
+        (invoice_id, tenant_id, "stripe", provider_invoice_id, amount_due),
+    )
+
+
+def test_invoice_history_is_tenant_scoped_and_uses_stable_cursor_pages() -> None:
+    db = make_db()
+    try:
+        insert_invoice(db, "inv-001", "tenant-1", "provider-inv-001")
+        insert_invoice(db, "inv-002", "tenant-1", "provider-inv-002")
+        insert_invoice(db, "inv-003", "tenant-1", "provider-inv-003")
+        insert_invoice(db, "inv-004", "tenant-2", "provider-inv-004")
+
+        sql = (
+            "SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,"
+            "amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at "
+            "FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?"
+        )
+        first = db.execute(sql, ("tenant-1", "", 3)).fetchall()
+        visible = first[:2]
+        assert [row["id"] for row in visible] == ["inv-001", "inv-002"]
+        assert len(first) == 3
+        second = db.execute(sql, ("tenant-1", visible[-1]["id"], 3)).fetchall()
+        assert [row["id"] for row in second] == ["inv-003"]
+        assert all(row["id"] != "inv-004" for row in second)
+        assert "payload_digest" not in visible[0].keys()
+    finally:
+        db.close()
+
+
+def test_production_invoice_history_query_is_tenant_scoped_and_projection_is_allowlisted() -> None:
+    source = (ROOT / "cloudflare" / "subscription-billing.js").read_text(encoding="utf-8")
+    projection = (
+        "SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,"
+        "amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at "
+        "FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?"
+    )
+    assert projection in source
+    route = source.split('if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){', 1)[1]
+    assert "keys.some(k=>url.searchParams.getAll(k).length!==1)" in route
+    assert 'url.searchParams.has("after")&&url.searchParams.get("after")===""' in route
