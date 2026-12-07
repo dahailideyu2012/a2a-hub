@@ -79,3 +79,41 @@ test("task execution Queue consumer routes only the task queue to TASK_HANDLER",
  assert.equal(acked,1);
  assert.equal(new URL(captured.url).pathname,"/v1/internal/tasks/execute");
 });
+
+
+test("edge readiness reports every missing commercial runtime binding without exposing values", async () => {
+  const response = await worker.fetch(new Request("https://edge.example/edge-ready"), {});
+  assert.equal(response.status, 503);
+  const body = await response.json();
+  assert.equal(body.status, "not_ready");
+  assert.deepEqual(body.checks, {
+    d1: false,
+    agentSessions: false,
+    deliveryQueue: false,
+    taskQueue: false,
+    deliveryHandler: false,
+    taskHandler: false,
+  });
+});
+
+test("edge readiness succeeds only when all D1, DO, Queue and handler bindings are present", async () => {
+  const env = {
+    A2A_HUB_DB: { prepare() {}, batch() {} },
+    AGENT_SESSIONS: { idFromName() {}, get() {} },
+    DELIVERY_QUEUE: { send() {} },
+    TASK_QUEUE: { send() {} },
+    DELIVERY_HANDLER: { fetch() {} },
+    TASK_HANDLER: { fetch() {} },
+  };
+  const response = await worker.fetch(new Request("https://edge.example/edge-ready"), env);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.status, "ready");
+  assert.equal(Object.values(body.checks).every(Boolean), true);
+});
+
+test("liveness remains available when readiness dependencies are missing", async () => {
+  const response = await worker.fetch(new Request("https://edge.example/edge-health"), {});
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).status, "ok");
+});

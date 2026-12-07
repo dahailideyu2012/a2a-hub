@@ -54,6 +54,17 @@ function withSecurityHeaders(response, requestUrl) {
   });
 }
 
+function readinessChecks(env) {
+  return {
+    d1: Boolean(env.A2A_HUB_DB && typeof env.A2A_HUB_DB.prepare === "function" && typeof env.A2A_HUB_DB.batch === "function"),
+    agentSessions: Boolean(env.AGENT_SESSIONS && typeof env.AGENT_SESSIONS.idFromName === "function" && typeof env.AGENT_SESSIONS.get === "function"),
+    deliveryQueue: Boolean(env.DELIVERY_QUEUE && typeof env.DELIVERY_QUEUE.send === "function"),
+    taskQueue: Boolean(env.TASK_QUEUE && typeof env.TASK_QUEUE.send === "function"),
+    deliveryHandler: Boolean(env.DELIVERY_HANDLER && typeof env.DELIVERY_HANDLER.fetch === "function"),
+    taskHandler: Boolean(env.TASK_HANDLER && typeof env.TASK_HANDLER.fetch === "function"),
+  };
+}
+
 export default {
   async scheduled(controller, env, ctx) {
     if (!env.A2A_HUB_DB) return;
@@ -72,6 +83,12 @@ export default {
 
     if (incoming.pathname === "/edge-health") {
       return json({ status: "ok", service: "a2a-hub-edge", originConfigured: Boolean(env.HUB_ORIGIN) });
+    }
+
+    if (incoming.pathname === "/edge-ready") {
+      const checks = readinessChecks(env);
+      const ready = Object.values(checks).every(Boolean);
+      return json({ status: ready ? "ready" : "not_ready", service: "a2a-hub-edge", checks }, ready ? 200 : 503);
     }
 
     if (incoming.pathname.startsWith("/v1/") || incoming.pathname === "/mcp") {
