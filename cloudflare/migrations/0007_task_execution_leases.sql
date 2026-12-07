@@ -6,3 +6,6 @@ ALTER TABLE a2a_tasks ADD COLUMN execution_lease_token TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_a2a_tasks_execution_lease
   ON a2a_tasks(status, execution_lease_until);
+
+-- Existing working tasks predate lease fields; make them immediately recoverable.
+UPDATE a2a_tasks SET execution_attempts=1,execution_lease_until=0 WHERE status='working' AND execution_lease_until IS NULL;
