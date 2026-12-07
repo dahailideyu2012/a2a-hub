@@ -8,6 +8,7 @@ import { handleUsageRequest, getUsageSummary } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleBillingLifecycleRequest } from "./billing-lifecycle.js";
+import { handleBillingWebhook } from "./billing-webhook.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -73,6 +74,12 @@ export async function routeApiRequest(request, env) {
   const isApi = path.startsWith(API_PREFIX) || path === MCP_PATH;
   if (!isApi) return null;
   if (!env.A2A_HUB_DB) return json({ error: "database_unavailable" }, 503);
+  // The exact provider webhook path uses timestamped HMAC authentication,
+  // not tenant API-key authentication. No other route bypasses this middleware.
+  if (path === "/v1/billing/webhook") {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, { allow: "POST" });
+    return handleBillingWebhook(request, env.A2A_HUB_DB, env.BILLING_WEBHOOK_SECRET, env.BILLING_PROVIDER_NAME || "generic");
+  }
   const auth = await authenticateRequest(request, env.A2A_HUB_DB);
   if (!auth.ok) return auth.response;
   const identity = auth.identity;
