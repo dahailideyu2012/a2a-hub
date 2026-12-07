@@ -248,7 +248,7 @@ test("A2A JSON-RPC adapter accepts Agent Messages and retries nonterminal remote
   const messageAdapter = createA2AJsonRpcAdapter({
     fetchImpl: async () => new Response(JSON.stringify({
       jsonrpc: "2.0", id: "task-2",
-      result: { role: "agent", parts: [{ kind: "text", text: "done" }] },
+      result: { role: "agent", messageId: "agent-message-2", parts: [{ kind: "text", text: "done" }] },
     }), { headers: { "content-type": "application/json" } }),
   });
   const message = await messageAdapter.execute({
