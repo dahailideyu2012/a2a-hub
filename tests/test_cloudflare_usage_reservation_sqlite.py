@@ -26,7 +26,7 @@ LIMIT = 1000
 def extract_prepared_sql(source: str, marker: str) -> str:
     marker_index = source.index(marker)
     quote_index = source.index('"', marker_index + len("db.prepare("))
-    match = re.match(r'"(?:\\\\.|[^"\\\\])*"', source[quote_index:])
+    match = re.match(r'"(?:\\.|[^"\\])*"', source[quote_index:])
     assert match, f"SQL literal not found after {marker}"
     return json.loads(match.group(0))
 
@@ -36,7 +36,7 @@ def reservation_sql() -> str:
     marker = "const statement = db.prepare("
     marker_index = source.index(marker)
     quote_index = source.index('"', marker_index + len(marker))
-    match = re.match(r'"(?:\\\\.|[^"\\\\])*"', source[quote_index:])
+    match = re.match(r'"(?:\\.|[^"\\])*"', source[quote_index:])
     assert match, "prepareUsageReservation SQL literal was not found"
     return json.loads(match.group(0))
 
@@ -146,7 +146,7 @@ def test_sqlite_serializes_concurrent_requests_for_last_quota_unit() -> None:
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(reserve, (1, 2)))
 
-        db = connect(handle.name)
+        db = connect(db_path)
         try:
             used = db.execute(
                 "SELECT COALESCE(SUM(units),0) FROM usage_events WHERE tenant_id=? AND occurred_at>=?",
