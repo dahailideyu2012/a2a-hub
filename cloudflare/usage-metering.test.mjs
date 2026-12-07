@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, handleUsageRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, existing = null, used = 0, changes = 1 } = {}) {
   const calls = [];
@@ -52,4 +52,20 @@ test("same usage request id with changed units is rejected", async () => {
     () => recordUsage(db, { tenantId: "tenant-1", requestId: "req-1", eventType: "message.accepted", units: 2 }, 1764547200),
     (error) => error.code === "idempotency_conflict"
   );
+});
+
+test("usage reservation accepts task submission events and returns a quota-guarded batch statement", async () => {
+  let selected;
+  const db = { prepare(sql) { return { bind(...args) { return {
+    async first() { selected = { sql, args }; return { plan_code: "free" }; },
+  }; } }; } };
+  const reservation = await prepareUsageReservation(db, {
+    tenantId: "tenant-1", apiKeyId: "key-1", agentId: "agent-1",
+    eventType: "task.submitted", requestId: "task:" + "x".repeat(128), units: 1,
+  }, 1764547200);
+  assert.match(selected.sql, /status='active'/);
+  assert.equal(reservation.limit, PLAN_LIMITS.free);
+  assert.equal(reservation.requestId.length, 133);
+  assert.match(reservation.statement.sql, /SUM\(units\)/);
+  assert.match(reservation.statement.sql, /ON CONFLICT\(tenant_id,request_id\) DO NOTHING/);
 });
