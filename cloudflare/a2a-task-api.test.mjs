@@ -95,3 +95,17 @@ test("task lookup cannot disclose another tenant's colliding task id", async () 
  assert.equal(await getTask(db,"tenant-1","task-1"),null);
  assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
 });
+
+test("task submission is denied when the atomic usage reservation cannot be inserted", async () => {
+ const db=dbMock({task:null});
+ await assert.rejects(
+   ()=>submitTask(db,identity,{contextId:"ctx-1",initiatorAgentId:"agent-1",targetAgentId:"agent-2",idempotencyKey:"over-limit",task:{message:"hello"}},10),
+   error=>error.code==="quota_exceeded"
+ );
+ const batch=db.calls.filter(x=>x.inBatch);
+ assert.equal(batch.length,3);
+ assert.ok(batch[0].sql.startsWith("INSERT INTO usage_events"));
+ assert.ok(batch[1].sql.startsWith("INSERT OR IGNORE INTO a2a_tasks"));
+ assert.ok(batch[1].sql.includes("WHERE EXISTS (SELECT 1 FROM usage_events"));
+ assert.ok(batch[2].sql.startsWith("INSERT INTO task_outbox"));
+});
