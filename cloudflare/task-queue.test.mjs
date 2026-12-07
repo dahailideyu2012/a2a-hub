@@ -51,3 +51,19 @@ test("task execution handler retries transient downstream failures", async () =>
  });
  assert.equal(retry.delaySeconds,8);
 });
+
+test("task queue consumer cancels handler response body before ack", async () => {
+  let canceled = 0;
+  let acked = 0;
+  const message = { body: { taskId: "task-cleanup" }, attempts: 1, ack() { acked++; }, retry() {} };
+  await handleTaskQueue({ messages: [message] }, {
+    TASK_HANDLER: {
+      async fetch() {
+        const body = new ReadableStream({ cancel() { canceled++; } });
+        return new Response(body, { status: 202 });
+      },
+    },
+  });
+  assert.equal(acked, 1);
+  assert.equal(canceled, 1);
+});

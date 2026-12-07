@@ -13,6 +13,8 @@ function mockDb({ agent = { id: "agent-1" }, row = null, rows = [] } = {}) {
         async first() {
           calls.push({ sql, args: this.args });
           if (sql.startsWith("SELECT id FROM agents")) return agent;
+          if (sql.includes("SELECT plan_code FROM tenants")) return { plan_code: "free" };
+          if (sql.includes("FROM usage_events WHERE tenant_id=? AND request_id=?")) return null;
           if (sql.includes("FROM messages WHERE tenant_id=? AND idempotency_key")) return row;
           if (sql.includes("FROM messages WHERE tenant_id=? AND id=?")) return row;
           return null;
@@ -29,7 +31,7 @@ function mockDb({ agent = { id: "agent-1" }, row = null, rows = [] } = {}) {
     },
   };
 }
-const identity = { tenantId: "tenant-1", scopes: ["messages:send", "messages:read"] };
+const identity = { tenantId: "tenant-1", keyId: "key-1", scopes: ["messages:send", "messages:read"] };
 const saved = { id: "msg-1", tenant_id: "tenant-1", conversation_id: "c1", sender_agent_id: "agent-1",
   recipient_agent_id: null, payload_json: '{"text":"hello"}', status: "queued", created_at: 10, updated_at: 10 };
 
@@ -37,7 +39,8 @@ test("message creation verifies tenant-owned active sender and atomically writes
   const db = mockDb({ row: saved });
   const result = await createMessage(db, identity, { conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "req-1", payload: { text: "hello" } }, 10);
   assert.equal(result.message.id, "msg-1");
-  assert.equal(db.calls.filter((x) => x.batch).length, 1);
+  assert.equal(db.calls.find((x) => x.batch).batch, 3);
+  assert.match(db.calls.find((x) => x.inBatch && x.sql?.startsWith("INSERT INTO usage_events")).sql, /SUM\(units\)/);
   assert.equal(db.calls.find((x) => x.sql?.startsWith("SELECT id FROM agents")).args[0], "tenant-1");
 });
 test("message submission rejects inactive or cross-tenant sender before writing", async () => {
@@ -99,4 +102,28 @@ test("message lookup never returns a colliding id owned by another tenant", asyn
   }}; }}; } };
   assert.equal(await getMessage(db, "tenant-1", "msg-1"), null);
   assert.match(calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
+});
+
+test("message acceptance is denied when the atomic usage reservation cannot be inserted", async () => {
+  const db = mockDb({ row: null });
+  await assert.rejects(
+    () => createMessage(db, identity, { conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "over-limit", payload: { text: "hello" } }, 10),
+    (error) => error.code === "quota_exceeded"
+  );
+  const batch = db.calls.filter((entry) => entry.inBatch);
+  assert.equal(batch.length, 3);
+  assert.ok(batch[0].sql.startsWith("INSERT INTO usage_events"));
+  assert.ok(batch[1].sql.startsWith("INSERT OR IGNORE INTO messages"));
+  assert.ok(batch[1].sql.includes("WHERE EXISTS (SELECT 1 FROM usage_events"));
+  assert.ok(batch[2].sql.startsWith("INSERT INTO delivery_outbox"));
+});
+
+test("HTTP message submission returns 429 when the tenant monthly allowance is exhausted", async () => {
+  const db = mockDb({ row: null });
+  const response = await handleMessageRequest(new Request("https://hub/v1/messages", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "over-limit-http", payload: { text: "hello" } }),
+  }), db, identity);
+  assert.equal(response.status, 429);
+  assert.equal((await response.json()).error, "monthly_usage_quota_exceeded");
 });
