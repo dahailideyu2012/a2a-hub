@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, rotateApiKey, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null) {
   const calls = [];
@@ -107,4 +107,46 @@ test("API key listing and revocation enforce their scopes before database access
  const revoke=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1",{method:"DELETE"}),db,{tenantId:"tenant-1",scopes:["keys:read"]});
  assert.equal(revoke.status,403);
  assert.equal(db.calls.length,0);
+});
+
+
+test("API key rotation preserves scopes and expiry while replacing the old key", async () => {
+ const calls = [];
+ const current = {id:"old-key",label:"Automation",scopes_json:'["agents:read","tasks:read"]',expires_at:900};
+ const db = {prepare(sql){return {bind(...args){return {
+   async first(){calls.push({kind:"first",sql,args});return current;},
+   async run(){calls.push({kind:"run",sql,args});return {meta:{changes:1}};}
+ };}};}};
+ const rotated = await rotateApiKey(db,"tenant-1","old-key",100);
+ assert.match(rotated.key,/^a2a_live_/);
+ assert.deepEqual(rotated.scopes,["agents:read","tasks:read"]);
+ assert.equal(rotated.expiresAt,900);
+ assert.match(calls[1].sql,/INSERT INTO api_keys/);
+ assert.match(calls[1].sql,/expires_at IS NULL OR expires_at>\?/);
+ assert.match(calls[2].sql,/UPDATE api_keys SET status='revoked'/);
+ assert.deepEqual(calls[2].args,["tenant-1","old-key","tenant-1",rotated.id]);
+});
+
+test("API key rotation fails closed for expired or malformed keys", async () => {
+ const expired = {prepare(){return {bind(){return {async first(){return {id:"k",label:"x",scopes_json:"[]",expires_at:10};}};}};}};
+ assert.equal(await rotateApiKey(expired,"tenant-1","k",10),null);
+ const malformed = {prepare(){return {bind(){return {async first(){return {id:"k",label:"x",scopes_json:"{}",expires_at:null};}};}};}};
+ assert.equal(await rotateApiKey(malformed,"tenant-1","k",1),null);
+});
+
+test("API key rotation route requires keys:write and returns replacement secret only once", async () => {
+ let called = false;
+ const db = {prepare(){return {bind(){return {
+   async first(){return {id:"k1",label:"Console",scopes_json:'["agents:read"]',expires_at:null};},
+   async run(){called=true;return {meta:{changes:1}};}
+ };}};}};
+ const denied = await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1/rotate",{method:"POST"}),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(denied.status,403);
+ assert.equal(called,false);
+ const allowed = await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1/rotate",{method:"POST"}),db,{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal(allowed.status,201);
+ const body = await allowed.json();
+ assert.match(body.key.key,/^a2a_live_/);
+ assert.deepEqual(body.key.scopes,["agents:read"]);
+ assert.equal(called,true);
 });
