@@ -16,6 +16,7 @@ MIGRATIONS = (
     "0004_task_outbox.sql",
     "0005_api_rate_limits.sql",
     "0006_outbox_lease_fencing.sql",
+    "0007_task_execution_leases.sql",
 )
 
 
