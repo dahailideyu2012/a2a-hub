@@ -199,6 +199,7 @@ test("runtime marks submitted tasks failed and dead-letters when execution attem
   assert.equal(batch.statements.length, 2);
   assert.ok(batch.statements[0].sql.includes("status='failed'"));
   assert.ok(batch.statements[1].sql.includes("status='dead'"));
+  assert.ok(batch.statements[1].sql.includes("EXISTS (SELECT 1 FROM a2a_tasks"));
 });
 
 test("http-json adapter cancels an oversized response stream without buffering it fully", async () => {
