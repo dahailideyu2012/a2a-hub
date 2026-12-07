@@ -85,8 +85,10 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
   };
 }
 
-export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter()], now = () => Math.floor(Date.now() / 1000) }) {
+export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter()], now = () => Math.floor(Date.now() / 1000), leaseSeconds = 120, maxExecutionAttempts = 8 }) {
   if (!db || typeof db.prepare !== "function") throw new TypeError("db is required");
+  if (!Number.isInteger(leaseSeconds) || leaseSeconds < 30 || leaseSeconds > 900) throw new RangeError("leaseSeconds must be between 30 and 900");
+  if (!Number.isInteger(maxExecutionAttempts) || maxExecutionAttempts < 1 || maxExecutionAttempts > 32) throw new RangeError("maxExecutionAttempts must be between 1 and 32");
   const adapterMap = new Map(adapters.map((adapter) => [adapter.protocol, adapter]));
   return {
     async execute({ tenantId, taskId }) {
@@ -95,44 +97,50 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter()], no
         throw executionError("task_identity_invalid", "Tenant and task identity are required");
       }
       const taskRow = await db.prepare(
-        "SELECT id,tenant_id,context_id,target_agent_id,status,task_json FROM a2a_tasks WHERE tenant_id=? AND id=? LIMIT 1"
+        "SELECT id,tenant_id,context_id,target_agent_id,status,task_json,execution_attempts,execution_lease_until FROM a2a_tasks WHERE tenant_id=? AND id=? LIMIT 1"
       ).bind(tenantId, taskId).first();
       if (!taskRow) return { status: "ignored", reason: "task_not_found" };
       if (["completed", "failed", "canceled"].includes(taskRow.status)) {
         return { status: "ignored", reason: "task_terminal" };
       }
-      if (taskRow.status !== "submitted") {
-        return { status: "ignored", reason: "task_already_claimed" };
-      }
-      const agent = taskRow.target_agent_id ? await db.prepare(
-        "SELECT id,tenant_id,protocol,endpoint,status FROM agents WHERE tenant_id=? AND id=? LIMIT 1"
-      ).bind(tenantId, taskRow.target_agent_id).first() : null;
-      if (!agent || agent.status !== "active") {
-        const error = executionError("target_agent_unavailable", "Target Agent is not active", true);
-        await db.prepare("UPDATE a2a_tasks SET status='submitted',updated_at=? WHERE tenant_id=? AND id=? AND status='submitted'")
-          .bind(now(), tenantId, taskId).run();
-        throw error;
-      }
-      const adapter = adapterMap.get(agent.protocol);
-      if (!adapter) {
-        const error = executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
-        await db.prepare("UPDATE a2a_tasks SET status='failed',error_json=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status='submitted'")
-          .bind(JSON.stringify({ code: error.code, message: error.message }), now(), now(), tenantId, taskId).run();
-        return { status: "failed", error: { code: error.code, message: error.message } };
-      }
       const claimedAt = now();
-      const claimed = await db.prepare(
-        "UPDATE a2a_tasks SET status='working',updated_at=? WHERE tenant_id=? AND id=? AND status='submitted'"
-      ).bind(claimedAt, tenantId, taskId).run();
-      if (Number(claimed.meta?.changes || 0) !== 1) return { status: "ignored", reason: "task_claim_race" };
-      let task;
-      try { task = JSON.parse(taskRow.task_json); } catch {
-        const error = executionError("task_payload_invalid", "Stored task payload is invalid");
-        await db.prepare("UPDATE a2a_tasks SET status='failed',error_json=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status='working'")
-          .bind(JSON.stringify({ code: error.code, message: error.message }), now(), now(), tenantId, taskId).run();
-        return { status: "failed", error: { code: error.code, message: error.message } };
+      if (taskRow.status === "working" && Number(taskRow.execution_lease_until || 0) > claimedAt) {
+        return { status: "ignored", reason: "task_execution_lease_active" };
       }
+      if (!["submitted", "working"].includes(taskRow.status)) {
+        return { status: "ignored", reason: "task_state_not_executable" };
+      }
+      const claim = await db.prepare(
+        "UPDATE a2a_tasks SET status='working',execution_attempts=execution_attempts+1,execution_lease_until=?,execution_lease_token=lower(hex(randomblob(16))),updated_at=? WHERE tenant_id=? AND id=? AND execution_attempts<? AND (status='submitted' OR (status='working' AND execution_lease_until<=?)) RETURNING execution_lease_token,execution_attempts"
+      ).bind(claimedAt + leaseSeconds, claimedAt, tenantId, taskId, maxExecutionAttempts, claimedAt).first();
+      if (!claim?.execution_lease_token) return { status: "ignored", reason: "task_claim_race_or_attempt_limit" };
+      const leaseToken = claim.execution_lease_token;
+      const fence = " AND execution_lease_token=?";
+      const failTask = async (error, retryable) => {
+        const failedAt = now();
+        const nextStatus = retryable ? "submitted" : "failed";
+        await db.prepare(
+          "UPDATE a2a_tasks SET status=?,error_json=?,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='working'" + fence
+        ).bind(nextStatus, JSON.stringify({
+          code: error.code || "agent_execution_failed",
+          message: error.message || "Agent execution failed",
+        }), failedAt, retryable ? null : failedAt, tenantId, taskId, leaseToken).run();
+      };
       try {
+        let task;
+        try { task = JSON.parse(taskRow.task_json); } catch {
+          throw executionError("task_payload_invalid", "Stored task payload is invalid");
+        }
+        const agent = taskRow.target_agent_id ? await db.prepare(
+          "SELECT id,tenant_id,protocol,endpoint,status FROM agents WHERE tenant_id=? AND id=? LIMIT 1"
+        ).bind(tenantId, taskRow.target_agent_id).first() : null;
+        if (!agent || agent.status !== "active") {
+          throw executionError("target_agent_unavailable", "Target Agent is not active", true);
+        }
+        const adapter = adapterMap.get(agent.protocol);
+        if (!adapter) {
+          throw executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
+        }
         const result = await adapter.execute({
           agent, task, taskId, contextId: taskRow.context_id, tenantId,
         });
@@ -142,22 +150,14 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter()], no
         }
         const completedAt = now();
         const saved = await db.prepare(
-          "UPDATE a2a_tasks SET status='completed',result_json=?,error_json=NULL,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status='working'"
-        ).bind(encoded, completedAt, completedAt, tenantId, taskId).run();
+          "UPDATE a2a_tasks SET status='completed',result_json=?,error_json=NULL,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='working'" + fence
+        ).bind(encoded, completedAt, completedAt, tenantId, taskId, leaseToken).run();
         return Number(saved.meta?.changes || 0) === 1
           ? { status: "completed", result: result === undefined ? null : result }
-          : { status: "ignored", reason: "task_state_changed" };
+          : { status: "ignored", reason: "task_lease_lost" };
       } catch (error) {
-        const failedAt = now();
-        const retryable = error.retryable === true;
-        const nextStatus = retryable ? "submitted" : "failed";
-        await db.prepare(
-          "UPDATE a2a_tasks SET status=?,error_json=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status='working'"
-        ).bind(nextStatus, JSON.stringify({
-          code: error.code || "agent_execution_failed",
-          message: error.message || "Agent execution failed",
-        }), failedAt, retryable ? null : failedAt, tenantId, taskId).run();
-        if (retryable) throw error;
+        await failTask(error, error.retryable === true);
+        if (error.retryable === true) throw error;
         return { status: "failed", error: { code: error.code || "agent_execution_failed", message: error.message || "Agent execution failed" } };
       }
     },
