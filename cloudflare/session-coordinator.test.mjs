@@ -134,3 +134,17 @@ test("alarm removes expired session, event and dedupe state", async () => {
   assert.equal((await state.storage.get("session:tenant-1:s1")),undefined);
   assert.equal((await state.storage.list({prefix:"event:"})).size,0);
 });
+
+test("closed sessions cannot be revived by heartbeat or reopened as a stream", async () => {
+  const state = stateMock("session:tenant-1:s4");
+  const doObject = new AgentSessionCoordinator(state, {});
+  assert.equal((await doObject.fetch(req("/sessions/s4", "POST", { agentId: "agent-1" }))).status, 201);
+  assert.equal((await doObject.fetch(req("/sessions/s4/close", "POST"))).status, 200);
+  const heartbeat = await doObject.fetch(req("/sessions/s4/heartbeat", "POST"));
+  assert.equal(heartbeat.status, 409);
+  assert.equal((await heartbeat.json()).error, "session_closed");
+  const stream = await doObject.fetch(new Request("https://do.internal/sessions/s4/stream", {
+    headers: { "x-a2a-tenant-id": "tenant-1", "x-a2a-agent-id": "agent-1", upgrade: "websocket" },
+  }));
+  assert.equal(stream.status, 409);
+});

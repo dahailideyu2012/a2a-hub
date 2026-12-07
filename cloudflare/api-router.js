@@ -87,22 +87,30 @@ export async function routeApiRequest(request, env) {
     "x-ratelimit-reset": String(rate.resetAt),
   });
 
-  if (path === "/v1/api-keys" || path.startsWith("/v1/api-keys/")) return handleApiKeyRequest(request, env.A2A_HUB_DB, identity);
-  if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
-  if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
-  if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
-  if (path === "/v1/usage") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
-  if (path === MCP_PATH) {
-    const handler = createMcpHandler({
-      services: {
-        discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
-        sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
-        submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
-        getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
-      },
-    });
-    return handler(request, identity);
-  }
-  if (path.startsWith("/v1/sessions/")) return handleSessionRequest(request, env, identity);
-  return json({ error: "not_found" }, 404);
+  const route = async () => {
+    if (path === "/v1/api-keys" || path.startsWith("/v1/api-keys/")) return handleApiKeyRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/usage") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
+    if (path === MCP_PATH) {
+      const handler = createMcpHandler({
+        services: {
+          discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
+          sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
+          submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
+          getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
+        },
+      });
+      return handler(request, identity);
+    }
+    if (path.startsWith("/v1/sessions/")) return handleSessionRequest(request, env, identity);
+    return json({ error: "not_found" }, 404);
+  };
+  const response = await route();
+  const headers = new Headers(response.headers);
+  headers.set("x-ratelimit-limit", String(rate.limit));
+  headers.set("x-ratelimit-remaining", String(rate.remaining));
+  headers.set("x-ratelimit-reset", String(rate.resetAt));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

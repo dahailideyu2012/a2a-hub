@@ -100,3 +100,19 @@ test("enqueue returns the persisted id on duplicate and rejects payload mismatch
   const conflict = mockDb([], { id: "original-outbox", payload_json: '{"text":"different"}', status: "pending" });
   await assert.rejects(() => enqueueDelivery(conflict, { tenantId: "tenant-1", messageId: "msg-1", payload: { text: "hello" } }, 200), (error) => error.code === "idempotency_conflict");
 });
+
+test("delivery queue consumer cancels handler response body before ack", async () => {
+  let canceled = 0;
+  let acked = 0;
+  const message = { body: { taskId: "task-cleanup" }, attempts: 1, ack() { acked++; }, retry() {} };
+  await handleDeliveryQueue({ messages: [message] }, {
+    DELIVERY_HANDLER: {
+      async fetch() {
+        const body = new ReadableStream({ cancel() { canceled++; } });
+        return new Response(body, { status: 202 });
+      },
+    },
+  });
+  assert.equal(acked, 1);
+  assert.equal(canceled, 1);
+});
