@@ -97,3 +97,49 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+
+test("task lifecycle tools are advertised with read/write/cancel scopes", async () => {
+ const names = TOOL_DEFINITIONS.map((tool) => tool.name);
+ assert.ok(names.includes("tasks.get"));
+ assert.ok(names.includes("tasks.list"));
+ assert.ok(names.includes("tasks.cancel"));
+ assert.equal(TOOL_DEFINITIONS.find((tool) => tool.name === "tasks.get").scope, "tasks:read");
+ assert.equal(TOOL_DEFINITIONS.find((tool) => tool.name === "tasks.list").scope, "tasks:read");
+ assert.equal(TOOL_DEFINITIONS.find((tool) => tool.name === "tasks.cancel").scope, "tasks:cancel");
+});
+
+test("tasks.get and tasks.list pass only authenticated tenant identity to their services", async () => {
+ const calls = [];
+ const handle = createMcpHandler({ services: {
+   getTask: async (auth, args) => { calls.push({name:"get",auth,args}); return {id:args.taskId,status:"completed"}; },
+   listTasks: async (auth, args) => { calls.push({name:"list",auth,args}); return {items:[],nextCursor:null}; },
+ }});
+ const getBody = await (await handle(req({jsonrpc:"2.0",id:40,method:"tools/call",params:{name:"tasks.get",arguments:{taskId:"task-1"}}}),identity)).json();
+ const listBody = await (await handle(req({jsonrpc:"2.0",id:41,method:"tools/call",params:{name:"tasks.list",arguments:{status:"working",limit:20}}}),identity)).json();
+ assert.equal(getBody.result.structuredContent.status,"completed");
+ assert.equal(calls[0].auth.tenantId,"tenant-1");
+ assert.deepEqual(calls[0].args,{taskId:"task-1"});
+ assert.deepEqual(calls[1].args,{status:"working",limit:20});
+});
+
+test("tasks.cancel requires tasks:cancel and never calls service without scope", async () => {
+ let called = false;
+ const handle = createMcpHandler({services:{cancelTask:async()=>{called=true;return true;}}});
+ const denied = await handle(req({jsonrpc:"2.0",id:42,method:"tools/call",params:{name:"tasks.cancel",arguments:{taskId:"task-1"}}}),{tenantId:"tenant-1",scopes:["tasks:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(called,false);
+ const allowed = await handle(req({jsonrpc:"2.0",id:43,method:"tools/call",params:{name:"tasks.cancel",arguments:{taskId:"task-1"}}}),{tenantId:"tenant-1",scopes:["tasks:cancel"]});
+ assert.equal((await allowed.json()).result.structuredContent,true);
+ assert.equal(called,true);
+});
+
+test("tasks.list rejects invalid status and unsafe limits before invoking service", async () => {
+ let called = false;
+ const handle = createMcpHandler({services:{listTasks:async()=>{called=true;return {};}}});
+ for (const [id,args] of [[44,{status:"unknown"}],[45,{limit:101}],[46,{limit:1.5}]]) {
+   const response = await handle(req({jsonrpc:"2.0",id,method:"tools/call",params:{name:"tasks.list",arguments:args}}),identity);
+   assert.equal((await response.json()).error.code,-32602);
+ }
+ assert.equal(called,false);
+});
