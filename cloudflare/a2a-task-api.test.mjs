@@ -32,7 +32,7 @@ test("submission verifies active tenant-owned Agents and atomically creates task
  assert.equal(out.task.id,"task-1");
  assert.equal(db.calls.find(x=>x.batch)?.batch,3);
  assert.match(db.calls.find(x=>x.inBatch && x.sql?.startsWith("INSERT INTO usage_events")).sql,/SUM\(units\)/);
- assert.match(db.calls.find(x=>x.sql?.startsWith("INSERT INTO a2a_tasks")).sql,/ON CONFLICT\(tenant_id,idempotency_key\)/);
+ assert.match(db.calls.find(x=>x.inBatch && x.sql?.startsWith("INSERT OR IGNORE INTO a2a_tasks")).sql,/WHERE EXISTS \\(SELECT 1 FROM usage_events/);
  assert.match(db.calls.find(x=>x.sql?.startsWith("INSERT INTO task_outbox")).sql,/SELECT .* FROM a2a_tasks/);
 });
 test("submission rejects inactive initiator before any insert", async () => {
