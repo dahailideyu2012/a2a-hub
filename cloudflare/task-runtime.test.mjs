@@ -15,6 +15,7 @@ function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAge
     prepare(sql) {
       return { bind(...args) {
         return {
+          sql, args,
           async first() {
             calls.push({ sql, args, method: "first" });
             if (sql.includes("RETURNING execution_lease_token")) return { execution_lease_token: "test-lease-token", execution_attempts: 1 };
