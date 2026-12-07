@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {getSubscription,listBillingInvoices,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest} from "./subscription-billing.js";
-function dbMock({firstRows=[],allRows=[],changes=1}={}){
+function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
- return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({sql,args:this.args});return {results:allRows};},async run(){calls.push({sql,args:this.args});return {meta:{changes}};}};}};
+ return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
+  async batch(statements){calls.push(...statements.map(s=>({kind:"batch",sql:s.sql,args:s.args})));return batchResults;}};
 }
 const event={verified:true,provider:"stripe",providerEventId:"evt_123",tenantId:"tenant-1",providerSubscriptionId:"sub_1",type:"subscription.updated",planCode:"pro",status:"active",payloadDigest:"a".repeat(64),currentPeriodStart:100,currentPeriodEnd:200};
 test("subscription snapshot is always tenant scoped and projects entitlement units",async()=>{
