@@ -144,7 +144,8 @@ export async function handleBillingReadRequest(request,db,identity){
   const url=new URL(request.url);
   try{
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
-    if(request.method==="GET"&&url.pathname==="/v1/billing/events"){\n      const allowed=new Set(["limit","after","status","type"]);\n      if([...url.searchParams.keys()].some(k=>!allowed.has(k)))return json({error:"invalid_billing_parameter"},400);\n      const raw=url.searchParams.get("limit");\n      if(raw!==null&&!/^\\d+$/.test(raw))return json({error:"invalid_limit"},400);\n      return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));\n    }\n    if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){
+    if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
+      const allowed=new Set(["limit","after","status","type"]);\n      if([...url.searchParams.keys()].some(k=>!allowed.has(k)))return json({error:"invalid_billing_parameter"},400);\n      const raw=url.searchParams.get("limit");\n      if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);\n      return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));\n    }\n    if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){
       const allowed=new Set(["limit","after"]);
       if([...url.searchParams.keys()].some(k=>!allowed.has(k)))return json({error:"invalid_billing_parameter"},400);
       const raw=url.searchParams.get("limit");
