@@ -4,7 +4,7 @@ import {scheduleSubscriptionCancellation,listSubscriptionLifecycleEvents,handleB
 
 function mock({firstRows=[],allRows=[],batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
   const calls=[];
-  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};}};},
+  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes:1}};}};},
     async batch(statements){calls.push(...statements.map(s=>({kind:"batch",sql:s.sql,args:s.args})));return batchResults;},
     async run(sql,args=[]){calls.push({kind:"run",sql,args});return {meta:{changes:1}};}};
 }
