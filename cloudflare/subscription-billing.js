@@ -41,32 +41,60 @@ export async function applyVerifiedSubscriptionEvent(db,event,now=Math.floor(Dat
   if(!Number.isSafeInteger(now)||now<0)throw new TypeError("timestamp is invalid");
   const periodStart=event.currentPeriodStart??null,periodEnd=event.currentPeriodEnd??null;
   if(periodStart!==null&&(!Number.isSafeInteger(periodStart)||periodStart<0))throw new TypeError("period start is invalid");
-  if(periodEnd!==null&&(!Number.isSafeInteger(periodEnd)||periodEnd<= (periodStart??0)))throw new TypeError("period end is invalid");
+  if(periodEnd!==null&&(!Number.isSafeInteger(periodEnd)||periodEnd<=(periodStart??0)))throw new TypeError("period end is invalid");
   const digest=event.payloadDigest;
   if(typeof digest!=="string"||!/^[a-f0-9]{64}$/.test(digest))throw new TypeError("payload digest must be SHA-256 hex");
-  const eventId=crypto.randomUUID(),subscriptionId=crypto.randomUUID();
-  const inserted=await db.prepare("INSERT INTO billing_provider_events(id,provider,provider_event_id,tenant_id,event_type,payload_digest,status,received_at) SELECT ?,?,?,?,?,?,'pending',? FROM tenants WHERE id=? AND status='active' ON CONFLICT(provider,provider_event_id) DO NOTHING").bind(eventId,provider,providerEventId,tenantId,event.type||"subscription.updated",digest,now,tenantId).run();
-  if(Number(inserted.meta?.changes||0)===0){
-    const prior=await db.prepare("SELECT tenant_id,payload_digest,status FROM billing_provider_events WHERE provider=? AND provider_event_id=?").bind(provider,providerEventId).first();
+
+  const readPrior=()=>db.prepare("SELECT tenant_id,payload_digest,status FROM billing_provider_events WHERE provider=? AND provider_event_id=? LIMIT 1").bind(provider,providerEventId).first();
+  const resolvePrior=(prior)=>{
     if(!prior||prior.tenant_id!==tenantId||prior.payload_digest!==digest){const error=new Error("provider event id conflicts with different content");error.code="event_conflict";throw error;}
     if(prior.status==="applied")return {applied:true,replayed:true};
     if(prior.status==="rejected")return {applied:false,replayed:true,reason:"previously_rejected"};
+    const error=new Error("provider event is already processing");error.code="event_processing";throw error;
+  };
+  const prior=await readPrior();
+  if(prior)return resolvePrior(prior);
+
+  const existing=await db.prepare("SELECT id,status FROM subscriptions WHERE tenant_id=? AND provider=? AND provider_subscription_id=? LIMIT 1").bind(tenantId,provider,providerSubscriptionId).first();
+  if(existing&&!TRANSITIONS[existing.status]?.has(status))return {applied:false,replayed:false,reason:"invalid_status_transition"};
+
+  const eventId=crypto.randomUUID(),subscriptionId=crypto.randomUUID();
+  const eventType=typeof event.type==="string"&&event.type.length>0&&event.type.length<=128?event.type:"subscription.updated";
+  const insertEvent=db.prepare("INSERT INTO billing_provider_events(id,provider,provider_event_id,tenant_id,event_type,payload_digest,status,received_at) SELECT ?,?,?,?,?,?,'pending',? FROM tenants WHERE id=? AND status='active' ON CONFLICT(provider,provider_event_id) DO NOTHING")
+    .bind(eventId,provider,providerEventId,tenantId,eventType,digest,now,tenantId);
+  const applySubscription=existing
+    ? db.prepare("UPDATE subscriptions SET plan_code=?,status=?,current_period_start=?,current_period_end=?,cancel_at_period_end=?,canceled_at=?,updated_at=? WHERE tenant_id=? AND id=? AND status=? AND changes()=1 AND EXISTS (SELECT 1 FROM tenants WHERE id=? AND status='active')")
+      .bind(planCode,status,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,now,tenantId,existing.id,existing.status,tenantId)
+    : db.prepare("INSERT INTO subscriptions(id,tenant_id,plan_code,status,provider,provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end,canceled_at,created_at,updated_at) SELECT ?,id,?,?,?,?,?,?,?,?,?,? FROM tenants WHERE id=? AND status='active' AND changes()=1")
+      .bind(subscriptionId,planCode,status,provider,providerSubscriptionId,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,now,now,tenantId);
+  const updateTenant=db.prepare("UPDATE tenants SET plan_code=?,updated_at=? WHERE id=? AND status='active' AND changes()=1")
+    .bind(status==="active"||status==="trialing"?planCode:"free",now,tenantId);
+  const markApplied=db.prepare("UPDATE billing_provider_events SET status='applied',processed_at=? WHERE provider=? AND provider_event_id=? AND tenant_id=? AND status='pending' AND changes()=1")
+    .bind(now,provider,providerEventId,tenantId);
+
+  let results;
+  try{
+    results=await db.batch([insertEvent,applySubscription,updateTenant,markApplied]);
+  }catch(error){
+    const raced=await readPrior();
+    if(raced)return resolvePrior(raced);
+    throw error;
   }
-  const existing=await db.prepare("SELECT id,status FROM subscriptions WHERE tenant_id=? AND provider=? AND provider_subscription_id=?").bind(tenantId,provider,providerSubscriptionId).first();
-  if(existing&&!TRANSITIONS[existing.status]?.has(status)){
-    await db.prepare("UPDATE billing_provider_events SET status='rejected',rejection_code='invalid_status_transition',processed_at=? WHERE provider=? AND provider_event_id=? AND status='pending'").bind(now,provider,providerEventId).run();
-    return {applied:false,replayed:false,reason:"invalid_status_transition"};
+  const inserted=Number(results?.[0]?.meta?.changes||0);
+  const subscriptionChanges=Number(results?.[1]?.meta?.changes||0);
+  const tenantChanges=Number(results?.[2]?.meta?.changes||0);
+  const applied=Number(results?.[3]?.meta?.changes||0);
+  if(inserted===0){
+    const raced=await readPrior();
+    if(raced)return resolvePrior(raced);
+    const error=new Error("tenant is inactive or provider event was not persisted");error.code="tenant_inactive";throw error;
   }
-  if(existing){
-    const updated=await db.prepare("UPDATE subscriptions SET plan_code=?,status=?,current_period_start=?,current_period_end=?,cancel_at_period_end=?,canceled_at=?,updated_at=? WHERE tenant_id=? AND id=? AND status=?")
-      .bind(planCode,status,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,now,tenantId,existing.id,existing.status).run();
-    if(Number(updated.meta?.changes||0)!==1)throw new Error("subscription changed concurrently");
-  }else{
-    await db.prepare("INSERT INTO subscriptions(id,tenant_id,plan_code,status,provider,provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end,canceled_at,created_at,updated_at) SELECT ?,id,?,?,?,?,?,?,?,?,?,? FROM tenants WHERE id=? AND status='active'")
-      .bind(subscriptionId,planCode,status,provider,providerSubscriptionId,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,now,now,tenantId).run();
+  if(subscriptionChanges!==1){
+    await db.prepare("UPDATE billing_provider_events SET status='rejected',rejection_code='subscription_state_changed',processed_at=? WHERE provider=? AND provider_event_id=? AND tenant_id=? AND status='pending'")
+      .bind(now,provider,providerEventId,tenantId).run();
+    return {applied:false,replayed:false,reason:"subscription_changed_concurrently"};
   }
-  await db.prepare("UPDATE tenants SET plan_code=?,updated_at=? WHERE id=? AND status='active'").bind(status==="active"||status==="trialing"?planCode:"free",now,tenantId).run();
-  await db.prepare("UPDATE billing_provider_events SET status='applied',processed_at=? WHERE provider=? AND provider_event_id=? AND status='pending'").bind(now,provider,providerEventId).run();
+  if(tenantChanges!==1||applied!==1)throw new Error("billing event batch did not complete all fenced writes");
   return {applied:true,replayed:false,subscriptionId:existing?.id??subscriptionId};
 }
 
@@ -77,9 +105,13 @@ export async function upsertInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()
   for(const key of ["amountDue","amountPaid"])if(!Number.isSafeInteger(invoice[key])||invoice[key]<0)throw new TypeError(key+" must be a non-negative integer in minor currency units");
   if(invoice.amountPaid>invoice.amountDue)throw new RangeError("amountPaid cannot exceed amountDue");
   const id=crypto.randomUUID();
-  const result=await db.prepare("INSERT INTO billing_invoices(id,tenant_id,subscription_id,provider,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at) SELECT ?,?,s.id,?,?,?,?,?,?,?,?,?,?,?,? FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id=t.id AND s.provider=? AND s.provider_subscription_id=? WHERE t.id=? AND t.status='active' ON CONFLICT(provider,provider_invoice_id) DO UPDATE SET status=excluded.status,amount_due=excluded.amount_due,amount_paid=excluded.amount_paid,paid_at=excluded.paid_at")
+  const result=await db.prepare("INSERT INTO billing_invoices(id,tenant_id,subscription_id,provider,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at) SELECT ?,?,s.id,?,?,?,?,?,?,?,?,?,?,?,? FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id=t.id AND s.provider=? AND s.provider_subscription_id=? WHERE t.id=? AND t.status='active' ON CONFLICT(provider,provider_invoice_id) DO UPDATE SET status=excluded.status,amount_due=excluded.amount_due,amount_paid=excluded.amount_paid,paid_at=excluded.paid_at WHERE billing_invoices.tenant_id=excluded.tenant_id")
     .bind(id,tenantId,provider,providerInvoiceId,invoice.invoiceNumber??null,invoice.status,currency,invoice.amountDue,invoice.amountPaid,invoice.periodStart??null,invoice.periodEnd??null,invoice.issuedAt??null,invoice.paidAt??null,now,provider,invoice.providerSubscriptionId??"",tenantId).run();
-  if(Number(result.meta?.changes||0)!==1)throw new Error("invoice tenant is inactive or missing");
+  if(Number(result.meta?.changes||0)!==1){
+    const prior=await db.prepare("SELECT tenant_id FROM billing_invoices WHERE provider=? AND provider_invoice_id=?").bind(provider,providerInvoiceId).first();
+    if(prior&&prior.tenant_id!==tenantId){const error=new Error("provider invoice id is already bound to another tenant");error.code="invoice_conflict";throw error;}
+    throw new Error("invoice tenant is inactive or missing");
+  }
   return {accepted:true,providerInvoiceId};
 }
 
@@ -99,6 +131,7 @@ export async function handleBillingReadRequest(request,db,identity){
     return json({error:"not_found"},404);
   }catch(error){
     if(error instanceof TypeError||error instanceof RangeError)return json({error:"invalid_request",detail:error.message},400);
+    if(error.code==="invoice_conflict")return json({error:"invoice_conflict"},409);
     return json({error:"billing_unavailable"},503);
   }
 }
