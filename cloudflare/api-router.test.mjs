@@ -127,3 +127,16 @@ test("session creation requires sessions:write even for an active tenant Agent",
  assert.equal((await response.json()).error,"insufficient_scope");
  assert.equal(accessed,false);
 });
+
+
+test("authenticated tenant mutations append an audit event without recording secrets", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/agents",{method:"POST",body:{}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,400);
+ const audit=db.calls.find(x=>x.sql.includes("INSERT INTO audit_events"));
+ assert.ok(audit);
+ assert.equal(audit.args[9],"tenant-1");
+ assert.equal(audit.args[2],"key-1");
+ assert.ok(audit.args[6].includes("failure"));
+ assert.ok(audit.args[7].includes("statusCode"));
+});

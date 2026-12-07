@@ -4,6 +4,7 @@ import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.j
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, getUsageSummary } from "./usage-metering.js";
+import { handleAuditRequest, writeAuditEvent } from "./audit-log.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -93,6 +94,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/usage") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/audit-logs") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
     if (path === MCP_PATH) {
       const handler = createMcpHandler({
         services: {
@@ -114,6 +116,24 @@ export async function routeApiRequest(request, env) {
     // Convert unexpected downstream failures into a controlled API response;
     // the rate-limit budget must remain observable on every routed response.
     response = json({ error: "api_service_unavailable" }, 503);
+  }
+  const mutating = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method) &&
+    path.startsWith("/v1/") && !path.endsWith("/poll");
+  if (mutating) {
+    const resourceType = path.split("/")[2] || "api";
+    try {
+      await writeAuditEvent(env.A2A_HUB_DB, {
+        tenantId: identity.tenantId,
+        actorType: "api_key",
+        actorId: identity.keyId ?? null,
+        action: "api." + resourceType + "." + request.method.toLowerCase(),
+        resourceType,
+        outcome: response.ok ? "success" : response.status === 403 ? "denied" : "failure",
+        metadata: { method: request.method, statusCode: response.status },
+      });
+    } catch {
+      response = json({ error: "audit_log_unavailable", operationResult: "may_have_succeeded" }, 503);
+    }
   }
   const headers = new Headers(response.headers);
   headers.set("x-ratelimit-limit", String(rate.limit));
