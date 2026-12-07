@@ -71,9 +71,10 @@ def bind_values(request_id: str, event_id: str) -> tuple:
 
 
 def test_sqlite_enforces_exact_quota_boundary() -> None:
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:
-        initialize(handle.name)
-        db = connect(handle.name)
+    with tempfile.TemporaryDirectory() as directory:
+        db_path = str(Path(directory) / "quota.sqlite")
+        initialize(db_path)
+        db = connect(db_path)
         try:
             accepted = db.execute(SQL, bind_values("request-at-limit", "usage-at-limit")).rowcount
             denied = db.execute(SQL, bind_values("request-over-limit", "usage-over-limit")).rowcount
@@ -89,12 +90,13 @@ def test_sqlite_enforces_exact_quota_boundary() -> None:
 
 
 def test_sqlite_serializes_concurrent_requests_for_last_quota_unit() -> None:
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:
-        initialize(handle.name)
+    with tempfile.TemporaryDirectory() as directory:
+        db_path = str(Path(directory) / "quota.sqlite")
+        initialize(db_path)
         barrier = threading.Barrier(2)
 
         def reserve(index: int) -> int:
-            db = connect(handle.name)
+            db = connect(db_path)
             try:
                 barrier.wait(timeout=5)
                 db.execute("BEGIN IMMEDIATE")
