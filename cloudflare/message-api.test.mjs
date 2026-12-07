@@ -103,3 +103,17 @@ test("message lookup never returns a colliding id owned by another tenant", asyn
   assert.equal(await getMessage(db, "tenant-1", "msg-1"), null);
   assert.match(calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
 });
+
+test("message acceptance is denied when the atomic usage reservation cannot be inserted", async () => {
+  const db = mockDb({ row: null });
+  await assert.rejects(
+    () => createMessage(db, identity, { conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "over-limit", payload: { text: "hello" } }, 10),
+    (error) => error.code === "quota_exceeded"
+  );
+  const batch = db.calls.filter((entry) => entry.inBatch);
+  assert.equal(batch.length, 3);
+  assert.ok(batch[0].sql.startsWith("INSERT INTO usage_events"));
+  assert.ok(batch[1].sql.startsWith("INSERT OR IGNORE INTO messages"));
+  assert.ok(batch[1].sql.includes("WHERE EXISTS (SELECT 1 FROM usage_events"));
+  assert.ok(batch[2].sql.startsWith("INSERT INTO delivery_outbox"));
+});
