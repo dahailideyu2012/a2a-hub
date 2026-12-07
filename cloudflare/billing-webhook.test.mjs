@@ -23,7 +23,7 @@ async function requestFor(event = SUB_EVENT, timestamp = NOW, secret = SECRET) {
   const signature = await sign(secret, timestamp, body);
   return new Request("https://hub.example/v1/billing/webhook", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-a2a-signature": \`t=\${timestamp},v1=\${signature}\` },
+    headers: { "content-type": "application/json", "x-a2a-signature": `t=${timestamp},v1=${signature}` },
     body,
   });
 }
