@@ -154,14 +154,15 @@ export class A2AHubClient {
     requiredString(method, "method", 128);
     let response;
     try {
+      const mcpHeaders = new Headers({
+        authorization: "Bearer " + this.apiKey,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": protocolVersion,
+      });
       response = await this.fetchImpl(new URL("/mcp", this.baseUrl), {
         method: "POST",
-        headers: {
-          authorization: "Bearer " + this.apiKey,
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          "MCP-Protocol-Version": protocolVersion,
-        },
+        headers: mcpHeaders,
         body: JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
         redirect: "manual",
       });
