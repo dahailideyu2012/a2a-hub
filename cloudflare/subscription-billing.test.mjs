@@ -44,7 +44,7 @@ test("invoice listing uses tenant predicate and bounded cursor",async()=>{
  const db=dbMock({allRows:[{id:"i1",provider_invoice_id:"in1",status:"paid",currency:"USD",amount_due:100,amount_paid:100,created_at:1}]});
  const out=await listBillingInvoices(db,"tenant-1",{limit:10});
  assert.equal(out.items[0].amountPaid,100);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id>\?/);
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id>?"));
  assert.deepEqual(db.calls[0].args,["tenant-1","",11]);
 });
 test("billing read endpoints enforce scope before DB",async()=>{
