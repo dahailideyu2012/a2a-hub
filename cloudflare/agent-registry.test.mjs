@@ -184,3 +184,12 @@ test("Agent Card refuses to invent version, modalities or capabilities", async (
   assert.equal(response.status, 409);
   assert.equal((await response.json()).error, "agent_card_metadata_incomplete");
 });
+
+test("Agent Card revalidates persisted endpoints before publishing", async () => {
+  const db = mockDb({ row: { ...dbRow, endpoint: "http://agent.example/a2a" } });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/card"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "agent_endpoint_unsafe");
+});
