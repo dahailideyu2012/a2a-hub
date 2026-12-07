@@ -21,7 +21,7 @@ function mockDb({ row = null, rows = [], changes = 1 } = {}) {
 const dbRow = {
   id: "agent-1", tenant_id: "tenant-1", external_id: "workbuddy",
   display_name: "WorkBuddy", protocol: "a2a", endpoint: "https://agent.example/a2a",
-  status: "active", capabilities_json: '{"messages":true,"skills":["code-review"]}',
+  status: "active", capabilities_json: '{"messages":true,"skills":["code-review"],"agentVersion":"1.2.3","protocolVersion":"0.3.0","description":"Code review agent","defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],"streaming":false,"pushNotifications":false,"stateTransitionHistory":false}',
   created_at: 1, updated_at: 2,
 };
 
@@ -122,4 +122,74 @@ test("re-registering a disabled Agent cannot reactivate it", async () => {
   const agent = await registerAgent(db, "tenant-1", { externalId: "workbuddy", name: "WorkBuddy", protocol: "a2a" }, 20);
   assert.equal(agent.status, "disabled");
   assert.match(db.calls[0].sql, /CASE WHEN agents\.status='disabled' THEN 'disabled'/);
+});
+
+test("capability discovery filters protocol and validates tenant cursor", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const result = await discoverAgents(db, "tenant-1", "code-review", { protocol: "a2a", limit: 10, after: "agent-0" });
+  assert.equal(result.items.length, 1);
+  assert.match(db.calls[0].sql, /AND \(\?='' OR protocol=\?\) AND id>\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "a2a", "a2a", "agent-0", 11]);
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { after: "../other" }), /cursor is invalid/);
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { protocol: "bad protocol" }), /protocol is invalid/);
+});
+
+test("HTTP discovery accepts bounded filters and rejects unknown parameters", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&protocol=a2a&limit=10&after=agent-0"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).items.length, 1);
+  const invalid = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&tenantId=tenant-2"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(invalid.status, 400);
+});
+
+test("A2A Agent Card is synthesized only for active tenant-owned A2A Agents", async () => {
+  const db = mockDb({ row: dbRow });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/card"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(response.status, 200);
+  const card = (await response.json()).agentCard;
+  assert.equal(card.name, "WorkBuddy");
+  assert.equal(card.url, "https://agent.example/a2a");
+  assert.equal(card.protocolVersion, "0.3.0");
+  assert.equal(card.skills[0].id, "code-review");
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
+  assert.equal(db.calls[0].args[0], "tenant-1");
+});
+
+test("Agent Card requires read scope before database access and rejects non-A2A records", async () => {
+  const db = mockDb({ row: dbRow });
+  const denied = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/card"), db, {
+    tenantId: "tenant-1", scopes: [],
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(db.calls.length, 0);
+  const nonA2a = mockDb({ row: { ...dbRow, protocol: "http" } });
+  const rejected = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/card"), nonA2a, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(rejected.status, 409);
+});
+
+test("Agent Card refuses to invent version, modalities or capabilities", async () => {
+  const db = mockDb({ row: { ...dbRow, capabilities_json: '{"skills":["code-review"]}' } });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/card"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "agent_card_metadata_incomplete");
+});
+
+test("Agent Card revalidates persisted endpoints before publishing", async () => {
+  const db = mockDb({ row: { ...dbRow, endpoint: "http://agent.example/a2a" } });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/card"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).error, "agent_endpoint_unsafe");
 });
