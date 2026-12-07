@@ -102,32 +102,36 @@ export async function discoverAgents(db, tenantId, capability, options = {}) {
 }
 
 function toAgentCard(agent) {
-  const rawSkills = Array.isArray(agent.capabilities?.skills) ? agent.capabilities.skills : [];
+  const metadata = agent.capabilities || {};
+  const rawSkills = Array.isArray(metadata.skills) ? metadata.skills : [];
   const skills = rawSkills.filter((value) => typeof value === "string" && value.trim()).map((value) => ({
     id: value,
     name: value,
     description: "Registered capability: " + value,
     tags: [],
   }));
+  const validModes = (modes) => Array.isArray(modes) && modes.length > 0 &&
+    modes.length <= 32 && modes.every((mode) => typeof mode === "string" && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(mode));
+  if (typeof metadata.agentVersion !== "string" || !metadata.agentVersion.trim() || metadata.agentVersion.length > 64 ||
+    typeof metadata.protocolVersion !== "string" || !/^0\.3(?:\.\d+)?$/.test(metadata.protocolVersion) ||
+    typeof metadata.description !== "string" || !metadata.description.trim() || metadata.description.length > 512 ||
+    !validModes(metadata.defaultInputModes) || !validModes(metadata.defaultOutputModes) || skills.length === 0) {
+    return null;
+  }
   return {
     name: agent.name,
-    description: "Agent registered in A2A Hub",
+    description: metadata.description,
     url: agent.endpoint,
-    version: "1.0.0",
-    protocolVersion: "0.3.0",
+    version: metadata.agentVersion,
+    protocolVersion: metadata.protocolVersion,
     capabilities: {
-      streaming: agent.capabilities?.streaming === true,
-      pushNotifications: agent.capabilities?.pushNotifications === true,
-      stateTransitionHistory: true,
+      streaming: metadata.streaming === true,
+      pushNotifications: metadata.pushNotifications === true,
+      stateTransitionHistory: metadata.stateTransitionHistory === true,
     },
-    defaultInputModes: ["text/plain", "application/json"],
-    defaultOutputModes: ["text/plain", "application/json"],
-    skills: skills.length ? skills : [{
-      id: agent.externalId,
-      name: agent.name,
-      description: "Default registered Agent capability",
-      tags: [],
-    }],
+    defaultInputModes: metadata.defaultInputModes,
+    defaultOutputModes: metadata.defaultOutputModes,
+    skills,
   };
 }
 
@@ -191,7 +195,9 @@ export async function handleAgentRequest(request, db, identity) {
       if (!agent || agent.status !== "active") return json({ error: "agent_not_found" }, 404);
       if (agent.protocol !== "a2a") return json({ error: "agent_protocol_not_a2a" }, 409);
       if (!agent.endpoint) return json({ error: "agent_endpoint_unavailable" }, 409);
-      return json({ agentCard: toAgentCard(agent) });
+      const agentCard = toAgentCard(agent);
+      if (!agentCard) return json({ error: "agent_card_metadata_incomplete" }, 409);
+      return json({ agentCard });
     }
     if (match && !match[2] && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
