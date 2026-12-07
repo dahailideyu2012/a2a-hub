@@ -60,14 +60,16 @@ export async function rotateApiKey(db, tenantId, keyId, now = Math.floor(Date.no
   const keyHash = await hashApiKey(rawKey);
   const newKeyId = crypto.randomUUID();
   const normalizedScopes = [...new Set(scopes)].sort();
-  const inserted = await db.prepare(
-    "INSERT INTO api_keys(id,tenant_id,label,key_prefix,key_hash,scopes_json,status,created_at,expires_at) SELECT ?,tenant_id,?,?,?,?,'active',?,expires_at FROM api_keys WHERE tenant_id=? AND id=? AND status='active' AND (expires_at IS NULL OR expires_at>?)"
-  ).bind(newKeyId, current.label, rawKey.slice(0, 16), keyHash, JSON.stringify(normalizedScopes), now, tenantId, keyId, now).run();
-  if (Number(inserted.meta?.changes || 0) !== 1) return null;
-  const revoked = await db.prepare(
-    "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active' AND EXISTS (SELECT 1 FROM api_keys WHERE tenant_id=? AND id=? AND status='active')"
-  ).bind(tenantId, keyId, tenantId, newKeyId).run();
-  if (Number(revoked.meta?.changes || 0) !== 1) return null;
+  const results = await db.batch([
+    db.prepare(
+      "INSERT INTO api_keys(id,tenant_id,label,key_prefix,key_hash,scopes_json,status,created_at,expires_at) SELECT ?,tenant_id,?,?,?,?,'active',?,expires_at FROM api_keys WHERE tenant_id=? AND id=? AND status='active' AND (expires_at IS NULL OR expires_at>?)"
+    ).bind(newKeyId, current.label, rawKey.slice(0, 16), keyHash, JSON.stringify(normalizedScopes), now, tenantId, keyId, now),
+    db.prepare(
+      "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active' AND EXISTS (SELECT 1 FROM api_keys WHERE tenant_id=? AND id=? AND status='active')"
+    ).bind(tenantId, keyId, tenantId, newKeyId),
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 ||
+      Number(results?.[1]?.meta?.changes || 0) !== 1) return null;
   return { id: newKeyId, key: rawKey, prefix: rawKey.slice(0, 16), scopes: normalizedScopes, expiresAt: current.expires_at };
 }
 
