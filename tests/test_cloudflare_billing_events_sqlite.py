@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import re
 from pathlib import Path
 
 import pytest
@@ -160,3 +161,75 @@ def test_production_invoice_history_query_is_tenant_scoped_and_projection_is_all
     route = source.split('if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){', 1)[1]
     assert "keys.some(k=>url.searchParams.getAll(k).length!==1)" in route
     assert 'url.searchParams.has("after")&&url.searchParams.get("after")===""' in route
+
+
+
+def test_usage_quota_insert_sql_enforces_exact_boundary_and_active_tenant() -> None:
+    db = make_db()
+    try:
+        source = (ROOT / "cloudflare" / "usage-metering.js").read_text(encoding="utf-8")
+        match = re.search(r'"(INSERT INTO usage_events.*?DO NOTHING)"', source)
+        assert match is not None, "production quota-guarded INSERT must remain a single SQL statement"
+        sql = match.group(1)
+
+        # 999/1000 used: an additional 2-unit reservation must be rejected.
+        db.execute(
+            "INSERT INTO usage_events(id,tenant_id,api_key_id,agent_id,event_type,units,request_id,occurred_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            ("usage-999", "tenant-1", None, None, "task.submitted", 999, "seed-999", 1764547200),
+        )
+        rejected = db.execute(
+            sql,
+            ("usage-over", None, None, "task.submitted", 2, "over-limit", 1764547201,
+             "tenant-1", 1764547200, 2, 1000),
+        )
+        assert rejected.rowcount == 0
+        assert db.execute(
+            "SELECT COALESCE(SUM(units),0) FROM usage_events WHERE tenant_id=?",
+            ("tenant-1",),
+        ).fetchone()[0] == 999
+
+        # 998/1000 used: exactly reaching the plan allowance is accepted.
+        db.execute(
+            "INSERT INTO usage_events(id,tenant_id,api_key_id,agent_id,event_type,units,request_id,occurred_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            ("usage-998", "tenant-2", None, None, "task.submitted", 998, "seed-998", 1764547200),
+        )
+        accepted = db.execute(
+            sql,
+            ("usage-at-limit", None, None, "task.submitted", 2, "at-limit", 1764547201,
+             "tenant-2", 1764547200, 2, 1000),
+        )
+        assert accepted.rowcount == 1
+        assert db.execute(
+            "SELECT COALESCE(SUM(units),0) FROM usage_events WHERE tenant_id=?",
+            ("tenant-2",),
+        ).fetchone()[0] == 1000
+
+        db.execute("UPDATE tenants SET status='suspended' WHERE id='tenant-2'")
+        suspended = db.execute(
+            sql,
+            ("usage-suspended", None, None, "task.submitted", 1, "suspended", 1764547202,
+             "tenant-2", 1764547200, 1, 1000),
+        )
+        assert suspended.rowcount == 0
+    finally:
+        db.close()
+
+
+def test_usage_summary_query_hides_suspended_tenant() -> None:
+    db = make_db()
+    try:
+        source = (ROOT / "cloudflare" / "usage-metering.js").read_text(encoding="utf-8")
+        assert "WHERE t.id=? AND t.status='active' GROUP BY" in source
+        db.execute("UPDATE tenants SET status='suspended' WHERE id='tenant-1'")
+        row = db.execute(
+            "SELECT t.plan_code,p.included_units,COALESCE(SUM(u.units),0) AS used "
+            "FROM tenants t LEFT JOIN plan_catalog p ON p.plan_code=t.plan_code AND p.active=1 "
+            "LEFT JOIN usage_events u ON u.tenant_id=t.id AND u.occurred_at>=? "
+            "WHERE t.id=? AND t.status='active' GROUP BY t.id,t.plan_code,p.included_units",
+            (1764547200, "tenant-1"),
+        ).fetchone()
+        assert row is None
+    finally:
+        db.close()
