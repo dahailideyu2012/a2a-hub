@@ -2,6 +2,37 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { enqueueDelivery, dispatchOutbox, handleDeliveryQueue, outboxHealth, MAX_ATTEMPTS } from "./delivery-queue.js";
 
+function deliveryAuditDb(messageStatus = "queued", existingAttempt = null, batchError = null) {
+  const calls = [];
+  let insertedAttempt = false;
+  return {
+    calls,
+    prepare(sql) {
+      const statement = {
+        sql,
+        args: [],
+        bind(...args) { this.args = args; return this; },
+        async first() {
+          calls.push({sql,args:this.args});
+          if (sql.includes("FROM messages")) return {status: messageStatus};
+          if (sql.includes("FROM delivery_attempts")) return existingAttempt || (insertedAttempt ? {status:"started"} : null);
+          return null;
+        },
+        async run() {
+          calls.push({sql,args:this.args});
+          if (sql.includes("INSERT OR IGNORE INTO delivery_attempts")) insertedAttempt = true;
+          return {meta:{changes:1}};
+        },
+      };
+      return statement;
+    },
+    async batch(statements) {
+      calls.push({batch:statements.length, statements:statements.map(s=>({sql:s.sql,args:s.args}))});
+      if (batchError) throw batchError;
+      return statements.map(()=>({meta:{changes:1}}));
+    },
+  };
+}
 function mockDb(rows = [], existingOutbox = { id: "out-1", payload_json: '{"text":"hello"}', status: "pending" }, runChanges = 1) {
   const calls = [];
   return {
@@ -72,20 +103,60 @@ test("dispatch dead-letters after max attempts", async () => {
   assert.equal(db.calls.at(-1).args[0], "dead");
 });
 
-test("queue consumer retries when service binding missing and acknowledges 2xx", async () => {
-  let acked = 0, retried = 0;
-  const msg = { body: { id: "m1" }, ack() { acked++; }, retry() { retried++; } };
-  await handleDeliveryQueue({ messages: [msg] }, {});
+test("delivery consumer fails closed when D1 audit binding is missing", async () => {
+  let retried = 0;
+  await handleDeliveryQueue({ messages: [{ body: {}, retry() { retried++; }, ack() {} }] }, {
+    DELIVERY_HANDLER: { async fetch() { return new Response(null, { status: 202 }); } },
+  });
   assert.equal(retried, 1);
-  const ok = { body: { id: "m2" }, ack() { acked++; }, retry() { retried++; } };
-  await handleDeliveryQueue({ messages: [ok] }, { DELIVERY_HANDLER: { async fetch() { return new Response(null, { status: 202 }); } } });
+});
+
+test("delivery consumer records a successful attempt and marks the message delivered", async () => {
+  const db = deliveryAuditDb();
+  let acked = 0;
+  let captured;
+  await handleDeliveryQueue({ messages: [{ body: { tenantId: "t1", messageId: "m1" }, attempts: 1, ack() { acked++; }, retry() {} }] }, {
+    A2A_HUB_DB: db,
+    DELIVERY_HANDLER: { async fetch(request) { captured = request; return new Response(null, { status: 202 }); } },
+  });
   assert.equal(acked, 1);
+  assert.equal(db.calls.some(x => x.sql?.includes("INSERT OR IGNORE INTO delivery_attempts")), true);
+  assert.equal(db.calls.some(x => x.batch === 2 && x.statements.some(s => s.sql.includes("UPDATE messages SET status='delivered'"))), true);
+  assert.equal(db.calls.some(x => x.batch === 2 && x.statements.some(s => s.sql.includes("UPDATE delivery_attempts SET status=?") && s.args[0] === "succeeded")), true);
+  assert.equal(captured.headers.get("idempotency-key"), "m1");
+  assert.equal(captured.headers.get("x-a2a-tenant-id"), "t1");
+});
+
+test("delivery consumer retries transient handler failures and records retryable outcome", async () => {
+  const db = deliveryAuditDb();
+  let retried = 0;
+  await handleDeliveryQueue({ messages: [{ body: { tenantId: "t1", messageId: "m2" }, attempts: 2, ack() {}, retry() { retried++; } }] }, {
+    A2A_HUB_DB: db,
+    DELIVERY_HANDLER: { async fetch() { return new Response("busy", { status: 503 }); } },
+  });
+  assert.equal(retried, 1);
+  assert.equal(db.calls.some(x => x.batch === 1 && x.statements.some(s => s.sql.includes("UPDATE delivery_attempts SET status=?") && s.args[0] === "retryable_failure")), true);
+});
+
+test("delivery consumer does not redeliver messages already terminal in D1", async () => {
+  const db = deliveryAuditDb("delivered");
+  let acked = 0;
+  let invoked = 0;
+  await handleDeliveryQueue({ messages: [{ body: { tenantId: "t1", messageId: "m3" }, attempts: 2, ack() { acked++; }, retry() {} }] }, {
+    A2A_HUB_DB: db,
+    DELIVERY_HANDLER: { async fetch() { invoked++; return new Response(null, { status: 202 }); } },
+  });
+  assert.equal(acked, 1);
+  assert.equal(invoked, 0);
 });
 
 test("queue consumer retries on non-2xx and thrown errors", async () => {
   let retried = 0;
   const make = () => ({ body: {}, ack() {}, retry() { retried++; } });
-  await handleDeliveryQueue({ messages: [make(), make()] }, { DELIVERY_HANDLER: { async fetch() { throw new Error("down"); } } });
+  await handleDeliveryQueue({ messages: [
+    { ...make(), body: { tenantId: "t1", messageId: "m4" }, attempts: 1 },
+    { ...make(), body: { tenantId: "t1", messageId: "m5" }, attempts: 1 },
+  ] }, { A2A_HUB_DB: deliveryAuditDb(), DELIVERY_HANDLER: { async fetch() { throw new Error("down"); } } });
   assert.equal(retried, 2);
 });
 
@@ -106,8 +177,9 @@ test("enqueue returns the persisted id on duplicate and rejects payload mismatch
 test("delivery queue consumer cancels handler response body before ack", async () => {
   let canceled = 0;
   let acked = 0;
-  const message = { body: { taskId: "task-cleanup" }, attempts: 1, ack() { acked++; }, retry() {} };
+  const message = { body: { tenantId: "t1", messageId: "m6" }, attempts: 1, ack() { acked++; }, retry() {} };
   await handleDeliveryQueue({ messages: [message] }, {
+    A2A_HUB_DB: deliveryAuditDb(),
     DELIVERY_HANDLER: {
       async fetch() {
         const body = new ReadableStream({ cancel() { canceled++; } });
@@ -134,4 +206,18 @@ test("stale delivery dispatcher cannot reschedule a reclaimed lease after send f
   assert.equal(result.results[0].status, "lease_lost");
   assert.match(db.calls.at(-1).sql, /AND lease_token=\?/);
   assert.equal(db.calls.at(-1).args.at(-1), "old-token");
+});
+
+
+test("delivery consumer permanently rejects non-retryable client errors", async () => {
+  const db = deliveryAuditDb();
+  let acked = 0;
+  let retried = 0;
+  await handleDeliveryQueue({ messages: [{ body: { tenantId: "t1", messageId: "m7" }, attempts: 1, ack() { acked++; }, retry() { retried++; } }] }, {
+    A2A_HUB_DB: db,
+    DELIVERY_HANDLER: { async fetch() { return new Response("bad request", { status: 400 }); } },
+  });
+  assert.equal(acked, 1);
+  assert.equal(retried, 0);
+  assert.equal(db.calls.some(x => x.batch === 2 && x.statements.some(s => s.sql.includes("UPDATE messages SET status='failed'"))), true);
 });

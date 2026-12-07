@@ -82,24 +82,111 @@ export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 
   return { scanned: (rows.results || []).length, results };
 }
 
+const TERMINAL_MESSAGE_STATUSES = new Set(["delivered", "failed", "cancelled"]);
+
+async function beginDeliveryAttempt(db, payload, attemptNo, now) {
+  const tenantId = requiredString(payload?.tenantId, "tenantId");
+  const messageId = requiredString(payload?.messageId, "messageId");
+  const message = await db.prepare(
+    "SELECT status FROM messages WHERE tenant_id=? AND id=? LIMIT 1"
+  ).bind(tenantId, messageId).first();
+  if (!message) return { terminal: true, reason: "message_missing" };
+  if (TERMINAL_MESSAGE_STATUSES.has(message.status)) return { terminal: true, reason: "message_terminal" };
+
+  const attemptId = crypto.randomUUID();
+  await db.prepare(
+    "INSERT OR IGNORE INTO delivery_attempts(id,tenant_id,message_id,attempt_no,status,created_at) SELECT ?,tenant_id,id,?,'started',? FROM messages WHERE tenant_id=? AND id=? AND status IN ('accepted','queued')"
+  ).bind(attemptId, attemptNo, now, tenantId, messageId).run();
+  const attempt = await db.prepare(
+    "SELECT status FROM delivery_attempts WHERE tenant_id=? AND message_id=? AND attempt_no=? LIMIT 1"
+  ).bind(tenantId, messageId, attemptNo).first();
+  if (attempt?.status === "succeeded" || attempt?.status === "permanent_failure") {
+    return { terminal: true, reason: "attempt_terminal" };
+  }
+  if (!attempt) throw new Error("delivery_attempt_persistence_failed");
+  if (attempt.status === "retryable_failure") {
+    await db.prepare(
+      "UPDATE delivery_attempts SET status='started',error_code=NULL,finished_at=NULL WHERE tenant_id=? AND message_id=? AND attempt_no=? AND status='retryable_failure'"
+    ).bind(tenantId, messageId, attemptNo).run();
+  }
+  return { terminal: false, tenantId, messageId, attemptNo };
+}
+
+async function finishDeliveryAttempt(db, attempt, outcome, now, errorCode = null) {
+  const status = outcome === "succeeded" ? "succeeded"
+    : outcome === "permanent_failure" ? "permanent_failure" : "retryable_failure";
+  const statements = [
+    db.prepare(
+      "UPDATE delivery_attempts SET status=?,error_code=?,finished_at=? WHERE tenant_id=? AND message_id=? AND attempt_no=? AND status='started'"
+    ).bind(status, errorCode, now, attempt.tenantId, attempt.messageId, attempt.attemptNo),
+  ];
+  if (status === "succeeded") {
+    statements.push(db.prepare(
+      "UPDATE messages SET status='delivered',updated_at=? WHERE tenant_id=? AND id=? AND status IN ('accepted','queued')"
+    ).bind(now, attempt.tenantId, attempt.messageId));
+  } else if (status === "permanent_failure") {
+    statements.push(db.prepare(
+      "UPDATE messages SET status='failed',updated_at=? WHERE tenant_id=? AND id=? AND status IN ('accepted','queued')"
+    ).bind(now, attempt.tenantId, attempt.messageId));
+  }
+  await db.batch(statements);
+}
+
 export async function handleDeliveryQueue(batch, env) {
-  if (!env.DELIVERY_HANDLER || typeof env.DELIVERY_HANDLER.fetch !== "function") {
+  if (!env.A2A_HUB_DB || typeof env.A2A_HUB_DB.prepare !== "function" ||
+      !env.DELIVERY_HANDLER || typeof env.DELIVERY_HANDLER.fetch !== "function") {
     for (const message of batch.messages) message.retry({ delaySeconds: 60 });
     return;
   }
   for (const message of batch.messages) {
+    let attempt;
     try {
+      const attemptNo = Math.max(1, Number.isSafeInteger(message.attempts) ? message.attempts : 1);
+      attempt = await beginDeliveryAttempt(env.A2A_HUB_DB, message.body, attemptNo, Math.floor(Date.now() / 1000));
+      if (attempt.terminal) {
+        message.ack();
+        continue;
+      }
       const response = await env.DELIVERY_HANDLER.fetch(new Request("https://delivery.internal/v1/deliver", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-a2a-internal": "queue" },
+        headers: {
+          "content-type": "application/json",
+          "x-a2a-internal": "queue",
+          "x-a2a-tenant-id": attempt.tenantId,
+          "x-a2a-message-id": attempt.messageId,
+          "idempotency-key": attempt.messageId,
+        },
         body: JSON.stringify(message.body),
       }));
       const succeeded = response.ok;
       await releaseResponseBody(response);
-      if (succeeded) message.ack();
+      if (succeeded) {
+        await finishDeliveryAttempt(env.A2A_HUB_DB, attempt, "succeeded", Math.floor(Date.now() / 1000));
+        message.ack();
+      } else {
+        const permanent = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 425 && response.status !== 429;
+        await finishDeliveryAttempt(
+          env.A2A_HUB_DB, attempt, permanent ? "permanent_failure" : "retryable_failure",
+          Math.floor(Date.now() / 1000), "handler_http_" + response.status
+        );
+        if (permanent) message.ack();
+        else message.retry({ delaySeconds: Math.min(2 ** Math.min(attemptNo, 10), MAX_BACKOFF_SECONDS) });
+      }
+    } catch (error) {
+      let permanent = false;
+      if (attempt && !attempt.terminal) {
+        permanent = attempt.attemptNo >= MAX_ATTEMPTS;
+        try {
+          await finishDeliveryAttempt(
+            env.A2A_HUB_DB, attempt,
+            permanent ? "permanent_failure" : "retryable_failure",
+            Math.floor(Date.now() / 1000),
+            error?.name === "TypeError" ? "handler_type_error" : "handler_unavailable"
+          );
+        } catch { /* retry the Queue message if durable audit cannot be committed */ permanent = false; }
+      }
+      if (permanent) message.ack();
       else message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 10), MAX_BACKOFF_SECONDS) });
-    } catch {
-      message.retry({ delaySeconds: Math.min(2 ** Math.min(message.attempts || 1, 10), MAX_BACKOFF_SECONDS) });
     }
   }
 }
