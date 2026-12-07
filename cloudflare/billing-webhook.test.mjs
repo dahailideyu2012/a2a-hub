@@ -56,7 +56,7 @@ function dbMock({ insertChanges = 1, prior = null, existingSubscription = null, 
       };
     },
     async batch(statements) {
-      calls.push(...statements.map((statement) => ({ kind: "batch", sql: statement.sql, args: statement.args })));
+      calls.push(...statements.map((statement) => ({ kind: "batch", sql: statement.sql || null, args: statement.args || [] })));
       return batchResults || [
         { meta: { changes: insertChanges } },
         { meta: { changes: 1 } },
@@ -72,7 +72,7 @@ test("valid signed subscription webhook applies normalized state and stores only
   const response = await handleBillingWebhook(await requestFor(), db, SECRET, "generic", NOW);
   assert.equal(response.status, 202);
   assert.deepEqual(await response.json(), { accepted: true, duplicate: false, eventId: SUB_EVENT.id });
-  const insert = db.calls.find((call) => call.sql.includes("INSERT INTO billing_provider_events"));
+  const insert = db.calls.find((call) => call.sql?.includes("INSERT INTO billing_provider_events"));
   assert.equal(insert.args[2], SUB_EVENT.id);
   assert.equal(insert.args[3], SUB_EVENT.tenantId);
   assert.equal(insert.args[5].length, 64);
