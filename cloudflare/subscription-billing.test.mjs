@@ -147,3 +147,32 @@ test("billing event history cursor is carried into the next filtered page",async
  assert.deepEqual(calls[1].args,["tenant-1","evt-002","applied","invoice.paid",3]);
  assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND id>? AND status=? AND event_type=?"));
 });
+
+
+test("invoice history rejects duplicate and empty query parameters before DB access",async()=>{
+ const db=dbMock();
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ for(const query of [
+  "?limit=1&limit=2",
+  "?after=inv-001&after=inv-002",
+  "?after=",
+  "?unknown=1",
+ ]) {
+  const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices"+query),db,identity);
+  assert.equal(response.status,400,query);
+ }
+ assert.equal(db.calls.length,0);
+});
+
+test("invoice history accepts one bounded limit and one non-empty cursor",async()=>{
+ const db=dbMock({allRows:[]});
+ const response=await handleBillingReadRequest(
+  new Request("https://hub/v1/billing/invoices?limit=25&after=inv-001"),
+  db,
+  {tenantId:"tenant-1",scopes:["billing:read"]},
+ );
+ assert.equal(response.status,200);
+ assert.equal(db.calls.length,1);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-001",26]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND id>\\?/);
+});
