@@ -110,7 +110,101 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
   };
 }
 
-export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter()], now = () => Math.floor(Date.now() / 1000), leaseSeconds = 120, maxExecutionAttempts = 8 }) {
+export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120_000) {
+    throw new RangeError("timeoutMs must be between 100 and 120000");
+  }
+  return {
+    protocol: "a2a-jsonrpc-v0.3",
+    async execute({ agent, task, taskId, contextId }) {
+      if (!agent || agent.protocol !== "a2a-jsonrpc-v0.3" || !agent.endpoint) {
+        throw executionError("agent_protocol_unsupported", "Agent does not expose the A2A JSON-RPC v0.3 protocol");
+      }
+      const endpoint = validateEndpoint(agent.endpoint);
+      const requestBody = {
+        jsonrpc: "2.0",
+        id: taskId,
+        method: "message/send",
+        params: {
+          message: {
+            messageId: taskId,
+            contextId,
+            role: "user",
+            parts: [{ kind: "text", text: JSON.stringify(task) }],
+          },
+          configuration: {
+            blocking: true,
+            acceptedOutputModes: ["application/json", "text/plain"],
+          },
+          metadata: { "a2a-hub": { taskId } },
+        },
+      };
+      let response;
+      try {
+        response = await fetchImpl(endpoint, {
+          method: "POST",
+          redirect: "manual",
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "a2a-version": "0.3",
+          },
+          body: JSON.stringify(requestBody),
+        });
+      } catch (error) {
+        throw executionError("a2a_transport_failed", error?.name === "TimeoutError" ? "A2A Agent timed out" : "A2A Agent endpoint is unavailable", true);
+      }
+      if (response.status >= 300 && response.status < 400) {
+        try { await response.body?.cancel(); } catch {}
+        throw executionError("a2a_redirect_rejected", "A2A Agent redirects are not followed");
+      }
+      if (!response.ok) {
+        try { await response.body?.cancel(); } catch {}
+        const retryable = response.status === 408 || response.status === 425 ||
+          response.status === 429 || response.status >= 500;
+        throw executionError("a2a_http_" + response.status, "A2A Agent returned HTTP " + response.status, retryable);
+      }
+      const contentType = response.headers.get("content-type") || "";
+      if (!/^application\/(?:[a-z0-9.+-]*\+)?json(?:\s*;|$)/i.test(contentType)) {
+        try { await response.body?.cancel(); } catch {}
+        throw executionError("a2a_response_not_json", "A2A JSON-RPC response must be JSON");
+      }
+      let decoded;
+      try { decoded = JSON.parse(await readLimitedText(response, MAX_RESULT_BYTES)); } catch (error) {
+        if (error.code === "agent_result_too_large") {
+          throw executionError("a2a_result_too_large", "A2A response exceeds 96 KiB");
+        }
+        throw executionError("a2a_response_invalid_json", "A2A response is not valid JSON");
+      }
+      if (!decoded || decoded.jsonrpc !== "2.0" || decoded.id !== taskId) {
+        throw executionError("a2a_response_invalid", "A2A JSON-RPC response id or version does not match");
+      }
+      if (decoded.error) {
+        const code = Number(decoded.error.code);
+        const retryable = Number.isFinite(code) && code >= -32099 && code <= -32000;
+        throw executionError("a2a_rpc_" + String(decoded.error.code), "A2A Agent returned a JSON-RPC error", retryable);
+      }
+      const result = decoded.result?.task || decoded.result?.message || decoded.result;
+      if (!result || typeof result !== "object" || Array.isArray(result)) {
+        throw executionError("a2a_result_invalid", "A2A result must be a Task or Message object");
+      }
+      if (result.status && typeof result.status.state === "string") {
+        const state = result.status.state.toLowerCase().replaceAll("_", "-");
+        if (state === "completed") return result;
+        if (state === "failed" || state === "canceled" || state === "rejected") {
+          throw executionError("a2a_remote_task_" + state, "Remote A2A task ended in " + state);
+        }
+        throw executionError("a2a_remote_task_pending", "Remote A2A task is not terminal", true);
+      }
+      if (result.role === "agent" && Array.isArray(result.parts)) return result;
+      throw executionError("a2a_result_invalid", "A2A result must contain a Task status or an Agent Message");
+    },
+  };
+}
+
+export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), createA2AJsonRpcAdapter()], now = () => Math.floor(Date.now() / 1000), leaseSeconds = 120, maxExecutionAttempts = 8 }) {
   if (!db || typeof db.prepare !== "function") throw new TypeError("db is required");
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 30 || leaseSeconds > 900) throw new RangeError("leaseSeconds must be between 30 and 900");
   if (!Number.isInteger(maxExecutionAttempts) || maxExecutionAttempts < 1 || maxExecutionAttempts > 32) throw new RangeError("maxExecutionAttempts must be between 1 and 32");
@@ -220,7 +314,7 @@ export async function handleTaskExecutionRequest(request, env) {
   try {
     const runtime = createTaskRuntime({
       db: env.A2A_HUB_DB,
-      adapters: env.TASK_ADAPTERS || [createHttpJsonAdapter()],
+      adapters: env.TASK_ADAPTERS || [createHttpJsonAdapter(), createA2AJsonRpcAdapter()],
     });
     const outcome = await runtime.execute({ tenantId, taskId });
     return new Response(JSON.stringify(outcome), {
