@@ -15,7 +15,7 @@ The public Worker resolves the namespace ID using `idFromName("session:" + encod
 
 ## Reliability and cleanup
 
-WebSocket delivery is best-effort. The persisted cursor feed is the authoritative recovery mechanism. Session, event and dedupe keys use encoded key segments to prevent delimiter collisions. A Durable Object alarm closes connected sockets and deletes all storage after session expiry; a closed session receives a one-hour retention window before cleanup.
+WebSocket delivery is best-effort. The persisted cursor feed is the authoritative recovery mechanism. Session, event and dedupe keys use encoded key segments to prevent delimiter collisions. A Durable Object alarm closes connected sockets and deletes session/event/dedupe storage after expiry; a closed session receives a one-hour retention window before cleanup. Closed sessions cannot be revived by heartbeat or reopened as a WebSocket; clients must create a new session ID.
 
 ## Runtime boundary
 
