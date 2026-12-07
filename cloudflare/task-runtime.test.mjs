@@ -13,6 +13,7 @@ function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAge
         return {
           async first() {
             calls.push({ sql, args, method: "first" });
+            if (sql.includes("RETURNING execution_lease_token")) return { execution_lease_token: "test-lease-token", execution_attempts: 1 };
             if (sql.includes("FROM a2a_tasks")) return task;
             if (sql.includes("FROM agents")) return agent;
             return null;
