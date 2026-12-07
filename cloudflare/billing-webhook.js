@@ -175,7 +175,11 @@ export async function handleBillingWebhook(
     return json({ error: "unsupported_billing_event_type" }, 400);
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_billing_event", detail: error.message }, 400);
-    if (error.code === "event_conflict" || error.code === "invoice_conflict") return json({ error: error.code }, 409);
+    if (error.code === "event_conflict" || error.code === "invoice_conflict" ||
+        error.code === "event_processing" || error.code === "subscription_changed_concurrently") {
+      return json({ error: error.code }, 409);
+    }
+    if (error.code === "tenant_inactive") return json({ error: "tenant_not_active" }, 404);
     return json({ error: "billing_event_application_failed" }, 503);
   }
 }
