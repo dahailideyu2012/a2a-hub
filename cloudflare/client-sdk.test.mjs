@@ -76,3 +76,15 @@ test("SDK never forwards bearer credentials to a different origin", async () => 
   await assert.rejects(() => sdk.request("https://attacker.example/collect"), /configured origin/);
   assert.equal(called, false);
 });
+
+
+test("SDK rejects baseUrl credentials, query strings, fragments and path prefixes", () => {
+  for (const baseUrl of [
+    "https://user:pass@api.example.test",
+    "https://api.example.test?tenant=other",
+    "https://api.example.test#fragment",
+    "https://api.example.test/hub",
+  ]) {
+    assert.throws(() => new A2AHubClient({ baseUrl, apiKey }), /baseUrl/);
+  }
+});
