@@ -36,6 +36,7 @@ function dbMock({ insertChanges = 1, prior = null, existingSubscription = null, 
         sql, args: [],
         bind(...args) {
           this.args = args;
+          calls.push({ kind: "bound", sql, args });
           return {
             sql, args,
             async run() {
