@@ -137,8 +137,8 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter()], no
         await db.batch([
           db.prepare("UPDATE a2a_tasks SET status='failed',error_json=?,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='submitted' AND execution_attempts>=?")
             .bind(JSON.stringify({ code: "task_execution_attempts_exhausted", message: "Task execution attempt limit reached" }), failedAt, failedAt, tenantId, taskId, maxExecutionAttempts),
-          db.prepare("UPDATE task_outbox SET status='dead',lease_until=NULL,lease_token=NULL,last_error_code='task_execution_attempts_exhausted',updated_at=? WHERE tenant_id=? AND task_id=? AND status!='dead'")
-            .bind(failedAt, tenantId, taskId),
+          db.prepare("UPDATE task_outbox SET status='dead',lease_until=NULL,lease_token=NULL,last_error_code='task_execution_attempts_exhausted',updated_at=? WHERE tenant_id=? AND task_id=? AND status!='dead' AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='failed' AND json_extract(error_json,'$.code')='task_execution_attempts_exhausted')")
+            .bind(failedAt, tenantId, taskId, tenantId, taskId),
         ]);
         return { status: "failed", error: { code: "task_execution_attempts_exhausted", message: "Task execution attempt limit reached" } };
       }
