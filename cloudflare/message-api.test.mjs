@@ -13,7 +13,7 @@ function mockDb({ agent = { id: "agent-1" }, row = null, rows = [] } = {}) {
         async first() {
           calls.push({ sql, args: this.args });
           if (sql.startsWith("SELECT id FROM agents")) return agent;
-          if (sql.includes("SELECT plan_code FROM tenants")) return { plan_code: "free" };
+          if (sql.includes("FROM tenants t LEFT JOIN plan_catalog")) return { plan_code: "free", included_units: 1000 };
           if (sql.includes("FROM usage_events WHERE tenant_id=? AND request_id=?")) return null;
           if (sql.includes("FROM messages WHERE tenant_id=? AND idempotency_key")) return row;
           if (sql.includes("FROM messages WHERE tenant_id=? AND id=?")) return row;

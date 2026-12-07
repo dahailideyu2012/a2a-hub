@@ -14,7 +14,7 @@ function dbMock({ agent = { id: "agent-1" }, task = row, rows = [row], changes =
    return {
     sql, args: [],
     bind(...args) { this.args = args; return this; },
-    async first() { calls.push({sql,args:this.args}); if(sql.startsWith("SELECT id FROM agents")) return agent; if(sql.includes("SELECT plan_code FROM tenants")) return {plan_code:"free"}; if(sql.includes("FROM usage_events WHERE tenant_id=? AND request_id=?")) return null; if(sql.includes("FROM a2a_tasks")) return task; return null; },
+    async first() { calls.push({sql,args:this.args}); if(sql.startsWith("SELECT id FROM agents")) return agent; if(sql.includes("FROM tenants t LEFT JOIN plan_catalog")) return {plan_code:"free",included_units:1000}; if(sql.includes("FROM usage_events WHERE tenant_id=? AND request_id=?")) return null; if(sql.includes("FROM a2a_tasks")) return task; return null; },
     async all() { calls.push({sql,args:this.args}); return {results:rows}; },
     async run() { calls.push({sql,args:this.args}); return {meta:{changes}}; },
    };
