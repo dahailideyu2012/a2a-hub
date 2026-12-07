@@ -91,6 +91,7 @@ export class AgentSessionCoordinator {
       if (!session || session.agentId !== agentId) return json({ error: "session_not_found" }, 404);
       if (session.expiresAt && session.expiresAt <= Math.floor(Date.now() / 1000)) return json({ error: "session_expired" }, 410);
       if (action === "stream" && request.method === "GET") {
+        if (session.status !== "online") return json({ error: "session_closed" }, 409);
         if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") return json({ error: "websocket_upgrade_required" }, 426);
         const Pair = this.env.WebSocketPair || globalThis.WebSocketPair;
         if (typeof Pair !== "function" || typeof this.state.acceptWebSocket !== "function") return json({ error: "websocket_unavailable" }, 501);
@@ -105,6 +106,7 @@ export class AgentSessionCoordinator {
         return new Response(null, { status: 101, webSocket: client });
       }
       if (action === "heartbeat" && request.method === "POST") {
+        if (session.status !== "online") return json({ error: "session_closed" }, 409);
         const now = Math.floor(Date.now() / 1000);
         const updated = { ...session, status: "online", heartbeatAt: now, expiresAt: now + SESSION_TTL_SECONDS };
         await this.state.storage.put(key, updated);
