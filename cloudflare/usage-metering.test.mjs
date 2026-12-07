@@ -2,15 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, existing = null, used = 0, changes = 1, events = [] } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [] } = {}) {
   const calls = [];
+  const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
-      if (sql.includes("SELECT plan_code FROM tenants")) return tenant;
       if (sql.includes("SELECT id,units")) return existing;
-      if (sql.includes("SELECT id,status FROM tenants")) return tenant && { id: "tenant-1", status: tenant.status };
-      if (sql.includes("SUM(u.units)")) return tenant && { plan_code: tenant.plan_code, used };
+      if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
+      if (sql.includes("SUM(u.units)")) return tenantRow && { plan_code: tenantRow.plan_code, included_units: tenantRow.included_units, used };
+      if (sql.includes("FROM tenants t LEFT JOIN plan_catalog")) return tenantRow;
       return null;
     },
     async all() { calls.push({ sql, args }); return { results: events }; },
@@ -109,4 +110,27 @@ test("usage event history route enforces scope before DB and rejects invalid fil
     tenantId: "tenant-1", scopes: ["usage:read"],
   });
   assert.equal(badType.status, 400);
+});
+
+test("usage summary and atomic reservations use the active plan catalog allowance", async () => {
+  const summaryDb = fakeDb({
+    tenant: { plan_code: "pro", status: "active" },
+    includedUnits: 2500,
+    used: 2400,
+  });
+  const summary = await getUsageSummary(summaryDb, "tenant-1", 1764547200);
+  assert.equal(summary.limit, 2500);
+  assert.equal(summary.remaining, 100);
+  assert.equal(summary.exceeded, false);
+  assert.match(summaryDb.calls[0].sql, /LEFT JOIN plan_catalog p ON p\.plan_code=t\.plan_code AND p\.active=1/);
+
+  const reservationDb = fakeDb({
+    tenant: { plan_code: "pro", status: "active" },
+    includedUnits: 7,
+  });
+  await recordUsage(reservationDb, {
+    tenantId: "tenant-1", requestId: "catalog-limit", eventType: "task.submitted", units: 1,
+  }, 1764547200);
+  const insert = reservationDb.calls.find((call) => call.sql.startsWith("INSERT INTO usage_events"));
+  assert.equal(insert.args.at(-1), 7);
 });
