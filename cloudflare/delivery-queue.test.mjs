@@ -4,6 +4,7 @@ import { enqueueDelivery, dispatchOutbox, handleDeliveryQueue, outboxHealth, MAX
 
 function deliveryAuditDb(messageStatus = "queued", existingAttempt = null, batchError = null) {
   const calls = [];
+  let insertedAttempt = false;
   return {
     calls,
     prepare(sql) {
@@ -11,10 +12,10 @@ function deliveryAuditDb(messageStatus = "queued", existingAttempt = null, batch
         async first() {
           calls.push({sql,args});
           if (sql.includes("FROM messages")) return {status: messageStatus};
-          if (sql.includes("FROM delivery_attempts")) return existingAttempt;
+          if (sql.includes("FROM delivery_attempts")) return existingAttempt || (insertedAttempt ? { status: "started" } : null);
           return null;
         },
-        async run() { calls.push({sql,args}); return {meta:{changes:1}}; },
+        async run() { calls.push({sql,args}); if (sql.includes("INSERT OR IGNORE INTO delivery_attempts")) insertedAttempt = true; return {meta:{changes:1}}; },
       }; } };
     },
     async batch(statements) { calls.push({batch:statements.length, statements:statements.map(s=>({sql:s.sql,args:s.args}))}); if (batchError) throw batchError; return statements.map(()=>({meta:{changes:1}})); },
