@@ -1,3 +1,4 @@
+import { prepareUsageReservation } from "./usage-metering.js";
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 const MAX_PAGE_SIZE = 100;
 
@@ -50,15 +51,38 @@ export async function createMessage(db, identity, input, now = Math.floor(Date.n
   }
   const messageId = crypto.randomUUID();
   const outboxId = crypto.randomUUID();
+  const usageRequestId = "message:" + idempotencyKey;
+  const usage = await prepareUsageReservation(db, {
+    tenantId, apiKeyId: identity.keyId ?? null, agentId: senderAgentId,
+    eventType: "message.accepted", units: 1, requestId: usageRequestId,
+  }, now);
   const deliveryPayload = JSON.stringify({ messageId, tenantId, conversationId, senderAgentId, recipientAgentId, payload });
   await db.batch([
-    db.prepare("INSERT INTO messages(id,tenant_id,conversation_id,sender_agent_id,recipient_agent_id,idempotency_key,payload_json,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'queued',?,?) ON CONFLICT(tenant_id,idempotency_key) DO NOTHING")
-      .bind(messageId, tenantId, conversationId, senderAgentId, recipientAgentId, idempotencyKey, payloadJson, now, now),
+    usage.statement,
+    db.prepare("INSERT OR IGNORE INTO messages(id,tenant_id,conversation_id,sender_agent_id,recipient_agent_id,idempotency_key,payload_json,status,created_at,updated_at) SELECT ?,?,?,?,?,?,?,'queued',?,? WHERE EXISTS (SELECT 1 FROM usage_events WHERE tenant_id=? AND request_id=? AND event_type=? AND units=? AND api_key_id IS ? AND agent_id IS ?)")
+      .bind(messageId, tenantId, conversationId, senderAgentId, recipientAgentId, idempotencyKey, payloadJson, now, now,
+        tenantId, usageRequestId, usage.eventType, usage.units, usage.apiKeyId, usage.agentId),
     db.prepare("INSERT INTO delivery_outbox(id,tenant_id,message_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) SELECT ?,tenant_id,id,?,'pending',0,?,?,? FROM messages WHERE tenant_id=? AND idempotency_key=? ON CONFLICT(tenant_id,message_id) DO NOTHING")
       .bind(outboxId, deliveryPayload, now, now, now, tenantId, idempotencyKey),
   ]);
   const row = await db.prepare(SELECT_MESSAGE + " WHERE tenant_id=? AND idempotency_key=? LIMIT 1").bind(tenantId, idempotencyKey).first();
-  if (!row) throw new Error("message persistence failed");
+  if (!row) {
+    const existingUsage = await db.prepare("SELECT id,units,event_type,api_key_id,agent_id FROM usage_events WHERE tenant_id=? AND request_id=? LIMIT 1")
+      .bind(tenantId, usageRequestId).first();
+    if (!existingUsage) {
+      const error = new Error("monthly usage quota exceeded");
+      error.code = "quota_exceeded";
+      throw error;
+    }
+    const sameUsage = Number(existingUsage.units) === usage.units && existingUsage.event_type === usage.eventType &&
+      (existingUsage.api_key_id ?? null) === usage.apiKeyId && (existingUsage.agent_id ?? null) === usage.agentId;
+    if (!sameUsage) {
+      const error = new Error("usage request id conflicts with another operation");
+      error.code = "idempotency_conflict";
+      throw error;
+    }
+    throw new Error("message persistence failed");
+  }
   const replayed = row.id !== messageId;
   if (replayed && (row.payload_json !== payloadJson || row.conversation_id !== conversationId ||
       row.sender_agent_id !== senderAgentId || (row.recipient_agent_id ?? null) !== recipientAgentId)) {
@@ -123,6 +147,8 @@ export async function handleMessageRequest(request, db, identity) {
     return json({ error: "not_found" }, 404);
   } catch (error) {
     if (error.code === "idempotency_conflict") return json({ error: "idempotency_conflict" }, 409);
+    if (error.code === "quota_exceeded") return json({ error: "monthly_usage_quota_exceeded" }, 429);
+    if (error.code === "tenant_inactive") return json({ error: "tenant_not_active" }, 403);
     if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError || error instanceof URIError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.message === "insufficient_scope") return json({ error: "insufficient_scope" }, 403);
     return json({ error: "message_service_unavailable" }, 503);

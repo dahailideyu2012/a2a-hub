@@ -1,12 +1,12 @@
 const PLAN_LIMITS = Object.freeze({ free: 1000, pro: 100000, business: 1000000 });
-const EVENT_TYPES = new Set(["message.accepted", "message.delivered", "task.completed", "agent.execution"]);
+const EVENT_TYPES = new Set(["message.accepted", "message.delivered", "task.submitted", "task.completed", "agent.execution"]);
 
 function monthStart(timestamp) {
   const date = new Date(timestamp * 1000);
   return Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000);
 }
-function validId(value, name) {
-  if (typeof value !== "string" || !value.trim() || value.length > 128) throw new TypeError(name + " is invalid");
+function validId(value, name, max = 128) {
+  if (typeof value !== "string" || !value.trim() || value.length > max) throw new TypeError(name + " is invalid");
   return value.trim();
 }
 function json(body, status = 200) {
@@ -22,6 +22,30 @@ export async function getUsageSummary(db, tenantId, now = Math.floor(Date.now() 
   const limit = PLAN_LIMITS[row.plan_code] ?? PLAN_LIMITS.free;
   const used = Number(row.used || 0);
   return { tenantId, plan: row.plan_code, periodStart: start, used, limit, remaining: Math.max(0, limit - used), exceeded: used >= limit };
+}
+
+export async function prepareUsageReservation(db, input, now = Math.floor(Date.now() / 1000)) {
+  const tenantId = validId(input?.tenantId, "tenantId");
+  const requestId = validId(input?.requestId, "requestId", 256);
+  const eventType = validId(input?.eventType, "eventType");
+  if (!EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  const units = input.units ?? 1;
+  if (!Number.isSafeInteger(units) || units < 1 || units > 1000000) throw new RangeError("units must be between 1 and 1000000");
+  const tenant = await db.prepare("SELECT plan_code FROM tenants WHERE id=? AND status='active'").bind(tenantId).first();
+  if (!tenant) {
+    const error = new Error("tenant_inactive");
+    error.code = "tenant_inactive";
+    throw error;
+  }
+  const limit = PLAN_LIMITS[tenant.plan_code] ?? PLAN_LIMITS.free;
+  const periodStart = monthStart(now);
+  const id = crypto.randomUUID();
+  const apiKeyId = input.apiKeyId ?? null;
+  const agentId = input.agentId ?? null;
+  const statement = db.prepare(
+    "INSERT INTO usage_events(id,tenant_id,api_key_id,agent_id,event_type,units,request_id,occurred_at) SELECT ?,t.id,?,?,?,?,?,? FROM tenants t WHERE t.id=? AND t.status='active' AND (SELECT COALESCE(SUM(units),0) FROM usage_events WHERE tenant_id=t.id AND occurred_at>=?) + ? <= ? ON CONFLICT(tenant_id,request_id) DO NOTHING"
+  ).bind(id, apiKeyId, agentId, eventType, units, requestId, now, tenantId, periodStart, units, limit);
+  return { statement, tenantId, requestId, apiKeyId, agentId, eventType, units, limit, periodStart };
 }
 
 export async function recordUsage(db, input, now = Math.floor(Date.now() / 1000)) {

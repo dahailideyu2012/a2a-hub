@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { submitTask, getTask, listTasks, cancelTask, handleA2ATaskRequest } from "./a2a-task-api.js";
 
-const identity = { tenantId: "tenant-1", scopes: ["tasks:write", "tasks:read", "tasks:cancel"] };
+const identity = { tenantId: "tenant-1", keyId: "key-1", scopes: ["tasks:write", "tasks:read", "tasks:cancel"] };
 const row = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", initiator_agent_id: "agent-1",
   target_agent_id: "agent-2", idempotency_key: "req-1", status: "submitted", task_json: '{"message":"hello"}',
   result_json: null, error_json: null, created_at: 10, updated_at: 10, completed_at: null };
@@ -14,7 +14,7 @@ function dbMock({ agent = { id: "agent-1" }, task = row, rows = [row], changes =
    return {
     sql, args: [],
     bind(...args) { this.args = args; return this; },
-    async first() { calls.push({sql,args:this.args}); if(sql.startsWith("SELECT id FROM agents")) return agent; if(sql.includes("FROM a2a_tasks")) return task; return null; },
+    async first() { calls.push({sql,args:this.args}); if(sql.startsWith("SELECT id FROM agents")) return agent; if(sql.includes("SELECT plan_code FROM tenants")) return {plan_code:"free"}; if(sql.includes("FROM usage_events WHERE tenant_id=? AND request_id=?")) return null; if(sql.includes("FROM a2a_tasks")) return task; return null; },
     async all() { calls.push({sql,args:this.args}); return {results:rows}; },
     async run() { calls.push({sql,args:this.args}); return {meta:{changes}}; },
    };
@@ -30,8 +30,9 @@ test("submission verifies active tenant-owned Agents and atomically creates task
  const db=dbMock();
  const out=await submitTask(db,identity,{contextId:"ctx-1",initiatorAgentId:"agent-1",targetAgentId:"agent-2",idempotencyKey:"req-1",task:{message:"hello"}},10);
  assert.equal(out.task.id,"task-1");
- assert.equal(db.calls.find(x=>x.batch)?.batch,2);
- assert.match(db.calls.find(x=>x.sql?.startsWith("INSERT INTO a2a_tasks")).sql,/ON CONFLICT\(tenant_id,idempotency_key\)/);
+ assert.equal(db.calls.find(x=>x.batch)?.batch,3);
+ assert.match(db.calls.find(x=>x.inBatch && x.sql?.startsWith("INSERT OR IGNORE INTO a2a_tasks")).sql,/WHERE EXISTS [(]SELECT 1 FROM usage_events/);
+ assert.match(db.calls.find(x=>x.inBatch && x.sql?.startsWith("INSERT OR IGNORE INTO a2a_tasks")).sql,/WHERE EXISTS [(]SELECT 1 FROM usage_events/);
  assert.match(db.calls.find(x=>x.sql?.startsWith("INSERT INTO task_outbox")).sql,/SELECT .* FROM a2a_tasks/);
 });
 test("submission rejects inactive initiator before any insert", async () => {
@@ -93,4 +94,28 @@ test("task lookup cannot disclose another tenant's colliding task id", async () 
  }};}};}};
  assert.equal(await getTask(db,"tenant-1","task-1"),null);
  assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
+});
+
+test("task submission is denied when the atomic usage reservation cannot be inserted", async () => {
+ const db=dbMock({task:null});
+ await assert.rejects(
+   ()=>submitTask(db,identity,{contextId:"ctx-1",initiatorAgentId:"agent-1",targetAgentId:"agent-2",idempotencyKey:"over-limit",task:{message:"hello"}},10),
+   error=>error.code==="quota_exceeded"
+ );
+ const batch=db.calls.filter(x=>x.inBatch);
+ assert.equal(batch.length,3);
+ assert.ok(batch[0].sql.startsWith("INSERT INTO usage_events"));
+ assert.ok(batch[1].sql.startsWith("INSERT OR IGNORE INTO a2a_tasks"));
+ assert.ok(batch[1].sql.includes("WHERE EXISTS (SELECT 1 FROM usage_events"));
+ assert.ok(batch[2].sql.startsWith("INSERT INTO task_outbox"));
+});
+
+test("HTTP task submission returns 429 when the tenant monthly allowance is exhausted", async () => {
+ const db=dbMock({task:null});
+ const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks",{
+  method:"POST",headers:{"content-type":"application/json"},
+  body:JSON.stringify({contextId:"ctx-1",initiatorAgentId:"agent-1",targetAgentId:"agent-2",idempotencyKey:"over-limit-http",task:{message:"hello"}}),
+ }),db,identity);
+ assert.equal(response.status,429);
+ assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
 });

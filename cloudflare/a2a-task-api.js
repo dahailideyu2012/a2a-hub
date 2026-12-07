@@ -1,3 +1,4 @@
+import { prepareUsageReservation } from "./usage-metering.js";
 const MAX_TASK_BYTES = 96 * 1024;
 const TASK_STATUSES = new Set(["submitted", "working", "input_required", "completed", "failed", "canceled"]);
 const TERMINAL = new Set(["completed", "failed", "canceled"]);
@@ -39,14 +40,37 @@ export async function submitTask(db, identity, input, now = Math.floor(Date.now(
   }
   const id = crypto.randomUUID();
   const outboxId = crypto.randomUUID();
+  const usageRequestId = "task:" + idempotencyKey;
+  const usage = await prepareUsageReservation(db, {
+    tenantId, apiKeyId: identity.keyId ?? null, agentId: initiatorAgentId,
+    eventType: "task.submitted", units: 1, requestId: usageRequestId,
+  }, now);
   await db.batch([
-    db.prepare("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,target_agent_id,idempotency_key,status,task_json,created_at,updated_at) VALUES(?,?,?,?,?,?,'submitted',?,?,?) ON CONFLICT(tenant_id,idempotency_key) DO NOTHING")
-      .bind(id, tenantId, contextId, initiatorAgentId, targetAgentId, idempotencyKey, taskJson, now, now),
+    usage.statement,
+    db.prepare("INSERT OR IGNORE INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,target_agent_id,idempotency_key,status,task_json,created_at,updated_at) SELECT ?,?,?,?,?,?,'submitted',?,?,? WHERE EXISTS (SELECT 1 FROM usage_events WHERE tenant_id=? AND request_id=? AND event_type=? AND units=? AND api_key_id IS ? AND agent_id IS ?)")
+      .bind(id, tenantId, contextId, initiatorAgentId, targetAgentId, idempotencyKey, taskJson, now, now,
+        tenantId, usageRequestId, usage.eventType, usage.units, usage.apiKeyId, usage.agentId),
     db.prepare("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) SELECT ?,tenant_id,id,task_json,'pending',0,?,?,? FROM a2a_tasks WHERE tenant_id=? AND idempotency_key=? ON CONFLICT(tenant_id,task_id) DO NOTHING")
       .bind(outboxId, now, now, now, tenantId, idempotencyKey),
   ]);
   const row = await db.prepare(SELECT_TASK + " WHERE tenant_id=? AND idempotency_key=? LIMIT 1").bind(tenantId, idempotencyKey).first();
-  if (!row) throw new Error("task persistence failed");
+  if (!row) {
+    const existingUsage = await db.prepare("SELECT id,units,event_type,api_key_id,agent_id FROM usage_events WHERE tenant_id=? AND request_id=? LIMIT 1")
+      .bind(tenantId, usageRequestId).first();
+    if (!existingUsage) {
+      const error = new Error("monthly usage quota exceeded");
+      error.code = "quota_exceeded";
+      throw error;
+    }
+    const sameUsage = Number(existingUsage.units) === usage.units && existingUsage.event_type === usage.eventType &&
+      (existingUsage.api_key_id ?? null) === usage.apiKeyId && (existingUsage.agent_id ?? null) === usage.agentId;
+    if (!sameUsage) {
+      const error = new Error("usage request id conflicts with another operation");
+      error.code = "idempotency_conflict";
+      throw error;
+    }
+    throw new Error("task persistence failed");
+  }
   const replayed = row.id !== id;
   if (replayed && (row.task_json !== taskJson || row.context_id !== contextId ||
       row.initiator_agent_id !== initiatorAgentId || (row.target_agent_id ?? null) !== targetAgentId)) {
@@ -121,6 +145,8 @@ export async function handleA2ATaskRequest(request, db, identity) {
     return json({ error: "not_found" }, 404);
   } catch (error) {
     if (error.code === "idempotency_conflict") return json({ error: "idempotency_conflict" }, 409);
+    if (error.code === "quota_exceeded") return json({ error: "monthly_usage_quota_exceeded" }, 429);
+    if (error.code === "tenant_inactive") return json({ error: "tenant_not_active" }, 403);
     if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.message === "insufficient_scope") return json({ error: "insufficient_scope" }, 403);
     return json({ error: "task_service_unavailable" }, 503);
