@@ -44,18 +44,19 @@ retryable; other HTTP errors and unsupported protocols fail the task.
 
 ## Lifecycle and delivery semantics
 
-The runtime atomically claims only `submitted` tasks by changing them to
-`working`. A duplicate delivery cannot execute a task already claimed or in a
-terminal state. Success transitions `working -> completed`; retryable failures
-return the task to `submitted` before returning a retryable response to Queue;
-permanent failures transition to `failed`.
+Migration `0007_task_execution_leases.sql` adds execution attempt counts,
+lease expiry and a random fencing token. The runtime atomically claims a
+`submitted` task, or reclaims a `working` task only after its lease expires.
+Success and failure finalization must match the current lease token, preventing
+a stale worker from overwriting a newer execution. Retryable failures return
+the task to `submitted`; permanent failures transition to `failed`.
 
+The scheduled dispatcher first recovers expired task leases, then dispatches
+their existing outbox rows again. Tasks that exhaust the configured execution
+attempt ceiling are marked failed and their outbox rows are dead-lettered.
 Queue delivery remains at-least-once, not exactly-once. The Agent endpoint must
 deduplicate using `taskId` (and may also use `outboxId`) because a worker can
 crash after the remote Agent has completed work but before the D1 result write.
-A task left in `working` by an abrupt runtime termination is not automatically
-reclaimed by this increment; lease-based execution recovery is a follow-up
-reliability task.
 
 ## Verification boundary
 
