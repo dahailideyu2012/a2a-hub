@@ -81,11 +81,66 @@ export async function recordUsage(db, input, now = Math.floor(Date.now() / 1000)
   return { accepted: true, replayed: false, eventId: rowId, usage: await getUsageSummary(db, tenantId, now) };
 }
 
+export async function listUsageEvents(db, tenantId, options = {}, now = Math.floor(Date.now() / 1000)) {
+  validId(tenantId, "tenantId");
+  const since = options.since ?? monthStart(now);
+  const until = options.until ?? now + 1;
+  const limit = options.limit ?? 50;
+  const after = options.after ?? "";
+  const eventType = options.eventType ?? "";
+  if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since) {
+    throw new RangeError("usage event time range is invalid");
+  }
+  if (until - since > 366 * 24 * 60 * 60) throw new RangeError("usage event range cannot exceed 366 days");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
+  if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("after cursor is invalid");
+  if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  const rows = await db.prepare(
+    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR event_type=?) ORDER BY id LIMIT ?"
+  ).bind(tenantId, since, until, after, eventType, eventType, limit + 1).all();
+  const found = rows.results || [];
+  const items = found.slice(0, limit).map((row) => ({
+    id: row.id,
+    eventType: row.event_type,
+    units: Number(row.units),
+    agentId: row.agent_id ?? null,
+    occurredAt: Number(row.occurred_at),
+  }));
+  return { items, nextCursor: found.length > limit ? items.at(-1).id : null, period: { since, until } };
+}
+
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
-  if (url.pathname !== "/v1/usage" || request.method !== "GET") return json({ error: "not_found" }, 404);
+  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events")) {
+    return json({ error: "not_found" }, 404);
+  }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
+  if (url.pathname === "/v1/usage/events") {
+    const allowed = new Set(["since", "until", "limit", "after", "eventType"]);
+    if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) return json({ error: "invalid_usage_parameter" }, 400);
+    const parseInteger = (name) => {
+      const raw = url.searchParams.get(name);
+      if (raw === null) return undefined;
+      if (!/^\\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+      const value = Number(raw);
+      if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
+      return value;
+    };
+    try {
+      const result = await listUsageEvents(db, identity.tenantId, {
+        since: parseInteger("since"),
+        until: parseInteger("until"),
+        limit: parseInteger("limit"),
+        after: url.searchParams.get("after") || "",
+        eventType: url.searchParams.get("eventType") || "",
+      });
+      return json(result);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+      return json({ error: "usage_unavailable" }, 503);
+    }
+  }
   const usage = await getUsageSummary(db, identity.tenantId);
   return usage ? json({ usage }) : json({ error: "tenant_not_found" }, 404);
 }
