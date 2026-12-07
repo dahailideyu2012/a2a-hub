@@ -4,11 +4,12 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write"];
-function dbMock({ rateLimit = true, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, usageError = false, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,prepare(sql){return {bind(...args){return {
   async first(){
    calls.push({sql,args});
+   if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
    if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(scopes),expires_at:null,tenant_status:"active"};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
@@ -100,4 +101,15 @@ test("routed API errors retain rate-limit headers", async () => {
  assert.equal(response.status,404);
  assert.equal(response.headers.get("x-ratelimit-limit"),"120");
  assert.equal(response.headers.get("x-ratelimit-remaining"),"119");
+});
+
+
+test("unexpected downstream failures become 503 responses with rate-limit headers", async () => {
+ const db=dbMock({usageError:true});
+ const response=await routeApiRequest(authorized("/v1/usage"),{A2A_HUB_DB:db,API_RATE_LIMIT_PER_MINUTE:"120"});
+ assert.equal(response.status,503);
+ assert.equal((await response.json()).error,"api_service_unavailable");
+ assert.equal(response.headers.get("x-ratelimit-limit"),"120");
+ assert.equal(response.headers.get("x-ratelimit-remaining"),"119");
+ assert.equal(response.headers.get("x-ratelimit-reset")!==null,true);
 });

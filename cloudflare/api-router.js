@@ -107,7 +107,14 @@ export async function routeApiRequest(request, env) {
     if (path.startsWith("/v1/sessions/")) return handleSessionRequest(request, env, identity);
     return json({ error: "not_found" }, 404);
   };
-  const response = await route();
+  let response;
+  try {
+    response = await route();
+  } catch {
+    // Convert unexpected downstream failures into a controlled API response;
+    // the rate-limit budget must remain observable on every routed response.
+    response = json({ error: "api_service_unavailable" }, 503);
+  }
   const headers = new Headers(response.headers);
   headers.set("x-ratelimit-limit", String(rate.limit));
   headers.set("x-ratelimit-remaining", String(rate.remaining));
