@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getSubscription, transitionSubscription, scheduleSubscriptionCancellation, handleSubscriptionRequest } from "./billing-subscriptions.js";
 function mock({current={status:"active"},results=[{meta:{changes:1}},{meta:{changes:1}}],row=null}={}){
- const calls=[];return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({sql,args:this.args});return sql.includes("FROM subscriptions WHERE tenant_id=? AND id=?")?current:row;}};},async batch(stmts){calls.push(...stmts.map(s=>({sql:s.sql,args:s.args})));return results;}};
+ const calls=[];return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({sql,args:this.args});return sql.startsWith("SELECT status FROM subscriptions")?current:(sql.includes("FROM subscriptions WHERE tenant_id=?")?row:null);}};},async batch(stmts){calls.push(...stmts.map(s=>({sql:s.sql,args:s.args})));return results;}};
 }
 test("subscription reads are tenant-scoped and never return provider secrets",async()=>{
  const db=mock({row:{id:"sub-1",provider:"stripe",provider_subscription_id:"remote-1",plan_code:"pro",status:"active",current_period_start:1,current_period_end:2,cancel_at_period_end:0,created_at:1,updated_at:2}});
