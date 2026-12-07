@@ -109,3 +109,13 @@ test("task submission is denied when the atomic usage reservation cannot be inse
  assert.ok(batch[1].sql.includes("WHERE EXISTS (SELECT 1 FROM usage_events"));
  assert.ok(batch[2].sql.startsWith("INSERT INTO task_outbox"));
 });
+
+test("HTTP task submission returns 429 when the tenant monthly allowance is exhausted", async () => {
+ const db=dbMock({task:null});
+ const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks",{
+  method:"POST",headers:{"content-type":"application/json"},
+  body:JSON.stringify({contextId:"ctx-1",initiatorAgentId:"agent-1",targetAgentId:"agent-2",idempotencyKey:"over-limit-http",task:{message:"hello"}}),
+ }),db,identity);
+ assert.equal(response.status,429);
+ assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
+});
