@@ -84,3 +84,20 @@ test("tenant-wide rate limit rejects authenticated API requests at the configure
  assert.equal(response.headers.get("retry-after")!==null,true);
  assert.equal((await response.json()).error,"rate_limit_exceeded");
 });
+
+test("successful tenant API responses expose remaining rate-limit budget", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/agents"),{A2A_HUB_DB:db,API_RATE_LIMIT_PER_MINUTE:"120"});
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get("x-ratelimit-limit"),"120");
+ assert.equal(response.headers.get("x-ratelimit-remaining"),"119");
+ assert.equal(response.headers.get("x-ratelimit-reset")!==null,true);
+ assert.equal(response.headers.get("retry-after"),null);
+});
+test("routed API errors retain rate-limit headers", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/not-a-route"),{A2A_HUB_DB:db,API_RATE_LIMIT_PER_MINUTE:"120"});
+ assert.equal(response.status,404);
+ assert.equal(response.headers.get("x-ratelimit-limit"),"120");
+ assert.equal(response.headers.get("x-ratelimit-remaining"),"119");
+});
