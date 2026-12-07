@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "cloudflare" / "usage-metering.js"
-MIGRATIONS = [ROOT / "cloudflare" / "migrations" / name for name in ("0001_commercial_core.sql", "0002_delivery_outbox.sql", "0003_a2a_tasks.sql", "0004_task_outbox.sql")]
+MIGRATIONS = [ROOT / "cloudflare" / "migrations" / name for name in ("0001_commercial_core.sql", "0002_delivery_outbox.sql", "0003_a2a_tasks.sql", "0004_task_outbox.sql", "0005_api_rate_limits.sql", "0006_outbox_lease_fencing.sql")]
 TASK_SOURCE = ROOT / "cloudflare" / "a2a-task-api.js"
 MESSAGE_SOURCE = ROOT / "cloudflare" / "message-api.js"
 NOW = 1764547200
