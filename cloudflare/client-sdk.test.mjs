@@ -69,3 +69,10 @@ test("SDK rejects insecure origins and malformed API keys", () => {
   assert.throws(() => new A2AHubClient({ baseUrl: "http://api.example.test", apiKey }), /HTTPS/);
   assert.throws(() => new A2AHubClient({ baseUrl: "https://api.example.test", apiKey: "not-a-key" }), /apiKey/);
 });
+
+test("SDK never forwards bearer credentials to a different origin", async () => {
+  let called = false;
+  const sdk = client(async () => { called = true; return new Response("{}"); });
+  await assert.rejects(() => sdk.request("https://attacker.example/collect"), /configured origin/);
+  assert.equal(called, false);
+});
