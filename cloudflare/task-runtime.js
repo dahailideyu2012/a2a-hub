@@ -1,0 +1,202 @@
+const MAX_RESULT_BYTES = 96 * 1024;
+const DEFAULT_TIMEOUT_MS = 15_000;
+const PROTOCOL = "http-json";
+
+function executionError(code, message, retryable = false) {
+  const error = new Error(message);
+  error.code = code;
+  error.retryable = retryable;
+  return error;
+}
+
+function validateEndpoint(value) {
+  let endpoint;
+  try { endpoint = new URL(value); } catch {
+    throw executionError("agent_endpoint_invalid", "Agent endpoint is invalid");
+  }
+  if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password ||
+      endpoint.hash || !endpoint.hostname || endpoint.hostname.includes(":") ||
+      /^\d+(?:\.\d+){3}$/.test(endpoint.hostname) ||
+      endpoint.hostname === "localhost" || endpoint.hostname.endsWith(".localhost") ||
+      endpoint.hostname.endsWith(".local") || endpoint.hostname.endsWith(".internal") ||
+      endpoint.hostname.endsWith(".test") || !endpoint.hostname.includes(".")) {
+    throw executionError("agent_endpoint_unsafe", "Agent endpoint must be a public HTTPS URL");
+  }
+  return endpoint;
+}
+
+export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120_000) {
+    throw new RangeError("timeoutMs must be between 100 and 120000");
+  }
+  return {
+    protocol: PROTOCOL,
+    async execute({ agent, task, taskId, contextId }) {
+      if (!agent || agent.protocol !== PROTOCOL || !agent.endpoint) {
+        throw executionError("agent_protocol_unsupported", "Agent does not expose the http-json execution protocol");
+      }
+      const endpoint = validateEndpoint(agent.endpoint);
+      let response;
+      try {
+        response = await fetchImpl(endpoint, {
+          method: "POST",
+          redirect: "manual",
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({
+            protocol: "a2a-hub.task.execute.v1",
+            taskId,
+            contextId,
+            task,
+          }),
+        });
+      } catch (error) {
+        throw executionError("agent_transport_failed", error?.name === "TimeoutError" ? "Agent execution timed out" : "Agent endpoint is unavailable", true);
+      }
+      if (response.status >= 300 && response.status < 400) {
+        try { await response.body?.cancel(); } catch {}
+        throw executionError("agent_redirect_rejected", "Agent redirects are not followed");
+      }
+      if (!response.ok) {
+        try { await response.body?.cancel(); } catch {}
+        const retryable = response.status === 408 || response.status === 425 ||
+          response.status === 429 || response.status >= 500;
+        throw executionError("agent_http_" + response.status, "Agent returned HTTP " + response.status, retryable);
+      }
+      const contentType = response.headers.get("content-type") || "";
+      if (!/^application\/(?:[a-z0-9.+-]*\+)?json(?:\s*;|$)/i.test(contentType)) {
+        try { await response.body?.cancel(); } catch {}
+        throw executionError("agent_response_not_json", "Agent response must be JSON");
+      }
+      const text = await response.text();
+      if (new TextEncoder().encode(text).byteLength > MAX_RESULT_BYTES) {
+        throw executionError("agent_result_too_large", "Agent result exceeds 96 KiB");
+      }
+      let decoded;
+      try { decoded = JSON.parse(text); } catch {
+        throw executionError("agent_response_invalid_json", "Agent response is not valid JSON");
+      }
+      if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
+        throw executionError("agent_response_invalid", "Agent response must be a JSON object");
+      }
+      return Object.prototype.hasOwnProperty.call(decoded, "result") ? decoded.result : decoded;
+    },
+  };
+}
+
+export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter()], now = () => Math.floor(Date.now() / 1000) }) {
+  if (!db || typeof db.prepare !== "function") throw new TypeError("db is required");
+  const adapterMap = new Map(adapters.map((adapter) => [adapter.protocol, adapter]));
+  return {
+    async execute({ tenantId, taskId }) {
+      if (typeof tenantId !== "string" || !tenantId.trim() ||
+          typeof taskId !== "string" || !taskId.trim()) {
+        throw executionError("task_identity_invalid", "Tenant and task identity are required");
+      }
+      const taskRow = await db.prepare(
+        "SELECT id,tenant_id,context_id,target_agent_id,status,task_json FROM a2a_tasks WHERE tenant_id=? AND id=? LIMIT 1"
+      ).bind(tenantId, taskId).first();
+      if (!taskRow) return { status: "ignored", reason: "task_not_found" };
+      if (["completed", "failed", "canceled"].includes(taskRow.status)) {
+        return { status: "ignored", reason: "task_terminal" };
+      }
+      if (taskRow.status !== "submitted") {
+        return { status: "ignored", reason: "task_already_claimed" };
+      }
+      const agent = taskRow.target_agent_id ? await db.prepare(
+        "SELECT id,tenant_id,protocol,endpoint,status FROM agents WHERE tenant_id=? AND id=? LIMIT 1"
+      ).bind(tenantId, taskRow.target_agent_id).first() : null;
+      if (!agent || agent.status !== "active") {
+        const error = executionError("target_agent_unavailable", "Target Agent is not active", true);
+        await db.prepare("UPDATE a2a_tasks SET status='submitted',updated_at=? WHERE tenant_id=? AND id=? AND status='submitted'")
+          .bind(now(), tenantId, taskId).run();
+        throw error;
+      }
+      const adapter = adapterMap.get(agent.protocol);
+      if (!adapter) {
+        const error = executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
+        await db.prepare("UPDATE a2a_tasks SET status='failed',error_json=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status='submitted'")
+          .bind(JSON.stringify({ code: error.code, message: error.message }), now(), now(), tenantId, taskId).run();
+        return { status: "failed", error: { code: error.code, message: error.message } };
+      }
+      const claimedAt = now();
+      const claimed = await db.prepare(
+        "UPDATE a2a_tasks SET status='working',updated_at=? WHERE tenant_id=? AND id=? AND status='submitted'"
+      ).bind(claimedAt, tenantId, taskId).run();
+      if (Number(claimed.meta?.changes || 0) !== 1) return { status: "ignored", reason: "task_claim_race" };
+      let task;
+      try { task = JSON.parse(taskRow.task_json); } catch {
+        const error = executionError("task_payload_invalid", "Stored task payload is invalid");
+        await db.prepare("UPDATE a2a_tasks SET status='failed',error_json=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status='working'")
+          .bind(JSON.stringify({ code: error.code, message: error.message }), now(), now(), tenantId, taskId).run();
+        return { status: "failed", error: { code: error.code, message: error.message } };
+      }
+      try {
+        const result = await adapter.execute({
+          agent, task, taskId, contextId: taskRow.context_id, tenantId,
+        });
+        const encoded = JSON.stringify(result === undefined ? null : result);
+        if (new TextEncoder().encode(encoded).byteLength > MAX_RESULT_BYTES) {
+          throw executionError("agent_result_too_large", "Agent result exceeds 96 KiB");
+        }
+        const completedAt = now();
+        const saved = await db.prepare(
+          "UPDATE a2a_tasks SET status='completed',result_json=?,error_json=NULL,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status='working'"
+        ).bind(encoded, completedAt, completedAt, tenantId, taskId).run();
+        return Number(saved.meta?.changes || 0) === 1
+          ? { status: "completed", result: result === undefined ? null : result }
+          : { status: "ignored", reason: "task_state_changed" };
+      } catch (error) {
+        const failedAt = now();
+        const retryable = error.retryable === true;
+        const nextStatus = retryable ? "submitted" : "failed";
+        await db.prepare(
+          "UPDATE a2a_tasks SET status=?,error_json=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status='working'"
+        ).bind(nextStatus, JSON.stringify({
+          code: error.code || "agent_execution_failed",
+          message: error.message || "Agent execution failed",
+        }), failedAt, retryable ? null : failedAt, tenantId, taskId).run();
+        if (retryable) throw error;
+        return { status: "failed", error: { code: error.code || "agent_execution_failed", message: error.message || "Agent execution failed" } };
+      }
+    },
+  };
+}
+
+export async function handleTaskExecutionRequest(request, env) {
+  if (request.method !== "POST" || request.headers.get("x-a2a-internal") !== "task-queue") {
+    return new Response(JSON.stringify({ error: "not_found" }), {
+      status: 404, headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  }
+  if (!env.A2A_HUB_DB) {
+    return new Response(JSON.stringify({ error: "database_unavailable" }), { status: 503 });
+  }
+  let body;
+  try { body = await request.json(); } catch {
+    return new Response(JSON.stringify({ error: "invalid_json" }), { status: 400 });
+  }
+  const tenantId = request.headers.get("x-a2a-tenant-id");
+  const taskId = request.headers.get("x-a2a-task-id");
+  if (!tenantId || !taskId || body.tenantId !== tenantId || body.taskId !== taskId) {
+    return new Response(JSON.stringify({ error: "task_identity_mismatch" }), { status: 400 });
+  }
+  try {
+    const runtime = createTaskRuntime({
+      db: env.A2A_HUB_DB,
+      adapters: env.TASK_ADAPTERS || [createHttpJsonAdapter()],
+    });
+    const outcome = await runtime.execute({ tenantId, taskId });
+    return new Response(JSON.stringify(outcome), {
+      status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  } catch (error) {
+    return new Response(JSON.stringify({ error: error.code || "task_execution_retryable" }), {
+      status: error.retryable ? 503 : 500,
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  }
+}
+
+export { MAX_RESULT_BYTES, PROTOCOL };
