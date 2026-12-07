@@ -90,7 +90,7 @@ export async function routeApiRequest(request, env) {
   });
 
   const route = async () => {
-    const rotateKeyMatch = /^\\/v1\\/api-keys\\/([^/]+)\\/rotate$/.exec(path);
+    const rotateKeyMatch = /^\/v1\/api-keys\/([^/]+)\/rotate$/.exec(path);
     if (rotateKeyMatch) {
       let keyId;
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
