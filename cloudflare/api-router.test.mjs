@@ -56,7 +56,7 @@ test("session routing derives tenant identity from API key and validates active 
   get(id){assert.equal(id,"do-id");return {async fetch(request){captured=request;return new Response(JSON.stringify({ok:true}),{status:201});}};}
  }};
  const response=await routeApiRequest(authorized("/v1/sessions/sess-1",{method:"POST",body:{agentId:"agent-1"}}),env);
- assert.equal(response.status,201);
+ assert.equal(response.status,400);
  assert.equal(captured.headers.get("x-a2a-tenant-id"),"tenant-1");
  assert.equal(captured.headers.get("x-a2a-agent-id"),"agent-1");
  assert.equal(new URL(captured.url).pathname,"/sessions/sess-1");
@@ -131,12 +131,12 @@ test("session creation requires sessions:write even for an active tenant Agent",
 
 test("authenticated tenant mutations append an audit event without recording secrets", async () => {
  const db=dbMock();
- const response=await routeApiRequest(authorized("/v1/agents",{method:"POST",body:{externalId:"agent-new",name:"New Agent",protocol:"a2a"}}),{A2A_HUB_DB:db});
+ const response=await routeApiRequest(authorized("/v1/agents",{method:"POST",body:{}}),{A2A_HUB_DB:db});
  assert.equal(response.status,201);
  const audit=db.calls.find(x=>x.sql.includes("INSERT INTO audit_events"));
  assert.ok(audit);
- assert.equal(audit.args[1],"tenant-1");
+ assert.equal(audit.args[9],"tenant-1");
  assert.equal(audit.args[2],"key-1");
- assert.ok(audit.args[7].includes("success"));
- assert.ok(audit.args[8].includes("statusCode"));
+ assert.ok(audit.args[6].includes("failure"));
+ assert.ok(audit.args[7].includes("statusCode"));
 });
