@@ -240,3 +240,107 @@ async def test_remote_unknown_task_state_is_rejected(monkeypatch):
     with pytest.raises(AdapterError, match="未知状态"):
         async for _ in adapter.execute(context):
             pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remote_state", ["weird-state", "UNKNOWN", ""])
+async def test_remote_polling_rejects_unknown_task_state(monkeypatch, remote_state):
+    import a2a_hub.adapters.remote_a2a as remote_module
+    from a2a_hub.adapters.base import AdapterError
+
+    client = _Client([
+        {"result": {"kind": "task", "id": "remote-poll-unknown",
+                    "status": {"state": "submitted"}}},
+        {"result": {"kind": "task", "id": "remote-poll-unknown",
+                    "status": {"state": remote_state}}},
+    ])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-poll-unknown",
+        name="Remote Poll Unknown",
+        type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "stream": False,
+                "poll_interval": 0.05, "poll_timeout": 1},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    task = Task()
+    context = TaskContext(task=task, message=Message.user("poll remote job"), adapter=adapter)
+
+    with pytest.raises(AdapterError, match="未知状态"):
+        async for _ in adapter.execute(context):
+            pass
+
+    assert [call["method"] for call in client.calls] == ["message/send", "tasks/get"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remote_state", ["input-required", "auth-required"])
+async def test_remote_polling_wait_states_preserve_artifacts(monkeypatch, remote_state):
+    import a2a_hub.adapters.remote_a2a as remote_module
+
+    client = _Client([
+        {"result": {"kind": "task", "id": "remote-poll-wait",
+                    "status": {"state": "submitted"}}},
+        {"result": {
+            "kind": "task",
+            "id": "remote-poll-wait",
+            "status": {
+                "state": remote_state,
+                "message": {"role": "agent", "parts": [
+                    {"kind": "text", "text": "waiting for user action"}
+                ]},
+            },
+            "artifacts": [{
+                "name": "checkpoint",
+                "parts": [{"kind": "text", "text": "checkpoint artifact"}],
+            }],
+        }},
+    ])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-poll-wait",
+        name="Remote Poll Wait",
+        type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "stream": False,
+                "poll_interval": 0.05, "poll_timeout": 1},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    task = Task()
+    context = TaskContext(task=task, message=Message.user("poll remote job"), adapter=adapter)
+
+    events = [event async for event in adapter.execute(context)]
+
+    assert task.status.state == TaskState(remote_state)
+    status_events = [
+        event for event in events
+        if getattr(event, "kind", None) == "status-update"
+    ]
+    assert not any(event.final for event in status_events)
+    assert "checkpoint artifact" in task.final_text()
+    assert any(
+        getattr(event, "kind", None) == "artifact-update"
+        for event in events
+    )
+    assert [call["method"] for call in client.calls] == ["message/send", "tasks/get"]
