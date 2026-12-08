@@ -1,0 +1,149 @@
+"""Remote A2A asynchronous task polling contract tests."""
+
+from __future__ import annotations
+
+import pytest
+
+from a2a_hub.adapters.base import TaskContext
+from a2a_hub.adapters.remote_a2a import RemoteA2AAdapter
+from a2a_hub.config import AgentSpec
+from a2a_hub.models import Message, Task, TaskState
+
+
+class _Response:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._payload
+
+
+class _Client:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def post(self, url, headers=None, json=None):
+        self.calls.append(json)
+        return _Response(self.responses.pop(0))
+
+
+@pytest.mark.asyncio
+async def test_remote_send_polls_tasks_get_until_terminal(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+
+    client = _Client([
+        {
+            "jsonrpc": "2.0",
+            "id": "req-local",
+            "result": {
+                "kind": "task",
+                "id": "remote-task-1",
+                "status": {"state": "submitted"},
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": "poll-local",
+            "result": {
+                "kind": "task",
+                "id": "remote-task-1",
+                "status": {
+                    "state": "completed",
+                    "message": {
+                        "role": "agent",
+                        "parts": [{"kind": "text", "text": "finished"}],
+                    },
+                },
+                "artifacts": [{
+                    "name": "result",
+                    "parts": [{"kind": "text", "text": "remote result"}],
+                }],
+            },
+        },
+    ])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote",
+        name="Remote",
+        type="remote_a2a",
+        config={
+            "url": "https://remote.example/a2a",
+            "stream": False,
+            "poll_interval": 0.05,
+            "poll_timeout": 1,
+        },
+    )
+    adapter = RemoteA2AAdapter(spec)
+    task = Task()
+    message = Message.user("run remote job")
+    context = TaskContext(task=task, message=message, adapter=adapter)
+
+    events = [event async for event in adapter.execute(context)]
+
+    assert [call["method"] for call in client.calls] == ["message/send", "tasks/get"]
+    assert client.calls[1]["params"] == {"id": "remote-task-1"}
+    assert task.status.state == TaskState.COMPLETED
+    assert "remote result" in task.final_text()
+    assert any(getattr(event, "final", False) for event in events)
+
+
+@pytest.mark.asyncio
+async def test_remote_send_rejects_tasks_get_rpc_error(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+    from a2a_hub.adapters.base import AdapterError
+
+    client = _Client([
+        {"result": {"kind": "task", "id": "remote-task-2", "status": {"state": "working"}}},
+        {"error": {"code": -32001, "message": "task not found"}},
+    ])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-error",
+        name="Remote Error",
+        type="remote_a2a",
+        config={
+            "url": "https://remote.example/a2a",
+            "stream": False,
+            "poll_interval": 0.05,
+            "poll_timeout": 1,
+        },
+    )
+    adapter = RemoteA2AAdapter(spec)
+    task = Task()
+    message = Message.user("run remote job")
+    context = TaskContext(task=task, message=message, adapter=adapter)
+
+    with pytest.raises(AdapterError, match="tasks/get 错误"):
+        async for _ in adapter.execute(context)
