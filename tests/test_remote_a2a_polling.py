@@ -148,3 +148,95 @@ async def test_remote_send_rejects_tasks_get_rpc_error(monkeypatch):
     with pytest.raises(AdapterError, match="tasks/get 错误"):
         async for _ in adapter.execute(context):
             pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("remote_state", "expected_final"),
+    [
+        ("failed", True),
+        ("canceled", True),
+        ("rejected", True),
+        ("input-required", False),
+        ("auth-required", False),
+    ],
+)
+async def test_remote_initial_non_success_states_are_not_overwritten(
+    monkeypatch, remote_state, expected_final
+):
+    import a2a_hub.adapters.remote_a2a as remote_module
+
+    client = _Client([{
+        "result": {
+            "kind": "task",
+            "id": "remote-terminal",
+            "status": {"state": remote_state},
+        }
+    }])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-terminal",
+        name="Remote Terminal",
+        type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "stream": False},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    task = Task()
+    context = TaskContext(task=task, message=Message.user("run remote job"), adapter=adapter)
+
+    events = [event async for event in adapter.execute(context)]
+
+    assert task.status.state == TaskState(remote_state)
+    status_events = [event for event in events if getattr(event, "kind", None) == "status-update"]
+    assert len([event for event in status_events if event.final]) == (1 if expected_final else 0)
+    assert len(client.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_remote_unknown_task_state_is_rejected(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+    from a2a_hub.adapters.base import AdapterError
+
+    client = _Client([{
+        "result": {
+            "kind": "task",
+            "id": "remote-unknown",
+            "status": {"state": "weird-state"},
+        }
+    }])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-unknown",
+        name="Remote Unknown",
+        type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "stream": False},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    task = Task()
+    context = TaskContext(task=task, message=Message.user("run remote job"), adapter=adapter)
+
+    with pytest.raises(AdapterError, match="未知状态"):
+        async for _ in adapter.execute(context):
+            pass

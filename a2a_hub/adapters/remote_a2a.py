@@ -138,8 +138,10 @@ class RemoteA2AAdapter(BaseAdapter):
 
         if not got:
             raise AdapterError("远程 agent 未返回任何内容")
-        for e in ctx.finish():
-            yield e
+        # 远端已明确给出终态或等待输入/授权时，不得用正常 finish 覆盖状态。
+        if ctx.task.status.state in {TaskState.SUBMITTED, TaskState.WORKING}:
+            for e in ctx.finish():
+                yield e
 
     # ------------------------------------------------------------------ #
 
@@ -183,14 +185,19 @@ class RemoteA2AAdapter(BaseAdapter):
     ) -> AsyncIterator[TaskEvent]:
         """处理 message/send 返回的异步 Task，并通过 tasks/get 轮询到终态。"""
         result = envelope.get("result") or {}
+        if result.get("kind") == "task":
+            task_id = result.get("id")
+            state = (result.get("status") or {}).get("state", "submitted")
+            if not task_id:
+                raise AdapterError("远程异步 Task 缺少 id")
+            known_states = {item.value for item in TaskState if item != TaskState.UNKNOWN}
+            if state not in known_states:
+                raise AdapterError(f"远程任务返回未知状态：{state}")
+
         for event in self._apply_rpc_result(ctx, envelope):
             yield event
 
-        if result.get("kind") != "task":
-            return
-        task_id = result.get("id")
-        state = (result.get("status") or {}).get("state", "submitted")
-        if not task_id or state not in {"submitted", "working"}:
+        if result.get("kind") != "task" or state not in {"submitted", "working"}:
             return
 
         deadline = asyncio.get_running_loop().time() + self.poll_timeout
@@ -226,21 +233,20 @@ class RemoteA2AAdapter(BaseAdapter):
             state = status.get("state", "working")
             message = status.get("message") or {}
             message_text = _parts_text(message.get("parts") or [])
-            try:
-                task_state = TaskState(state)
-            except ValueError:
-                task_state = TaskState.WORKING
+            if state not in {item.value for item in TaskState}:
+                raise AdapterError(f"远程任务返回未知状态：{state}")
+            task_state = TaskState(state)
             terminal = state in {"completed", "failed", "canceled", "rejected"}
             yield ctx.status(task_state, message_text or None, final=terminal)
 
-            if terminal:
+            if terminal or state in {"input-required", "auth-required"}:
                 for artifact in remote_task.get("artifacts") or []:
                     text = _artifact_text(artifact)
                     if text:
                         yield ctx.artifact(text, name=artifact.get("name") or "output", append=True)
                 return
             if state not in {"submitted", "working"}:
-                return
+                raise AdapterError(f"远程任务返回不支持的状态：{state}")
 
         raise AdapterError(
             f"远程任务 {task_id} 在 {self.poll_timeout:g}s 内未进入终态"
@@ -272,10 +278,10 @@ class RemoteA2AAdapter(BaseAdapter):
             state = (obj.get("status") or {}).get("state", "working")
             msg = ((obj.get("status") or {}).get("message") or {})
             text = _parts_text(msg.get("parts") or [])
-            try:
-                st = TaskState(state)
-            except ValueError:
-                st = TaskState.WORKING
+            known_states = {item.value for item in TaskState if item != TaskState.UNKNOWN}
+            if state not in known_states:
+                raise AdapterError(f"远程任务返回未知状态：{state}")
+            st = TaskState(state)
             out.append(ctx.status(st, text or None, final=bool(obj.get("final"))))
             return out
 
@@ -285,10 +291,10 @@ class RemoteA2AAdapter(BaseAdapter):
                 if text:
                     out.append(ctx.artifact(text, name="output", append=False))
             state = (obj.get("status") or {}).get("state", "completed")
-            try:
-                st = TaskState(state)
-            except ValueError:
-                st = TaskState.COMPLETED
+            known_states = {item.value for item in TaskState if item != TaskState.UNKNOWN}
+            if state not in known_states:
+                raise AdapterError(f"远程任务返回未知状态：{state}")
+            st = TaskState(state)
             out.append(ctx.status(st, final=st in {TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELED, TaskState.REJECTED}))
             return out
 
