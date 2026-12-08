@@ -7,6 +7,7 @@ Semantic Kernel 搭的服务）挂进来自动借力：拉取对方的 Agent Car
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, AsyncIterator
 
@@ -31,6 +32,8 @@ class RemoteA2AAdapter(BaseAdapter):
         self.headers = cfg.get("headers", {}) or {}
         self.timeout = float(cfg.get("timeout", 300))
         self.prefer_stream = bool(cfg.get("stream", True))
+        self.poll_interval = max(0.05, float(cfg.get("poll_interval", 1.0)))
+        self.poll_timeout = max(self.poll_interval, float(cfg.get("poll_timeout", 60.0)))
         self._remote_card: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ #
@@ -116,7 +119,7 @@ class RemoteA2AAdapter(BaseAdapter):
                 else:
                     resp = await client.post(self.endpoint, headers=headers, json=payload)
                     resp.raise_for_status()
-                    for ev in self._apply_rpc_result(ctx, resp.json()):
+                    async for ev in self._apply_rpc_result_with_poll(client, headers, ctx, resp.json()):
                         got = True
                         yield ev
             except httpx.HTTPStatusError as exc:
@@ -125,7 +128,7 @@ class RemoteA2AAdapter(BaseAdapter):
                     payload["method"] = "message/send"
                     resp = await client.post(self.endpoint, headers=headers, json=payload)
                     resp.raise_for_status()
-                    for ev in self._apply_rpc_result(ctx, resp.json()):
+                    async for ev in self._apply_rpc_result_with_poll(client, headers, ctx, resp.json()):
                         got = True
                         yield ev
                 else:
@@ -171,6 +174,78 @@ class RemoteA2AAdapter(BaseAdapter):
                     first = False
                     yield ev
 
+    async def _apply_rpc_result_with_poll(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        ctx: TaskContext,
+        envelope: dict[str, Any],
+    ) -> AsyncIterator[TaskEvent]:
+        """处理 message/send 返回的异步 Task，并通过 tasks/get 轮询到终态。"""
+        result = envelope.get("result") or {}
+        for event in self._apply_rpc_result(ctx, envelope):
+            yield event
+
+        if result.get("kind") != "task":
+            return
+        task_id = result.get("id")
+        state = (result.get("status") or {}).get("state", "submitted")
+        if not task_id or state not in {"submitted", "working"}:
+            return
+
+        deadline = asyncio.get_running_loop().time() + self.poll_timeout
+        while asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(self.poll_interval)
+            try:
+                response = await client.post(
+                    self.endpoint,
+                    headers=headers,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": f"poll-{ctx.task.id}",
+                        "method": "tasks/get",
+                        "params": {"id": task_id},
+                    },
+                )
+                response.raise_for_status()
+                envelope = response.json()
+            except httpx.HTTPError as exc:
+                raise AdapterError(
+                    f"远程任务轮询失败：{type(exc).__name__}: {exc}"
+                ) from exc
+
+            if envelope.get("error"):
+                err = envelope["error"]
+                raise AdapterError(
+                    f"远程 tasks/get 错误 {err.get('code')}: {err.get('message')}"
+                )
+            remote_task = envelope.get("result") or {}
+            if remote_task.get("kind") != "task":
+                raise AdapterError("远程 tasks/get 未返回 Task")
+            status = remote_task.get("status") or {}
+            state = status.get("state", "working")
+            message = status.get("message") or {}
+            message_text = _parts_text(message.get("parts") or [])
+            try:
+                task_state = TaskState(state)
+            except ValueError:
+                task_state = TaskState.WORKING
+            terminal = state in {"completed", "failed", "canceled", "rejected"}
+            yield ctx.status(task_state, message_text or None, final=terminal)
+
+            if terminal:
+                for artifact in remote_task.get("artifacts") or []:
+                    text = _artifact_text(artifact)
+                    if text:
+                        yield ctx.artifact(text, name=artifact.get("name") or "output", append=True)
+                return
+            if state not in {"submitted", "working"}:
+                return
+
+        raise AdapterError(
+            f"远程任务 {task_id} 在 {self.poll_timeout:g}s 内未进入终态"
+        )
+
     def _apply_rpc_result(self, ctx: TaskContext, envelope: dict) -> list[TaskEvent]:
         if envelope.get("error"):
             err = envelope["error"]
@@ -214,7 +289,7 @@ class RemoteA2AAdapter(BaseAdapter):
                 st = TaskState(state)
             except ValueError:
                 st = TaskState.COMPLETED
-            out.append(ctx.status(st, final=True))
+            out.append(ctx.status(st, final=st in {TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELED, TaskState.REJECTED}))
             return out
 
         if kind == "message":
