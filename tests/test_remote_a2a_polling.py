@@ -146,4 +146,5 @@ async def test_remote_send_rejects_tasks_get_rpc_error(monkeypatch):
     context = TaskContext(task=task, message=message, adapter=adapter)
 
     with pytest.raises(AdapterError, match="tasks/get 错误"):
-        async for _ in adapter.execute(context)
+        async for _ in adapter.execute(context):
+            pass
