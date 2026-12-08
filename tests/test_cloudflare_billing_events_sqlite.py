@@ -227,11 +227,18 @@ def test_usage_quota_insert_sql_enforces_exact_boundary_and_active_tenant() -> N
             ("tenant-2",),
         ).fetchone()[0] == 1000
 
-        db.execute("UPDATE tenants SET status='suspended' WHERE id='tenant-2'")
+        # Use a fresh tenant below quota so the active-status predicate is the
+        # only reason this reservation is rejected (not the quota ceiling).
+        db.execute(
+            "INSERT INTO tenants(id,slug,display_name,status,plan_code,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            ("tenant-3", "tenant-3", "tenant-3", "active", "free", 1, 1),
+        )
+        db.execute("UPDATE tenants SET status='suspended' WHERE id='tenant-3'")
         suspended = db.execute(
             sql,
             ("usage-suspended", None, None, "task.submitted", 1, "suspended", 1764547202,
-             "tenant-2", 1764547200, 1, 1000),
+             "tenant-3", 1764547200, 1, 1000),
         )
         assert suspended.rowcount == 0
     finally:
