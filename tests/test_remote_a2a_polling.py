@@ -600,7 +600,6 @@ async def test_remote_polling_retries_transient_http_status(monkeypatch, status_
     assert any(getattr(event, "final", False) for event in events)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("configured_retries", "expected_retries"),
     [(-1, 0), (0, 0), (1, 1), (5, 5), (99, 5)],
