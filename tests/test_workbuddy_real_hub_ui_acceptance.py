@@ -113,6 +113,7 @@ def test_proxy_replaces_user_connector_token_with_synthetic_token():
             self.end_headers()
 
         def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", "0") or 0))
             captured["token"] = self.headers.get("X-WorkBuddy-Connector-Token")
             body = b'{"ok":true}'
             self.send_response(200)
