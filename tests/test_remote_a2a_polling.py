@@ -620,6 +620,7 @@ async def test_remote_poll_retry_configuration_is_clamped(
 
 @pytest.mark.asyncio
 async def test_remote_poll_retry_backoff_per_attempt_is_capped_at_five_seconds(monkeypatch):
+    import asyncio
     import a2a_hub.adapters.remote_a2a as remote_module
 
     delays = []
