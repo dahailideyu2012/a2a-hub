@@ -34,7 +34,10 @@ class _Client:
 
     async def post(self, url, headers=None, json=None):
         self.calls.append(json)
-        return _Response(self.responses.pop(0))
+        response = self.responses.pop(0)
+        if isinstance(response, BaseException):
+            raise response
+        return response if hasattr(response, "raise_for_status") else _Response(response)
 
 
 @pytest.mark.asyncio
@@ -344,3 +347,151 @@ async def test_remote_polling_wait_states_preserve_artifacts(monkeypatch, remote
         for event in events
     )
     assert [call["method"] for call in client.calls] == ["message/send", "tasks/get"]
+
+
+
+@pytest.mark.asyncio
+async def test_remote_polling_retries_transient_transport_error(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(remote_module.asyncio, "sleep", no_sleep)
+    client = _Client([
+        {"result": {"kind": "task", "id": "retry-task",
+                    "status": {"state": "submitted"}}},
+        remote_module.httpx.ConnectError("temporary connection reset"),
+        {"result": {"kind": "task", "id": "retry-task",
+                    "status": {"state": "completed"}}},
+    ])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-retry",
+        name="Remote Retry",
+        type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "stream": False,
+                "poll_interval": 0.01, "poll_timeout": 1, "poll_retries": 2},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    task = Task()
+    context = TaskContext(task=task, message=Message.user("retry remote job"), adapter=adapter)
+
+    events = [event async for event in adapter.execute(context)]
+
+    assert len(client.calls) == 3
+    assert [call["method"] for call in client.calls] == [
+        "message/send", "tasks/get", "tasks/get"
+    ]
+    assert task.status.state == TaskState.COMPLETED
+    assert any(getattr(event, "final", False) for event in events)
+
+
+@pytest.mark.asyncio
+async def test_remote_polling_stops_after_bounded_transport_retries(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+    from a2a_hub.adapters.base import AdapterError
+
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(remote_module.asyncio, "sleep", no_sleep)
+    client = _Client([
+        {"result": {"kind": "task", "id": "retry-exhausted",
+                    "status": {"state": "submitted"}}},
+        remote_module.httpx.ConnectError("temporary 1"),
+        remote_module.httpx.ConnectError("temporary 2"),
+        remote_module.httpx.ConnectError("temporary 3"),
+    ])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-retry-exhausted",
+        name="Remote Retry Exhausted",
+        type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "stream": False,
+                "poll_interval": 0.01, "poll_timeout": 1, "poll_retries": 2},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    context = TaskContext(
+        task=Task(), message=Message.user("retry remote job"), adapter=adapter
+    )
+
+    with pytest.raises(AdapterError, match="轮询失败"):
+        async for _ in adapter.execute(context):
+            pass
+
+    assert len(client.calls) == 4
+    assert all(call["method"] == "tasks/get" for call in client.calls[1:])
+
+
+@pytest.mark.asyncio
+async def test_remote_polling_does_not_retry_non_transient_http_status(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+    from a2a_hub.adapters.base import AdapterError
+
+    class _BadRequestResponse:
+        status_code = 400
+
+        def raise_for_status(self):
+            request = remote_module.httpx.Request("POST", "https://remote.example/a2a")
+            response = remote_module.httpx.Response(400, request=request)
+            raise remote_module.httpx.HTTPStatusError(
+                "bad request", request=request, response=response
+            )
+
+    client = _Client([
+        {"result": {"kind": "task", "id": "no-retry",
+                    "status": {"state": "submitted"}}},
+        _BadRequestResponse(),
+    ])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return await client.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-no-retry",
+        name="Remote No Retry",
+        type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "stream": False,
+                "poll_interval": 0.01, "poll_timeout": 1, "poll_retries": 2},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    context = TaskContext(
+        task=Task(), message=Message.user("do not retry 400"), adapter=adapter
+    )
+
+    with pytest.raises(AdapterError, match="HTTP 400"):
+        async for _ in adapter.execute(context):
+            pass
+
+    assert len(client.calls) == 2
