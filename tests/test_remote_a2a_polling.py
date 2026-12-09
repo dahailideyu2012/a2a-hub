@@ -540,7 +540,7 @@ async def test_remote_poll_retry_backoff_cannot_exceed_poll_deadline(monkeypatch
 
     assert len(client.calls) == 1
     assert len(delays) == 1
-    assert 0 < delays[0] <= 0.02
+    assert 0 < delays[0] <= 0.020001  # allow sub-microsecond float rounding
 
 
 @pytest.mark.asyncio
