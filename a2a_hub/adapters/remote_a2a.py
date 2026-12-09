@@ -183,8 +183,9 @@ class RemoteA2AAdapter(BaseAdapter):
         headers: dict[str, str],
         ctx: TaskContext,
         task_id: str,
+        deadline: float,
     ) -> dict[str, Any]:
-        """Retry transient tasks/get transport and gateway failures with bounded backoff."""
+        """Retry transient tasks/get failures without exceeding the poll deadline."""
         payload = {
             "jsonrpc": "2.0",
             "id": f"poll-{ctx.task.id}",
@@ -192,13 +193,24 @@ class RemoteA2AAdapter(BaseAdapter):
             "params": {"id": task_id},
         }
         retryable_statuses = {429, 500, 502, 503, 504}
+        loop = asyncio.get_running_loop()
         for attempt in range(self.poll_retries + 1):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise AdapterError(
+                    f"远程任务 {task_id} 已超过 {self.poll_timeout:g}s 轮询时限"
+                )
             try:
-                response = await client.post(
-                    self.endpoint, headers=headers, json=payload
+                response = await asyncio.wait_for(
+                    client.post(self.endpoint, headers=headers, json=payload),
+                    timeout=remaining,
                 )
                 response.raise_for_status()
                 return response.json()
+            except asyncio.TimeoutError as exc:
+                raise AdapterError(
+                    f"远程任务 {task_id} 已超过 {self.poll_timeout:g}s 轮询时限"
+                ) from exc
             except httpx.HTTPStatusError as exc:
                 retryable = exc.response.status_code in retryable_statuses
                 if not retryable or attempt >= self.poll_retries:
@@ -210,7 +222,18 @@ class RemoteA2AAdapter(BaseAdapter):
                     raise AdapterError(
                         f"远程任务轮询失败：{type(exc).__name__}: {exc}"
                     ) from exc
-            await asyncio.sleep(min(self.poll_interval * (2 ** attempt), 5.0))
+
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise AdapterError(
+                    f"远程任务 {task_id} 已超过 {self.poll_timeout:g}s 轮询时限"
+                )
+            backoff = min(self.poll_interval * (2 ** attempt), 5.0, remaining)
+            await asyncio.sleep(backoff)
+            if loop.time() >= deadline:
+                raise AdapterError(
+                    f"远程任务 {task_id} 已超过 {self.poll_timeout:g}s 轮询时限"
+                )
         raise AdapterError("远程任务轮询失败：重试次数耗尽")
 
     async def _apply_rpc_result_with_poll(
@@ -237,11 +260,15 @@ class RemoteA2AAdapter(BaseAdapter):
         if result.get("kind") != "task" or state not in {"submitted", "working"}:
             return
 
-        deadline = asyncio.get_running_loop().time() + self.poll_timeout
-        while asyncio.get_running_loop().time() < deadline:
-            await asyncio.sleep(self.poll_interval)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.poll_timeout
+        while loop.time() < deadline:
+            remaining = deadline - loop.time()
+            await asyncio.sleep(min(self.poll_interval, remaining))
+            if loop.time() >= deadline:
+                break
             envelope = await self._get_remote_task_with_retry(
-                client, headers, ctx, task_id
+                client, headers, ctx, task_id, deadline
             )
 
             if envelope.get("error"):
