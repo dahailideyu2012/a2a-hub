@@ -447,18 +447,17 @@ async def test_remote_polling_stops_after_bounded_transport_retries(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_remote_polling_does_not_retry_non_transient_http_status(monkeypatch):
+@pytest.mark.parametrize("status_code", [400, 401, 403, 404])
+async def test_remote_polling_does_not_retry_non_transient_http_status(monkeypatch, status_code):
     import a2a_hub.adapters.remote_a2a as remote_module
     from a2a_hub.adapters.base import AdapterError
 
     class _BadRequestResponse:
-        status_code = 400
-
         def raise_for_status(self):
             request = remote_module.httpx.Request("POST", "https://remote.example/a2a")
-            response = remote_module.httpx.Response(400, request=request)
+            response = remote_module.httpx.Response(status_code, request=request)
             raise remote_module.httpx.HTTPStatusError(
-                "bad request", request=request, response=response
+                f"non-retryable HTTP {status_code}", request=request, response=response
             )
 
     client = _Client([
@@ -490,7 +489,7 @@ async def test_remote_polling_does_not_retry_non_transient_http_status(monkeypat
         task=Task(), message=Message.user("do not retry 400"), adapter=adapter
     )
 
-    with pytest.raises(AdapterError, match="HTTP 400"):
+    with pytest.raises(AdapterError, match=f"HTTP {status_code}"):
         async for _ in adapter.execute(context):
             pass
 
@@ -545,7 +544,8 @@ async def test_remote_poll_retry_backoff_cannot_exceed_poll_deadline(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_remote_polling_retries_http_429(monkeypatch):
+@pytest.mark.parametrize("status_code", [429, 500, 502, 503, 504])
+async def test_remote_polling_retries_transient_http_status(monkeypatch, status_code):
     import a2a_hub.adapters.remote_a2a as remote_module
 
     async def no_sleep(_delay):
@@ -553,19 +553,19 @@ async def test_remote_polling_retries_http_429(monkeypatch):
 
     monkeypatch.setattr(remote_module.asyncio, "sleep", no_sleep)
 
-    class _RateLimitedResponse:
+    class _TransientResponse:
         def raise_for_status(self):
             request = remote_module.httpx.Request("POST", "https://remote.example/a2a")
-            response = remote_module.httpx.Response(429, request=request)
+            response = remote_module.httpx.Response(status_code, request=request)
             raise remote_module.httpx.HTTPStatusError(
-                "rate limited", request=request, response=response
+                f"transient HTTP {status_code}", request=request, response=response
             )
 
     client = _Client([
-        {"result": {"kind": "task", "id": "retry-429",
+        {"result": {"kind": "task", "id": "retry-transient",
                     "status": {"state": "submitted"}}},
-        _RateLimitedResponse(),
-        {"result": {"kind": "task", "id": "retry-429",
+        _TransientResponse(),
+        {"result": {"kind": "task", "id": "retry-transient",
                     "status": {"state": "completed"}}},
     ])
 
@@ -581,15 +581,15 @@ async def test_remote_polling_retries_http_429(monkeypatch):
 
     monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
     spec = AgentSpec(
-        id="remote-retry-429",
-        name="Remote Retry 429",
+        id=f"remote-retry-{status_code}",
+        name="Remote Retry Transient",
         type="remote_a2a",
         config={"url": "https://remote.example/a2a", "stream": False,
                 "poll_interval": 0.01, "poll_timeout": 1, "poll_retries": 1},
     )
     adapter = RemoteA2AAdapter(spec)
     context = TaskContext(
-        task=Task(), message=Message.user("retry after rate limit"), adapter=adapter
+        task=Task(), message=Message.user("retry transient status"), adapter=adapter
     )
 
     events = [event async for event in adapter.execute(context)]
@@ -616,3 +616,50 @@ async def test_remote_poll_retry_configuration_is_clamped(
     )
     adapter = RemoteA2AAdapter(spec)
     assert adapter.poll_retries == expected_retries
+
+
+@pytest.mark.asyncio
+async def test_remote_poll_retry_backoff_per_attempt_is_capped_at_five_seconds(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+
+    delays = []
+
+    async def record_sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(remote_module.asyncio, "sleep", record_sleep)
+
+    class _BadGatewayResponse:
+        def raise_for_status(self):
+            request = remote_module.httpx.Request("POST", "https://remote.example/a2a")
+            response = remote_module.httpx.Response(503, request=request)
+            raise remote_module.httpx.HTTPStatusError(
+                "gateway unavailable", request=request, response=response
+            )
+
+    client = _Client([
+        _BadGatewayResponse(), _BadGatewayResponse(), _BadGatewayResponse(),
+        _BadGatewayResponse(), _BadGatewayResponse(),
+        {"result": {"kind": "task", "id": "retry-backoff-cap",
+                    "status": {"state": "completed"}}},
+    ])
+    spec = AgentSpec(
+        id="remote-backoff-cap",
+        name="Remote Backoff Cap",
+        type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "poll_interval": 10,
+                "poll_timeout": 60, "poll_retries": 5},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    context = TaskContext(
+        task=Task(), message=Message.user("cap retry delay"), adapter=adapter
+    )
+
+    result = await adapter._get_remote_task_with_retry(
+        client, {}, context, "remote-backoff-cap-task",
+        asyncio.get_running_loop().time() + 100,
+    )
+
+    assert result["result"]["status"]["state"] == "completed"
+    assert len(client.calls) == 6
+    assert delays == [5.0, 5.0, 5.0, 5.0, 5.0]
