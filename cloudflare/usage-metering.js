@@ -164,7 +164,8 @@ export async function getApiKeyUsageSummary(db,tenantId,apiKeyId,options={},now=
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
-  const apiKeyUsageMatch = /^\/v1\/usage\/api-keys\/([^/]+)$/.exec(url.pathname);\n  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events" && !apiKeyUsageMatch)) {
+  const apiKeyUsageMatch = /^\/v1\/usage\/api-keys\/([^/]+)$/.exec(url.pathname);
+  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events" && !apiKeyUsageMatch)) {
     return json({ error: "not_found" }, 404);
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
