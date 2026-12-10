@@ -130,6 +130,12 @@ export async function handleUsageRequest(request, db, identity) {
   if (url.pathname === "/v1/usage/events") {
     const allowed = new Set(["since", "until", "limit", "after", "eventType"]);
     if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) return json({ error: "invalid_usage_parameter" }, 400);
+    for (const key of allowed) {
+      const values = url.searchParams.getAll(key);
+      if (values.length > 1 || (values.length === 1 && values[0] === "")) {
+        return json({ error: "invalid_usage_parameter", parameter: key }, 400);
+      }
+    }
     const parseInteger = (name) => {
       const raw = url.searchParams.get(name);
       if (raw === null) return undefined;
