@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, getUsageBreakdown, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [] } = {}) {
   const calls = [];
@@ -133,4 +133,43 @@ test("usage summary and atomic reservations use the active plan catalog allowanc
   }, 1764547200);
   const insert = reservationDb.calls.find((call) => call.sql.startsWith("INSERT INTO usage_events"));
   assert.equal(insert.args.at(-1), 7);
+});
+
+test("usage breakdown groups tenant-scoped units by the selected safe dimension", async () => {
+  const rows = [{ dimension_id: "agent-1", used_units: 7, event_count: 3 }, { dimension_id: null, used_units: 2, event_count: 1 }];
+  const db = fakeDb({ events: rows });
+  const result = await getUsageBreakdown(db, "tenant-1", { since: 100, until: 200, dimension: "agent", limit: 5 }, 150);
+  assert.equal(result.dimension, "agent");
+  assert.deepEqual(result.items, [{ id: "agent-1", used: 7, events: 3 }, { id: null, used: 2, events: 1 }]);
+  assert.match(db.calls[0].sql, /agent_id AS dimension_id/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\\? AND occurred_at>=\\? AND occurred_at<\\?/);
+  assert.match(db.calls[0].sql, /GROUP BY agent_id ORDER BY used_units DESC,dimension_id ASC LIMIT \\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 200, 5]);
+  const keyDb = fakeDb({ events: [{ dimension_id: "key-1", used_units: 9, event_count: 4 }] });
+  await getUsageBreakdown(keyDb, "tenant-1", { since: 100, until: 200, dimension: "apiKey" }, 150);
+  assert.match(keyDb.calls[0].sql, /api_key_id AS dimension_id/);
+});
+
+test("usage breakdown rejects unsafe dimensions and invalid ranges before DB access", async () => {
+  const db = fakeDb();
+  await assert.rejects(() => getUsageBreakdown(db, "tenant-1", { dimension: "tenant_id;DROP TABLE" }), /dimension is unsupported/);
+  await assert.rejects(() => getUsageBreakdown(db, "tenant-1", { since: 100, until: 100 }), /time range is invalid/);
+  assert.equal(db.calls.length, 0);
+});
+
+test("usage breakdown HTTP route enforces scope and rejects duplicate, empty or unknown parameters", async () => {
+  const deniedDb = fakeDb();
+  const denied = await handleUsageRequest(new Request("https://hub/v1/usage/breakdown"), deniedDb, { tenantId: "tenant-1", scopes: [] });
+  assert.equal(denied.status, 403);
+  assert.equal(deniedDb.calls.length, 0);
+  const okDb = fakeDb({ events: [{ dimension_id: "agent-1", used_units: 5, event_count: 2 }] });
+  const ok = await handleUsageRequest(new Request("https://hub/v1/usage/breakdown?dimension=agent&since=100&until=200"), okDb, { tenantId: "tenant-1", scopes: ["usage:read"] });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).items[0].id, "agent-1");
+  for (const query of ["dimension=", "dimension=agent&dimension=apiKey", "unknown=1"]) {
+    const invalidDb = fakeDb();
+    const invalid = await handleUsageRequest(new Request("https://hub/v1/usage/breakdown?" + query), invalidDb, { tenantId: "tenant-1", scopes: ["usage:read"] });
+    assert.equal(invalid.status, 400, query);
+    assert.equal(invalidDb.calls.length, 0, query);
+  }
 });
