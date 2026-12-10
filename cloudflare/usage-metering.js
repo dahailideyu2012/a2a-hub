@@ -99,30 +99,49 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   const limit = options.limit ?? 50;
   const after = options.after ?? "";
   const eventType = options.eventType ?? "";
+  const apiKeyId = options.apiKeyId ?? "";
+  const agentId = options.agentId ?? "";
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since) {
     throw new RangeError("usage event time range is invalid");
   }
   if (until - since > 366 * 24 * 60 * 60) throw new RangeError("usage event range cannot exceed 366 days");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
-  if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("after cursor is invalid");
+  if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) throw new TypeError("after cursor is invalid");
   if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  const validFilterId = (value) => !value || (typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value));
+  if (!validFilterId(apiKeyId)) throw new TypeError("apiKeyId is invalid");
+  if (!validFilterId(agentId)) throw new TypeError("agentId is invalid");
+
   let afterAt = since;
   if (after) {
+    const cursorClauses = ["tenant_id=?", "id=?", "occurred_at>=?", "occurred_at<?"];
+    const cursorArgs = [tenantId, after, since, until];
+    if (eventType) { cursorClauses.push("event_type=?"); cursorArgs.push(eventType); }
+    if (apiKeyId) { cursorClauses.push("api_key_id=?"); cursorArgs.push(apiKeyId); }
+    if (agentId) { cursorClauses.push("agent_id=?"); cursorArgs.push(agentId); }
     const cursor = await db.prepare(
-      "SELECT id,occurred_at FROM usage_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) LIMIT 1"
-    ).bind(tenantId, after, since, until, eventType, eventType).first();
+      "SELECT id,occurred_at FROM usage_events WHERE " + cursorClauses.join(" AND ") + " LIMIT 1"
+    ).bind(...cursorArgs).first();
     if (!cursor) throw new TypeError("after cursor is invalid");
     afterAt = Number(cursor.occurred_at);
     if (!Number.isSafeInteger(afterAt) || afterAt < since || afterAt >= until) throw new TypeError("after cursor is invalid");
   }
+
+  const clauses = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "(occurred_at>? OR (occurred_at=? AND id>?))"];
+  const args = [tenantId, since, until, afterAt, afterAt, after];
+  if (eventType) { clauses.push("event_type=?"); args.push(eventType); }
+  if (apiKeyId) { clauses.push("api_key_id=?"); args.push(apiKeyId); }
+  if (agentId) { clauses.push("agent_id=?"); args.push(agentId); }
+  args.push(limit + 1);
   const rows = await db.prepare(
-    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (occurred_at>? OR (occurred_at=? AND id>?)) AND (?='' OR event_type=?) ORDER BY occurred_at ASC,id ASC LIMIT ?"
-  ).bind(tenantId, since, until, afterAt, afterAt, after, eventType, eventType, limit + 1).all();
+    "SELECT id,event_type,units,api_key_id,agent_id,occurred_at FROM usage_events WHERE " + clauses.join(" AND ") + " ORDER BY occurred_at ASC,id ASC LIMIT ?"
+  ).bind(...args).all();
   const found = rows.results || [];
   const items = found.slice(0, limit).map((row) => ({
     id: row.id,
     eventType: row.event_type,
     units: Number(row.units),
+    apiKeyId: row.api_key_id ?? null,
     agentId: row.agent_id ?? null,
     occurredAt: Number(row.occurred_at),
   }));
@@ -137,8 +156,13 @@ export async function handleUsageRequest(request, db, identity) {
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
   if (url.pathname === "/v1/usage/events") {
-    const allowed = new Set(["since", "until", "limit", "after", "eventType"]);
-    if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) return json({ error: "invalid_usage_parameter" }, 400);
+    const allowed = new Set(["since", "until", "limit", "after", "eventType", "apiKeyId", "agentId"]);
+    const queryKeys = [...url.searchParams.keys()];
+    if (queryKeys.some((key) => !allowed.has(key)) ||
+        [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+        [...url.searchParams.entries()].some(([, value]) => value === "")) {
+      return json({ error: "invalid_usage_parameter" }, 400);
+    }
     const parseInteger = (name) => {
       const raw = url.searchParams.get(name);
       if (raw === null) return undefined;
@@ -154,6 +178,8 @@ export async function handleUsageRequest(request, db, identity) {
         limit: parseInteger("limit"),
         after: url.searchParams.get("after") || "",
         eventType: url.searchParams.get("eventType") || "",
+        apiKeyId: url.searchParams.get("apiKeyId") || "",
+        agentId: url.searchParams.get("agentId") || "",
       });
       return json(result);
     } catch (error) {
