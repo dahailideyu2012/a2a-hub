@@ -19,13 +19,26 @@ export async function getSubscription(db,tenantId){
   return {id:row.id,plan:row.plan_code,status:row.status,provider:row.provider,providerSubscriptionId:row.provider_subscription_id,currentPeriodStart:row.current_period_start,currentPeriodEnd:row.current_period_end,cancelAtPeriodEnd:Boolean(row.cancel_at_period_end),canceledAt:row.canceled_at,includedUnits:Number(row.included_units),createdAt:row.created_at,updatedAt:row.updated_at};
 }
 
-export async function listBillingInvoices(db,tenantId,{limit=50,after=""}={}){
+export async function listBillingInvoices(db,tenantId,{limit=50,after=""}={}) {
   valid(tenantId,"tenantId");
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
-  if(after&&!ID.test(after))throw new TypeError("cursor is invalid");
-  const result=await db.prepare("SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?").bind(tenantId,after,limit+1).all();
+  if(after&&(typeof after!=="string"||!ID.test(after)))throw new TypeError("cursor is invalid");
+
+  let cursor=null;
+  if(after){
+    cursor=await db.prepare("SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? LIMIT 1").bind(tenantId,after).first();
+    if(!cursor)throw new TypeError("cursor is invalid");
+  }
+
+  const query=cursor
+    ? db.prepare("SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at FROM billing_invoices WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
+      .bind(tenantId,cursor.created_at,cursor.created_at,cursor.id,limit+1)
+    : db.prepare("SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at FROM billing_invoices WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?")
+      .bind(tenantId,limit+1);
+  const result=await query.all();
   const rows=result.results||[];
-  return {items:rows.slice(0,limit).map(r=>({id:r.id,subscriptionId:r.subscription_id,providerInvoiceId:r.provider_invoice_id,invoiceNumber:r.invoice_number,status:r.status,currency:r.currency,amountDue:Number(r.amount_due),amountPaid:Number(r.amount_paid),periodStart:r.period_start,periodEnd:r.period_end,issuedAt:r.issued_at,paidAt:r.paid_at,createdAt:r.created_at})),nextCursor:rows.length>limit?rows[limit-1].id:null};
+  const items=rows.slice(0,limit).map(r=>({id:r.id,subscriptionId:r.subscription_id,providerInvoiceId:r.provider_invoice_id,invoiceNumber:r.invoice_number,status:r.status,currency:r.currency,amountDue:Number(r.amount_due),amountPaid:Number(r.amount_paid),periodStart:r.period_start,periodEnd:r.period_end,issuedAt:r.issued_at,paidAt:r.paid_at,createdAt:r.created_at}));
+  return {items,nextCursor:rows.length>limit?items.at(-1).id:null};
 }
 
 // Call only after the provider signature has been verified by the webhook adapter.
