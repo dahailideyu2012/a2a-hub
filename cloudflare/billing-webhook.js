@@ -57,8 +57,11 @@ async function verifySignature(secret, timestamp, rawBody, signature) {
 }
 
 function stripeMetadata(object) {
-  return object?.metadata || object?.subscription_details?.metadata ||
-    object?.parent?.subscription_details?.metadata || {};
+  return {
+    ...(object?.parent?.subscription_details?.metadata || {}),
+    ...(object?.subscription_details?.metadata || {}),
+    ...(object?.metadata || {}),
+  };
 }
 
 function stripeSubscriptionId(object) {
