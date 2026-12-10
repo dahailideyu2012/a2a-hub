@@ -503,11 +503,22 @@ async def test_remote_poll_retry_backoff_cannot_exceed_poll_deadline(monkeypatch
     from a2a_hub.adapters.base import AdapterError
 
     delays = []
-    real_sleep = asyncio.sleep
+    request_timeouts = []
+    loop = asyncio.get_running_loop()
+    fake_now = [loop.time()]
+    deadline = fake_now[0] + 0.02
 
-    async def record_sleep(delay):
+    # Use a deterministic monotonic clock: real 20ms sleeps are shorter than
+    # Windows timer resolution and can make this deadline test flaky.
+    monkeypatch.setattr(loop, "time", lambda: fake_now[0])
+
+    async def advance_sleep(delay):
         delays.append(delay)
-        await real_sleep(delay)
+        fake_now[0] += delay
+
+    async def immediate_wait_for(awaitable, timeout):
+        request_timeouts.append(timeout)
+        return await awaitable
 
     class _BadGatewayResponse:
         def raise_for_status(self):
@@ -529,9 +540,8 @@ async def test_remote_poll_retry_backoff_cannot_exceed_poll_deadline(monkeypatch
     context = TaskContext(
         task=Task(), message=Message.user("respect poll deadline"), adapter=adapter
     )
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 0.02
-    monkeypatch.setattr(remote_module.asyncio, "sleep", record_sleep)
+    monkeypatch.setattr(remote_module.asyncio, "sleep", advance_sleep)
+    monkeypatch.setattr(remote_module.asyncio, "wait_for", immediate_wait_for)
 
     with pytest.raises(AdapterError, match="轮询时限"):
         await adapter._get_remote_task_with_retry(
@@ -540,7 +550,9 @@ async def test_remote_poll_retry_backoff_cannot_exceed_poll_deadline(monkeypatch
 
     assert len(client.calls) == 1
     assert len(delays) == 1
-    assert 0 < delays[0] <= 0.020001  # allow sub-microsecond float rounding
+    assert delays == [0.02]
+    assert request_timeouts == [0.02]
+    assert fake_now[0] >= deadline
 
 
 @pytest.mark.asyncio
