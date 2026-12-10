@@ -44,9 +44,9 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
   let query;
   if(!hasFilters){
     query=cursor
-      ? db.prepare("SELECT "+columns+" FROM billing_invoices WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
+      ? db.prepare("SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at FROM billing_invoices WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
         .bind(tenantId,cursor.created_at,cursor.created_at,cursor.id,limit+1)
-      : db.prepare("SELECT "+columns+" FROM billing_invoices WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?")
+      : db.prepare("SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at FROM billing_invoices WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?")
         .bind(tenantId,limit+1);
   }else{
     const filters=["(?='' OR status=?)","(?='' OR subscription_id=?)","(? IS NULL OR created_at>=?)","(? IS NULL OR created_at<?)"];
