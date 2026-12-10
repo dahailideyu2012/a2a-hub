@@ -63,6 +63,20 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
   return {items,nextCursor:rows.length>limit?items.at(-1).id:null};
 }
 
+export async function getBillingInvoiceSummary(db,tenantId){
+  valid(tenantId,"tenantId");
+  const result=await db.prepare("SELECT currency,status,COUNT(*) AS invoice_count,COALESCE(SUM(amount_due),0) AS amount_due,COALESCE(SUM(amount_paid),0) AS amount_paid FROM billing_invoices WHERE tenant_id=? GROUP BY currency,status ORDER BY currency ASC,status ASC").bind(tenantId).all();
+  return {
+    groups:(result.results||[]).map(row=>({
+      currency:row.currency,
+      status:row.status,
+      invoiceCount:Number(row.invoice_count||0),
+      amountDue:Number(row.amount_due||0),
+      amountPaid:Number(row.amount_paid||0),
+    })),
+  };
+}
+
 export async function getBillingInvoice(db,tenantId,invoiceId){
   valid(tenantId,"tenantId");
   valid(invoiceId,"invoiceId");
@@ -203,6 +217,10 @@ export async function handleBillingReadRequest(request,db,identity){
       const raw=url.searchParams.get("limit");
       if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
       return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));
+    }
+    if(request.method==="GET"&&url.pathname==="/v1/billing/invoices/summary"){
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      return json(await getBillingInvoiceSummary(db,identity.tenantId));
     }
     const invoiceMatch=/^\/v1\/billing\/invoices\/([^/]+)$/.exec(url.pathname);
     if(invoiceMatch){
