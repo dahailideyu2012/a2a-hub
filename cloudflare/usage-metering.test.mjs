@@ -157,3 +157,43 @@ test("usage summary and atomic reservations use the active plan catalog allowanc
   const insert = reservationDb.calls.find((call) => call.sql.startsWith("INSERT INTO usage_events"));
   assert.equal(insert.args.at(-1), 7);
 });
+
+
+test("usage event history filters by API key and agent with tenant-bound cursor predicates", async () => {
+  const cursorRow = { id: "event-1", occurred_at: 1764547201 };
+  const events = [{ id: "event-2", event_type: "task.submitted", units: 1, api_key_id: "key-1", agent_id: "agent-1", occurred_at: 1764547201 }];
+  const db = fakeDb({ events, cursorRow });
+  const result = await listUsageEvents(db, "tenant-1", {
+    since: 1764547200, until: 1764547300, after: "event-1",
+    eventType: "task.submitted", apiKeyId: "key-1", agentId: "agent-1", limit: 1,
+  }, 1764547200);
+  assert.equal(result.items[0].apiKeyId, "key-1");
+  assert.equal(result.items[0].agentId, "agent-1");
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id=\?.*api_key_id=\?.*agent_id=\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "event-1", 1764547200, 1764547300, "task.submitted", "key-1", "agent-1"]);
+  assert.match(db.calls[1].sql, /api_key_id=\? AND agent_id=\?/);
+  assert.match(db.calls[1].sql, /ORDER BY occurred_at ASC,id ASC/);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 1764547200, 1764547300, 1764547201, 1764547201, "event-1", "task.submitted", "key-1", "agent-1", 2]);
+});
+
+test("usage event filters reject malformed IDs before database access", async () => {
+  const db = fakeDb();
+  await assert.rejects(() => listUsageEvents(db, "tenant-1", { apiKeyId: "../other" }), /apiKeyId is invalid/);
+  await assert.rejects(() => listUsageEvents(db, "tenant-1", { agentId: "bad id" }), /agentId is invalid/);
+  assert.equal(db.calls.length, 0);
+});
+
+test("usage event HTTP filters reject duplicate and empty values before database access", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["usage:read"] };
+  for (const query of [
+    "?apiKeyId=key-1&apiKeyId=key-2",
+    "?agentId=",
+    "?eventType=task.submitted&eventType=message.accepted",
+    "?unknown=1",
+  ]) {
+    const db = fakeDb();
+    const response = await handleUsageRequest(new Request("https://hub/v1/usage/events" + query), db, identity);
+    assert.equal(response.status, 400, query);
+    assert.equal(db.calls.length, 0, query);
+  }
+});
