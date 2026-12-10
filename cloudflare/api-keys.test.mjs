@@ -95,12 +95,64 @@ test("API key listing returns safe tenant-scoped metadata only", async () => {
  const calls=[];
  const rows=[{id:"k1",label:"Console",key_prefix:"a2a_live_abc",scopes_json:'["agents:read"]',status:"active",created_at:1,expires_at:null,last_used_at:2}];
  const db={prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:rows};}};}};}};
- const items=await listApiKeys(db,"tenant-1");
- assert.equal(items[0].id,"k1");
- assert.deepEqual(items[0].scopes,["agents:read"]);
+ const result=await listApiKeys(db,"tenant-1");
+ assert.equal(result.items[0].id,"k1");
+ assert.deepEqual(result.items[0].scopes,["agents:read"]);
+ assert.equal(result.nextCursor,null);
  assert.doesNotMatch(calls[0].sql,/key_hash/);
- assert.match(calls[0].sql,/WHERE tenant_id=\?/);
- assert.deepEqual(calls[0].args,["tenant-1"]);
+ assert.match(calls[0].sql,/WHERE tenant_id=\\?/);
+ assert.match(calls[0].sql,/ORDER BY created_at DESC,id DESC LIMIT \\?/);
+ assert.deepEqual(calls[0].args,["tenant-1",51]);
+});
+
+test("API key listing uses a tenant-bound stable cursor and limit-plus-one lookahead", async () => {
+ const calls=[];
+ const rows=[
+  {id:"k1",label:"One",key_prefix:"p1",scopes_json:"[]",status:"active",created_at:30},
+  {id:"k2",label:"Two",key_prefix:"p2",scopes_json:"[]",status:"active",created_at:20},
+  {id:"k3",label:"Three",key_prefix:"p3",scopes_json:"[]",status:"active",created_at:10},
+ ];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({sql,args});return {id:"cursor-0",created_at:40};},
+  async all(){calls.push({sql,args});return {results:rows};},
+ };}};}};
+ const result=await listApiKeys(db,"tenant-1",{limit:2,after:"cursor-0"});
+ assert.deepEqual(result.items.map((item)=>item.id),["k1","k2"]);
+ assert.equal(result.nextCursor,"k2");
+ assert.match(calls[0].sql,/WHERE tenant_id=\\? AND id=\\?/);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-0"]);
+ assert.match(calls[1].sql,/created_at<\\? OR \\(created_at=\\? AND id<\\?\\)/);
+ assert.match(calls[1].sql,/WHERE tenant_id=\\?/);
+ assert.deepEqual(calls[1].args,["tenant-1",40,40,"cursor-0",3]);
+ assert.doesNotMatch(calls[1].sql,/key_hash/);
+});
+
+test("API key list rejects malformed cursors and limits", async () => {
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{limit:0}),/1-100/);
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{limit:101}),/1-100/);
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{limit:1.5}),/1-100/);
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{after:"../other"}),/cursor/);
+});
+
+test("API key list HTTP route rejects duplicate, empty and unknown query parameters before DB access", async () => {
+ for (const query of [
+  "limit=1&limit=2",
+  "after=",
+  "limit=",
+  "unknown=1",
+  "limit=0",
+  "limit=101",
+  "limit=1.5",
+ ]) {
+  const db=fakeDb();
+  const response=await handleApiKeyRequest(
+   new Request("https://hub/v1/api-keys?"+query),
+   db,
+   {tenantId:"tenant-1",scopes:["keys:read"]},
+  );
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
 });
 test("API key revocation is tenant-scoped and only revokes active keys", async () => {
  const calls=[];
