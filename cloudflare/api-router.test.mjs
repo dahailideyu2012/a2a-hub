@@ -39,7 +39,7 @@ test("Agent registry is routed after API-key authentication", async () => {
  assert.equal(response.status,200);
  assert.deepEqual((await response.json()).items,[]);
  assert.ok(db.calls.some(x=>x.sql.includes("FROM api_keys")));
- assert.ok(db.calls.some(x=>x.sql.includes("FROM agents WHERE tenant_id=? AND id>?")));
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM agents WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?")));
 });
 test("MCP tools/list is served by the same authenticated tenant gateway", async () => {
  const db=dbMock();

@@ -76,23 +76,50 @@ export async function getAgent(db, tenantId, agentId) {
 }
 
 export async function listAgents(db, tenantId, { limit = 50, after = "" } = {}) {
+  if (typeof tenantId !== "string" || !ID_RE.test(tenantId)) throw new TypeError("tenantId is invalid");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
-  const rows = await db.prepare(
-    "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND id>? ORDER BY id LIMIT ?"
-  ).bind(tenantId, after, limit + 1).all();
-  const items = (rows.results || []).slice(0, limit).map(presentAgent);
-  return { items, nextCursor: (rows.results || []).length > limit ? items.at(-1).id : null };
+  if (after && (typeof after !== "string" || !ID_RE.test(after))) throw new TypeError("cursor is invalid");
+  let cursor = null;
+  if (after) {
+    cursor = await db.prepare("SELECT id,created_at FROM agents WHERE tenant_id=? AND id=? LIMIT 1").bind(tenantId, after).first();
+    if (!cursor) throw new TypeError("cursor is invalid");
+  }
+  const columns = "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents";
+  const query = cursor
+    ? db.prepare(columns + " WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
+      .bind(tenantId, Number(cursor.created_at), Number(cursor.created_at), cursor.id, limit + 1)
+    : db.prepare(columns + " WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?")
+      .bind(tenantId, limit + 1);
+  const result = await query.all();
+  const found = result.results || [];
+  const items = found.slice(0, limit).map(presentAgent);
+  return { items, nextCursor: found.length > limit ? items.at(-1).id : null };
 }
 
 export async function discoverAgents(db, tenantId, capability, options = {}) {
+  if (typeof tenantId !== "string" || !ID_RE.test(tenantId)) throw new TypeError("tenantId is invalid");
   if (typeof capability !== "string" || !/^[a-zA-Z0-9._:-]{1,80}$/.test(capability)) throw new TypeError("capability is invalid");
   const limit = options.limit ?? 50;
+  const after = options.after ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
-  const after = options.after || "";
-  const rows = await db.prepare(
-    "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND status='active' AND (EXISTS (SELECT 1 FROM json_each(agents.capabilities_json) WHERE key=? AND value=1) OR EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(agents.capabilities_json,'$.skills'),'[]')) WHERE value=?)) AND id>? ORDER BY id LIMIT ?"
-  ).bind(tenantId, capability, capability, after, limit + 1).all();
-  const found = rows.results || [];
+  if (after && (typeof after !== "string" || !ID_RE.test(after))) throw new TypeError("cursor is invalid");
+  const capabilityMatch = "(EXISTS (SELECT 1 FROM json_each(agents.capabilities_json) WHERE key=? AND value=1) OR EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(agents.capabilities_json,'$.skills'),'[]')) WHERE value=?))";
+  const columns = "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents";
+  let cursor = null;
+  if (after) {
+    cursor = await db.prepare("SELECT id,created_at FROM agents WHERE tenant_id=? AND status='active' AND " + capabilityMatch + " AND id=? LIMIT 1")
+      .bind(tenantId, capability, capability, after).first();
+    if (!cursor) throw new TypeError("cursor is invalid");
+  }
+  const query = cursor
+    ? db.prepare(columns + " WHERE tenant_id=? AND status='active' AND " + capabilityMatch +
+      " AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
+      .bind(tenantId, capability, capability, Number(cursor.created_at), Number(cursor.created_at), cursor.id, limit + 1)
+    : db.prepare(columns + " WHERE tenant_id=? AND status='active' AND " + capabilityMatch +
+      " ORDER BY created_at DESC,id DESC LIMIT ?")
+      .bind(tenantId, capability, capability, limit + 1);
+  const result = await query.all();
+  const found = result.results || [];
   const items = found.slice(0, limit).map(presentAgent);
   return { items, nextCursor: found.length > limit ? items.at(-1).id : null };
 }
@@ -121,13 +148,31 @@ export async function handleAgentRequest(request, db, identity) {
   try {
     if (path === "/v1/agents/discover" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
+      const allowed = new Set(["capability", "limit", "after"]);
+      const keys = [...url.searchParams.keys()];
+      if (keys.some((key) => !allowed.has(key)) ||
+          [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+          [...url.searchParams.entries()].some(([, value]) => value === "")) {
+        return json({ error: "invalid_agent_parameter" }, 400);
+      }
       const capability = url.searchParams.get("capability") || "";
-      const result = await discoverAgents(db, tenantId, capability);
+      const rawLimit = url.searchParams.get("limit") ?? "50";
+      if (!/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      const result = await discoverAgents(db, tenantId, capability, {
+        limit: Number(rawLimit), after: url.searchParams.get("after") || "",
+      });
       return json(result);
     }
     if (path === "/v1/agents" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
-      const limitRaw = url.searchParams.get("limit") || "50";
+      const allowed = new Set(["limit", "after"]);
+      const keys = [...url.searchParams.keys()];
+      if (keys.some((key) => !allowed.has(key)) ||
+          [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+          [...url.searchParams.entries()].some(([, value]) => value === "")) {
+        return json({ error: "invalid_agent_parameter" }, 400);
+      }
+      const limitRaw = url.searchParams.get("limit") ?? "50";
       if (!/^\d+$/.test(limitRaw)) return json({ error: "invalid_limit" }, 400);
       const result = await listAgents(db, tenantId, { limit: Number(limitRaw), after: url.searchParams.get("after") || "" });
       return json(result);
