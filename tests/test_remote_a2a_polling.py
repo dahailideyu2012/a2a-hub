@@ -505,8 +505,8 @@ async def test_remote_poll_retry_backoff_cannot_exceed_poll_deadline(monkeypatch
     delays = []
     request_timeouts = []
     loop = asyncio.get_running_loop()
-    fake_now = [loop.time()]
-    deadline = fake_now[0] + 0.02
+    fake_now = [0.0]
+    deadline = 0.02
 
     # Use a deterministic monotonic clock: real 20ms sleeps are shorter than
     # Windows timer resolution and can make this deadline test flaky.
