@@ -165,6 +165,21 @@ export async function updateApiKeyLabel(db, tenantId, keyId, label, actorKeyId =
   return true;
 }
 
+export async function updateApiKeyExpiry(db, tenantId, keyId, expiresAt, actorKeyId = null, now = Math.floor(Date.now() / 1000)) {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(keyId)) throw new TypeError("keyId is invalid");
+  if (expiresAt !== null && (!Number.isSafeInteger(expiresAt) || expiresAt <= now)) throw new TypeError("expiresAt must be a future Unix timestamp or null");
+  if (actorKeyId !== null && (typeof actorKeyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(actorKeyId))) throw new TypeError("actorKeyId is invalid");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  const results = await db.batch([
+    db.prepare("UPDATE api_keys SET expires_at=? WHERE tenant_id=? AND id=? AND status='active' AND EXISTS (SELECT 1 FROM tenants WHERE id=api_keys.tenant_id AND status='active')").bind(expiresAt, tenantId, keyId),
+    db.prepare("INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.expiry_updated','api_key',?,'success',?,? FROM api_keys WHERE tenant_id=? AND id=? AND status='active' AND expires_at IS ? AND changes()=1").bind(crypto.randomUUID(), actorKeyId, keyId, JSON.stringify({ expiresAt }), now, tenantId, keyId, expiresAt),
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1) return false;
+  if (Number(results?.[1]?.meta?.changes || 0) !== 1) throw new Error("api key expiry audit write failed");
+  return true;
+}
+
 export async function revokeApiKey(db, tenantId, keyId, actorKeyId = null, now = Math.floor(Date.now() / 1000)) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   if (typeof keyId !== "string" || !keyId.trim() || keyId.length > 128) throw new TypeError("keyId is invalid");
@@ -234,6 +249,19 @@ export async function handleApiKeyRequest(request, db, identity) {
         actorKeyId: identity.keyId ?? null,
       });
       return apiKeyJson({ key }, 201);
+    }
+    const expiryMatch = /^\/v1\/api-keys\/([^/]+)\/expiry$/.exec(path);
+    if (expiryMatch && request.method === "PATCH") {
+      if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      const keyId = decodeURIComponent(expiryMatch[1]);
+      const body = await request.json();
+      if (!body || typeof body !== "object" || Array.isArray(body) ||
+          Object.keys(body).some((key) => key !== "expiresAt") || !Object.hasOwn(body, "expiresAt") ||
+          (body.expiresAt !== null && !Number.isSafeInteger(body.expiresAt))) {
+        return apiKeyJson({ error: "invalid_request" }, 400);
+      }
+      const updated = await updateApiKeyExpiry(db, identity.tenantId, keyId, body.expiresAt, identity.keyId ?? null);
+      return updated ? apiKeyJson({ status: "updated" }) : apiKeyJson({ error: "api_key_not_found" }, 404);
     }
     const match = /^\/v1\/api-keys\/([^/]+)$/.exec(path);
     if (match && request.method === "GET") {
