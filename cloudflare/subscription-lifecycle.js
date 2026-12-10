@@ -66,10 +66,14 @@ export async function scheduleSubscriptionCancellation(
     db.prepare(
       "INSERT INTO subscription_events(id,tenant_id,subscription_id,event_type,from_status,to_status,idempotency_key,occurred_at) SELECT ?,tenant_id,id,'subscription.cancellation_scheduled',status,status,?,? FROM subscriptions WHERE tenant_id=? AND id=? AND cancel_at_period_end=1 AND changes()=1",
     ).bind(eventId, idempotencyKey, now, tenantId, subscriptionId),
+    db.prepare(
+      "UPDATE subscriptions SET cancel_at_period_end=0,updated_at=? WHERE tenant_id=? AND id=? AND cancel_at_period_end=1 AND changes()=0",
+    ).bind(now, tenantId, subscriptionId),
   ]);
 
   if (Number(results?.[0]?.meta?.changes || 0) !== 1 ||
-      Number(results?.[1]?.meta?.changes || 0) !== 1) {
+      Number(results?.[1]?.meta?.changes || 0) !== 1 ||
+      Number(results?.[2]?.meta?.changes || 0) !== 0) {
     throw domainError("subscription_transition_conflict");
   }
 

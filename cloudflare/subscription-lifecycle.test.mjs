@@ -31,13 +31,14 @@ test("cancellation is tenant-fenced and atomically appends a period-end event", 
   });
   assert.equal(result.scheduled, true);
   assert.equal(result.replayed, false);
-  assert.equal(db.calls.length, 4);
+  assert.equal(db.calls.length, 5);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "cancel-1"]);
   assert.deepEqual(db.calls[1].args, ["tenant-1", "sub-1"]);
   assert.match(db.calls[2].sql, /tenant_id=\? AND id=\? AND status IN/);
   assert.match(db.calls[2].sql, /cancel_at_period_end=0/);
   assert.match(db.calls[3].sql, /subscription\.cancellation_scheduled/);
   assert.match(db.calls[3].sql, /changes\(\)=1/);
+  assert.match(db.calls[4].sql, /cancel_at_period_end=0.*changes\(\)=0/);
 });
 
 test("same idempotency key replays only for the same tenant subscription", async () => {
@@ -108,4 +109,38 @@ test("cancellation route validates method, JSON and body shape", async () => {
   }), db, identity);
   assert.equal(invalid.status, 400);
   assert.equal(db.calls.length, 0);
+});
+
+
+test("cancellation failure fence clears the flag when immutable event append affects zero rows", async () => {
+  const db = mockDb({ results: [
+    { meta: { changes: 1 } },
+    { meta: { changes: 0 } },
+    { meta: { changes: 1 } },
+  ] });
+  await assert.rejects(
+    () => scheduleSubscriptionCancellation(db, {
+      tenantId: "tenant-1", subscriptionId: "sub-1", idempotencyKey: "cancel-fence", now: 60,
+    }),
+    (error) => error.code === "subscription_transition_conflict",
+  );
+  assert.equal(db.calls.length, 5);
+  assert.match(db.calls[4].sql, /SET cancel_at_period_end=0/);
+  assert.match(db.calls[4].sql, /changes\(\)=0/);
+  assert.deepEqual(db.calls[4].args, [60, "tenant-1", "sub-1"]);
+});
+
+test("cancellation insert failure does not leave an unsourced cancellation schedule", async () => {
+  const db = mockDb({ results: [
+    { meta: { changes: 0 } },
+    { meta: { changes: 0 } },
+    { meta: { changes: 0 } },
+  ] });
+  await assert.rejects(
+    () => scheduleSubscriptionCancellation(db, {
+      tenantId: "tenant-1", subscriptionId: "sub-1", idempotencyKey: "cancel-noop", now: 60,
+    }),
+    (error) => error.code === "subscription_transition_conflict",
+  );
+  assert.match(db.calls[4].sql, /changes\(\)=0/);
 });
