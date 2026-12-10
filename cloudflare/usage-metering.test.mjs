@@ -225,7 +225,8 @@ test("API key usage route enforces scope and hides missing or cross-tenant keys"
  const missingDb=fakeDb({apiKeyUsageRow:null});
  const missing=await handleUsageRequest(new Request("https://hub/v1/usage/api-keys/key-other"),missingDb,{tenantId:"tenant-1",scopes:["usage:read"]});
  assert.equal(missing.status,404);
- assert.deepEqual(missingDb.calls[0].args,[new Date().getUTCDate()>=1?missingDb.calls[0].args[0]:0,missingDb.calls[0].args[1],"tenant-1","key-other"]);
+ assert.equal(missingDb.calls[0].args[2],"tenant-1");
+ assert.equal(missingDb.calls[0].args[3],"key-other");
 });
 
 test("API key usage route rejects duplicate, empty, unknown and malformed parameters before database access",async()=>{
