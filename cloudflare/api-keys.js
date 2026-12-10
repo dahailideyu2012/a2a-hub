@@ -181,15 +181,15 @@ export async function updateApiKeyExpiry(db, tenantId, keyId, expiresAt, actorKe
 }
 
 export async function revokeApiKey(db, tenantId, keyId, actorKeyId = null, now = Math.floor(Date.now() / 1000)) {
-  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
-  if (typeof keyId !== "string" || !keyId.trim() || keyId.length > 128) throw new TypeError("keyId is invalid");
-  if (actorKeyId !== null && (typeof actorKeyId !== "string" || actorKeyId.length > 128)) throw new TypeError("actorKeyId is invalid");
+  if (typeof tenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId)) throw new TypeError("tenantId is invalid");
+  if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(keyId)) throw new TypeError("keyId is invalid");
+  if (actorKeyId !== null && (typeof actorKeyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(actorKeyId))) throw new TypeError("actorKeyId is invalid");
   if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
   const revoke = db.prepare(
-    "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active'"
+    "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active' AND EXISTS (SELECT 1 FROM tenants WHERE id=api_keys.tenant_id AND status='active')"
   ).bind(tenantId, keyId);
   const audit = db.prepare(
-    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.revoked','api_key',?,'success','{}',? FROM api_keys WHERE tenant_id=? AND id=? AND status='revoked' AND changes()=1"
+    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.revoked','api_key',?,'success','{}',? FROM api_keys WHERE tenant_id=? AND id=? AND status='revoked' AND changes()=1 AND EXISTS (SELECT 1 FROM tenants WHERE id=api_keys.tenant_id AND status='active')"
   ).bind(crypto.randomUUID(), actorKeyId, keyId, now, tenantId, keyId);
   const results = await db.batch([revoke, audit]);
   if (Number(results?.[0]?.meta?.changes || 0) !== 1) return false;
