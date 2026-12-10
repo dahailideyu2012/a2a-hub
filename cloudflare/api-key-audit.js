@@ -51,9 +51,18 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) throw new RangeError("time range is invalid or exceeds 366 days");
   if (after && !ID.test(after)) throw new TypeError("cursor is invalid");
   if (action && !ACTION.test(action)) throw new TypeError("action is invalid");
+  let afterAt = since;
+  if (after) {
+    const cursor = await db.prepare(
+      "SELECT id,occurred_at FROM audit_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR action=?) LIMIT 1"
+    ).bind(tenantId, after, since, until, action, action).first();
+    if (!cursor) throw new TypeError("cursor is invalid");
+    afterAt = Number(cursor.occurred_at);
+    if (!Number.isSafeInteger(afterAt) || afterAt < since || afterAt >= until) throw new TypeError("cursor is invalid");
+  }
   const result = await db.prepare(
-    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR action=?) ORDER BY id ASC LIMIT ?"
-  ).bind(tenantId, since, until, after, action, action, limit + 1).all();
+    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (occurred_at>? OR (occurred_at=? AND id>?)) AND (?='' OR action=?) ORDER BY occurred_at ASC,id ASC LIMIT ?"
+  ).bind(tenantId, since, until, afterAt, afterAt, after, action, action, limit + 1).all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => {
     let metadata = {};
