@@ -167,7 +167,7 @@ test("API key revocation is tenant-scoped and atomically audited", async () => {
  const db=fakeDb();
  assert.equal(await revokeApiKey(db,"tenant-1","k1","actor-1",123),true);
  assert.equal(db.calls.length,2);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND id=\\? AND status='active'/);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? AND status='active'/);
  assert.deepEqual(db.calls[0].args,["tenant-1","k1"]);
  assert.match(db.calls[1].sql,/api_key.revoked/);
  assert.match(db.calls[1].sql,/status='revoked' AND changes\(\)=1/);
