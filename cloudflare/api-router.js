@@ -9,6 +9,7 @@ import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest } from "./subscription-lifecycle.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
+import { handleCheckoutRequest } from "./stripe-checkout.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -111,6 +112,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/usage" || path === "/v1/usage/events" || path === "/v1/usage/breakdown") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/audit/events") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
     if (path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionLifecycleRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/billing/checkout") return handleCheckoutRequest(request, env.A2A_HUB_DB, identity, env);
     if (path === "/v1/billing/subscription" || path === "/v1/billing/invoices" || path === "/v1/billing/events") return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
     if (path === MCP_PATH) {
       const handler = createMcpHandler({
