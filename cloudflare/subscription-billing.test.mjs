@@ -144,8 +144,8 @@ test("billing event history cursor is carried into the next filtered page",async
  assert.equal(first.nextCursor,"evt-002");
  await listBillingProviderEvents(db,"tenant-1",{limit:2,after:first.nextCursor,status:"applied",type:"invoice.paid"});
  const calls=db.calls.filter(c=>c.kind==="all");
- assert.deepEqual(calls[1].args,["tenant-1","evt-002","applied","invoice.paid",3]);
- assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND id>? AND status=? AND event_type=?"));
+ assert.deepEqual(calls[1].args,["tenant-1",3,3,"evt-002","applied","invoice.paid",3]);
+ assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND (received_at>? OR (received_at=? AND id>?)) AND status=? AND event_type=? ORDER BY received_at ASC,id ASC"));
 });
 
 
