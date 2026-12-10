@@ -263,10 +263,10 @@ test("API key expiry update is tenant-fenced and atomically audited", async () =
  const db=fakeDb();
  assert.equal(await updateApiKeyExpiry(db,"tenant-1","k1",2000,"actor-1",1000),true);
  assert.equal(db.calls.length,2);
- assert.match(db.calls[0].sql,/UPDATE api_keys SET expires_at=\\? WHERE tenant_id=\\? AND id=\\? AND status='active'/);
+ assert.ok(db.calls[0].sql.includes("UPDATE api_keys SET expires_at=? WHERE tenant_id=? AND id=? AND status='active'"));
  assert.deepEqual(db.calls[0].args,[2000,"tenant-1","k1"]);
- assert.match(db.calls[1].sql,/api_key\\.expiry_updated/);
- assert.match(db.calls[1].sql,/expires_at IS \\? AND changes\\(\\)=1/);
+ assert.ok(db.calls[1].sql.includes("api_key.expiry_updated"));
+ assert.ok(db.calls[1].sql.includes("expires_at IS ? AND changes()=1"));
  assert.deepEqual(db.calls[1].args.slice(1),["actor-1","k1",JSON.stringify({expiresAt:2000}),1000,"tenant-1","k1",2000]);
  assert.doesNotMatch(JSON.stringify(db.calls),/key_hash|a2a_live_/);
 });
