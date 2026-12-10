@@ -291,7 +291,8 @@ test("API key expiry PATCH requires keys:write and strict body allowlist", async
  assert.equal(invalid.status,400);
  assert.equal(invalidDb.calls.length,0);
  const updatedDb=fakeDb();
- const updated=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1/expiry",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({expiresAt:2000})}),updatedDb,{tenantId:"tenant-1",scopes:["keys:write"],keyId:"actor-1"});
+ const expiresAt=Math.floor(Date.now()/1000)+3600;
+ const updated=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1/expiry",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({expiresAt})}),updatedDb,{tenantId:"tenant-1",scopes:["keys:write"],keyId:"actor-1"});
  assert.equal(updated.status,200);
  assert.equal(updatedDb.calls.length,2);
 });
