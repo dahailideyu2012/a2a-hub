@@ -44,8 +44,8 @@ test("invoice listing uses tenant predicate and bounded cursor",async()=>{
  const db=dbMock({allRows:[{id:"i1",provider_invoice_id:"in1",status:"paid",currency:"USD",amount_due:100,amount_paid:100,created_at:1}]});
  const out=await listBillingInvoices(db,"tenant-1",{limit:10});
  assert.equal(out.items[0].amountPaid,100);
- assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id>?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","",11]);
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1",11]);
 });
 test("billing read endpoints enforce scope before DB",async()=>{
  const db=dbMock();
@@ -174,7 +174,7 @@ test("invoice history accepts one bounded limit and one non-empty cursor",async(
  assert.equal(response.status,200);
  assert.equal(db.calls.length,1);
  assert.deepEqual(db.calls[0].args,["tenant-1","inv-001",26]);
- assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id>?"));
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC"));
 });
 
 
@@ -198,4 +198,26 @@ test("invoice history defaults to 50 rows and fetches one lookahead row",async()
  );
  assert.equal(response.status,200);
  assert.deepEqual(db.calls[0].args,["tenant-1","",51]);
+});
+
+
+test("invoice history resolves a tenant-bound cursor and seeks stably by created_at plus id",async()=>{
+ const db=dbMock({
+  firstRows:[{id:"inv-cursor",created_at:20}],
+  allRows:[{id:"inv-next",subscription_id:"sub-1",provider_invoice_id:"provider-2",status:"paid",currency:"USD",amount_due:200,amount_paid:200,created_at:20}],
+ });
+ const out=await listBillingInvoices(db,"tenant-1",{limit:2,after:"inv-cursor"});
+ assert.equal(out.items[0].id,"inv-next");
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor"]);
+ assert.match(db.calls[1].sql,/created_at<\? OR \(created_at=\? AND id<\?\)/);
+ assert.match(db.calls[1].sql,/ORDER BY created_at DESC,id DESC/);
+ assert.deepEqual(db.calls[1].args,["tenant-1",20,20,"inv-cursor",3]);
+});
+
+test("invoice history rejects a missing or cross-tenant cursor before page query",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>listBillingInvoices(db,"tenant-1",{after:"foreign-invoice"}),/cursor is invalid/);
+ assert.equal(db.calls.length,1);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
 });
