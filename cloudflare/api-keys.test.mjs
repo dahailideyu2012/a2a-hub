@@ -199,3 +199,58 @@ test("API key listing and revocation enforce their scopes before database access
  assert.equal(revoke.status,403);
  assert.equal(db.calls.length,0);
 });
+
+test("API key status filter is applied to both cursor resolution and page query", async () => {
+ const calls=[];
+ const rows=[{id:"key-2",label:"Active",key_prefix:"p2",scopes_json:"[]",status:"active",created_at:20}];
+ const db={
+  prepare(sql) {
+   return { bind(...args) {
+    return {
+     async first() { calls.push({sql,args}); return {id:"key-1",created_at:30}; },
+     async all() { calls.push({sql,args}); return {results:rows}; },
+    };
+   }};
+  },
+ };
+ const result=await listApiKeys(db,"tenant-1",{limit:1,after:"key-1",status:"active"});
+ assert.equal(result.items[0].status,"active");
+ assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\? AND status=\?/);
+ assert.deepEqual(calls[0].args,["tenant-1","key-1","active"]);
+ assert.match(calls[1].sql,/created_at<\? OR \(created_at=\? AND id<\?\)/);
+ assert.match(calls[1].sql,/AND status=\?/);
+ assert.deepEqual(calls[1].args,["tenant-1",30,30,"key-1","active",2]);
+});
+
+test("API key status filter rejects unsupported values and mismatched cursors before page query", async () => {
+ const calls=[];
+ const db={
+  prepare(sql) {
+   return { bind(...args) {
+    return {
+     async first() { calls.push({sql,args}); return null; },
+     async all() { calls.push({sql,args}); return {results:[]}; },
+    };
+   }};
+  },
+ };
+ await assert.rejects(()=>listApiKeys(db,"tenant-1",{status:"expired"}),/status is invalid/);
+ assert.equal(calls.length,0);
+ await assert.rejects(()=>listApiKeys(db,"tenant-1",{after:"foreign-key",status:"active"}),/cursor is invalid/);
+ assert.equal(calls.length,1);
+ assert.match(calls[0].sql,/status=\?/);
+});
+
+test("API key list HTTP accepts status filter and rejects duplicate or empty status before DB", async () => {
+ const db=fakeDb();
+ const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?status=active&limit=5"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(response.status,200);
+ assert.match(db.calls[0].sql,/status=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","active",6]);
+ for(const query of ["status=","status=active&status=revoked"]){
+  const invalidDb=fakeDb();
+  const invalid=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),invalidDb,{tenantId:"tenant-1",scopes:["keys:read"]});
+  assert.equal(invalid.status,400);
+  assert.equal(invalidDb.calls.length,0);
+ }
+});
