@@ -148,6 +148,23 @@ export async function getApiKey(db, tenantId, keyId) {
   };
 }
 
+
+export async function updateApiKeyLabel(db, tenantId, keyId, label, actorKeyId = null, now = Math.floor(Date.now() / 1000)) {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(keyId)) throw new TypeError("keyId is invalid");
+  if (typeof label !== "string" || !label.trim() || label.length > 100) throw new TypeError("label must be 1-100 characters");
+  if (actorKeyId !== null && (typeof actorKeyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(actorKeyId))) throw new TypeError("actorKeyId is invalid");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  const normalized = label.trim();
+  const results = await db.batch([
+    db.prepare("UPDATE api_keys SET label=? WHERE tenant_id=? AND id=? AND status='active' AND EXISTS (SELECT 1 FROM tenants WHERE id=api_keys.tenant_id AND status='active')").bind(normalized, tenantId, keyId),
+    db.prepare("INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.label_updated','api_key',?,'success',?,? FROM api_keys WHERE tenant_id=? AND id=? AND status='active' AND label=? AND changes()=1").bind(crypto.randomUUID(), actorKeyId, keyId, JSON.stringify({ label: normalized }), now, tenantId, keyId, normalized),
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1) return false;
+  if (Number(results?.[1]?.meta?.changes || 0) !== 1) throw new Error("api key label audit write failed");
+  return true;
+}
+
 export async function revokeApiKey(db, tenantId, keyId, actorKeyId = null, now = Math.floor(Date.now() / 1000)) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   if (typeof keyId !== "string" || !keyId.trim() || keyId.length > 128) throw new TypeError("keyId is invalid");
@@ -224,6 +241,16 @@ export async function handleApiKeyRequest(request, db, identity) {
       const keyId = decodeURIComponent(match[1]);
       const key = await getApiKey(db, identity.tenantId, keyId);
       return key ? apiKeyJson({ key }) : apiKeyJson({ error: "api_key_not_found" }, 404);
+    }
+    if (match && request.method === "PATCH") {
+      if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      const keyId = decodeURIComponent(match[1]);
+      const body = await request.json();
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => key !== "label") || !Object.hasOwn(body, "label")) {
+        return apiKeyJson({ error: "invalid_request" }, 400);
+      }
+      const updated = await updateApiKeyLabel(db, identity.tenantId, keyId, body.label, identity.keyId ?? null);
+      return updated ? apiKeyJson({ status: "updated" }) : apiKeyJson({ error: "api_key_not_found" }, 404);
     }
     if (match && request.method === "DELETE") {
       if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
