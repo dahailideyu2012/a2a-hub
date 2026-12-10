@@ -165,16 +165,17 @@ test("invoice history rejects duplicate and empty query parameters before DB acc
 });
 
 test("invoice history accepts one bounded limit and one non-empty cursor",async()=>{
- const db=dbMock({allRows:[]});
+ const db=dbMock({firstRows:[{id:"inv-001",created_at:10}],allRows:[]});
  const response=await handleBillingReadRequest(
   new Request("https://hub/v1/billing/invoices?limit=25&after=inv-001"),
   db,
   {tenantId:"tenant-1",scopes:["billing:read"]},
  );
  assert.equal(response.status,200);
- assert.equal(db.calls.length,1);
- assert.deepEqual(db.calls[0].args,["tenant-1","inv-001",26]);
- assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC"));
+ assert.equal(db.calls.length,2);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-001"]);
+ assert.deepEqual(db.calls[1].args,["tenant-1",10,10,"inv-001",26]);
+ assert.ok(db.calls[1].sql.includes("WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC"));
 });
 
 
