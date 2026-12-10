@@ -162,7 +162,7 @@ export async function handleApiKeyRequest(request, db, identity) {
       const rawLimit = url.searchParams.get("limit");
       let limit = 50;
       if (rawLimit !== null) {
-        if (!/^\\d+$/.test(rawLimit)) throw new TypeError("limit must be an integer");
+        if (!/^\d+$/.test(rawLimit)) throw new TypeError("limit must be an integer");
         limit = Number(rawLimit);
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
       }
