@@ -39,7 +39,7 @@ export async function scheduleSubscriptionCancellation(
   if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
 
   const prior = await db.prepare(
-    "SELECT subscription_id,event_type FROM subscription_events WHERE tenant_id=? AND idempotency_key=? LIMIT 1",
+    "SELECT e.subscription_id,e.event_type FROM subscription_events e JOIN tenants t ON t.id=e.tenant_id AND t.status='active' WHERE e.tenant_id=? AND e.idempotency_key=? LIMIT 1",
   ).bind(tenantId, idempotencyKey).first();
 
   if (prior) {
