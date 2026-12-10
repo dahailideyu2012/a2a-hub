@@ -101,8 +101,8 @@ test("billing provider event history is tenant scoped, sanitized and cursor boun
  assert.equal(out.items[0].type,"invoice.paid");
  assert.equal(Object.hasOwn(out.items[0],"payloadDigest"),false);
  assert.equal(Object.hasOwn(out.items[0],"rawPayload"),false);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id>\? AND status=\? AND event_type=\?/);
- assert.deepEqual(db.calls[0].args,["tenant-1","","applied","invoice.paid",3]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND status=\? AND event_type=\? ORDER BY received_at ASC,id ASC/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","applied","invoice.paid",3]);
 });
 test("billing event history rejects invalid filters and enforces billing read scope before DB",async()=>{
  const db=dbMock();
@@ -198,4 +198,26 @@ test("invoice history defaults to 50 rows and fetches one lookahead row",async()
  );
  assert.equal(response.status,200);
  assert.deepEqual(db.calls[0].args,["tenant-1","",51]);
+});
+
+
+test("billing provider event history resolves cursor under tenant and active filters, then uses stable received_at seek",async()=>{
+ const db=dbMock({
+  firstRows:[{id:"evt-cursor",received_at:200}],
+  allRows:[{id:"evt-next",provider:"stripe",provider_event_id:"evt-next",event_type:"invoice.paid",status:"applied",received_at:200,processed_at:201}],
+ });
+ const out=await listBillingProviderEvents(db,"tenant-1",{limit:2,after:"evt-cursor",status:"applied",type:"invoice.paid"});
+ assert.equal(out.items[0].id,"evt-next");
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? AND status=\? AND event_type=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","evt-cursor","applied","invoice.paid"]);
+ assert.match(db.calls[1].sql,/received_at>\? OR \(received_at=\? AND id>\?\)/);
+ assert.match(db.calls[1].sql,/ORDER BY received_at ASC,id ASC/);
+ assert.deepEqual(db.calls[1].args,["tenant-1",200,200,"evt-cursor","applied","invoice.paid",3]);
+});
+
+test("billing provider event history rejects a cursor outside the selected tenant or filters before page query",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>listBillingProviderEvents(db,"tenant-1",{after:"foreign-event",status:"applied"}),/cursor is invalid/);
+ assert.equal(db.calls.length,1);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? AND status=\?/);
 });
