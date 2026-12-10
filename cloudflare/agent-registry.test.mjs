@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerAgent, listAgents, discoverAgents, heartbeatAgent, disableAgent, handleAgentRequest } from "./agent-registry.js";
+import { registerAgent, listAgents, discoverAgents, updateAgent, heartbeatAgent, disableAgent, handleAgentRequest } from "./agent-registry.js";
 
 function mockDb({ row = null, rows = [], changes = 1 } = {}) {
   const calls = [];
@@ -122,4 +122,35 @@ test("re-registering a disabled Agent cannot reactivate it", async () => {
   const agent = await registerAgent(db, "tenant-1", { externalId: "workbuddy", name: "WorkBuddy", protocol: "a2a" }, 20);
   assert.equal(agent.status, "disabled");
   assert.match(db.calls[0].sql, /CASE WHEN agents\.status='disabled' THEN 'disabled'/);
+});
+
+
+test("Agent metadata update is tenant-bound and cannot change external identity or status", async () => {
+  const db=mockDb({row:dbRow});
+  const updated=await updateAgent(db,"tenant-1","agent-1",{name:"Renamed Agent",capabilities:{skills:["code-review","summarize"]}},30);
+  assert.equal(updated.name,"WorkBuddy");
+  assert.equal(db.calls[1].args[0],"Renamed Agent");
+  assert.equal(db.calls[1].args[3],JSON.stringify({skills:["code-review","summarize"]}));
+  assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? LIMIT 1/);
+  assert.match(db.calls[1].sql,/UPDATE agents SET display_name=\?,protocol=\?,endpoint=\?,capabilities_json=\?,updated_at=\? WHERE tenant_id=\? AND id=\? AND status!='disabled'/);
+  assert.deepEqual(db.calls[1].args.slice(-2),["tenant-1","agent-1"]);
+});
+
+test("Agent metadata update rejects unsupported fields and leaves disabled Agents unchanged", async () => {
+  const invalidDb=mockDb({row:dbRow});
+  await assert.rejects(()=>updateAgent(invalidDb,"tenant-1","agent-1",{status:"active"},30),/unsupported fields/);
+  assert.equal(invalidDb.calls.length,0);
+  const disabledDb=mockDb({row:{...dbRow,status:"disabled"}});
+  assert.equal(await updateAgent(disabledDb,"tenant-1","agent-1",{name:"Try Reactivation"},30),null);
+  assert.equal(disabledDb.calls.length,1);
+});
+
+test("Agent PATCH route enforces agents:write and returns updated metadata", async () => {
+  const deniedDb=mockDb({row:dbRow});
+  const denied=await handleAgentRequest(new Request("https://hub/v1/agents/agent-1",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({name:"No"})}),deniedDb,{tenantId:"tenant-1",scopes:["agents:read"]});
+  assert.equal(denied.status,403);
+  assert.equal(deniedDb.calls.length,0);
+  const db=mockDb({row:dbRow});
+  const ok=await handleAgentRequest(new Request("https://hub/v1/agents/agent-1",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({name:"Updated"})}),db,{tenantId:"tenant-1",scopes:["agents:write"]});
+  assert.equal(ok.status,200);
 });
