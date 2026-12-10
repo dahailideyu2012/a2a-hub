@@ -57,8 +57,8 @@ test("listing is tenant-filtered and cursor bounded", async () => {
   const result = await listAgents(db, "tenant-1", { limit: 2 });
   assert.equal(result.items.length, 2);
   assert.equal(result.nextCursor, "agent-2");
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id>\?/);
-  assert.equal(db.calls[0].args[0], "tenant-1");
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? ORDER BY created_at DESC,id DESC LIMIT \?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 3]);
 });
 
 test("capability discovery returns active agents only", async () => {
@@ -122,4 +122,43 @@ test("re-registering a disabled Agent cannot reactivate it", async () => {
   const agent = await registerAgent(db, "tenant-1", { externalId: "workbuddy", name: "WorkBuddy", protocol: "a2a" }, 20);
   assert.equal(agent.status, "disabled");
   assert.match(db.calls[0].sql, /CASE WHEN agents\.status='disabled' THEN 'disabled'/);
+});
+
+
+test("agent listing resolves tenant-bound cursor and uses stable created_at/id seek", async () => {
+  const db = mockDb({ row: { id: "agent-2", created_at: 20 }, rows: [dbRow, { ...dbRow, id: "agent-1" }] });
+  const result = await listAgents(db, "tenant-1", { limit: 1, after: "agent-2" });
+  assert.equal(result.items.length, 1);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "agent-2"]);
+  assert.match(db.calls[1].sql, /created_at<\? OR \(created_at=\? AND id<\?\)/);
+  assert.match(db.calls[1].sql, /ORDER BY created_at DESC,id DESC/);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 20, 20, "agent-2", 2]);
+});
+
+test("agent discovery cursor is bound to tenant, active status and capability", async () => {
+  const db = mockDb({ row: { id: "agent-1", created_at: 20 }, rows: [dbRow] });
+  await discoverAgents(db, "tenant-1", "code-review", { limit: 2, after: "agent-1" });
+  assert.match(db.calls[0].sql, /tenant_id=\? AND status='active'.*AND id=\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-1"]);
+  assert.match(db.calls[1].sql, /created_at<\? OR \(created_at=\? AND id<\?\)/);
+  assert.match(db.calls[1].sql, /ORDER BY created_at DESC,id DESC/);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "code-review", "code-review", 20, 20, "agent-1", 3]);
+});
+
+test("agent list and discovery reject duplicate, empty and unknown query parameters before DB access", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  for (const [path, query] of [
+    ["/v1/agents", "?after=a&after=b"],
+    ["/v1/agents", "?limit="],
+    ["/v1/agents", "?unknown=1"],
+    ["/v1/agents/discover", "?capability=code-review&capability=other"],
+    ["/v1/agents/discover", "?capability=code-review&after="],
+    ["/v1/agents/discover", "?capability=code-review&unknown=1"],
+  ]) {
+    const db = mockDb();
+    const response = await handleAgentRequest(new Request("https://hub" + path + query), db, identity);
+    assert.equal(response.status, 400, path + query);
+    assert.equal(db.calls.length, 0, path + query);
+  }
 });
