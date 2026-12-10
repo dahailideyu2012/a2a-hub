@@ -126,15 +126,27 @@ export async function upsertInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()
 export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",status="",type=""}={}) {
   valid(tenantId,"tenantId");
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
-  if(after&&!ID.test(after))throw new TypeError("cursor is invalid");
-  if(status&&!["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
+  if(after&&(typeof after!=="string"||!ID.test(after)))throw new TypeError("cursor is invalid");
+  if(status&& !["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
   if(type&&!ID.test(type))throw new TypeError("type is invalid");
-  const clauses=["tenant_id=?","id>?"];
-  const args=[tenantId,after];
+
+  let cursor=null;
+  if(after){
+    const cursorClauses=["tenant_id=?","id=?"];
+    const cursorArgs=[tenantId,after];
+    if(status){cursorClauses.push("status=?");cursorArgs.push(status);}
+    if(type){cursorClauses.push("event_type=?");cursorArgs.push(type);}
+    cursor=await db.prepare("SELECT id,received_at FROM billing_provider_events WHERE "+cursorClauses.join(" AND ")+" LIMIT 1").bind(...cursorArgs).first();
+    if(!cursor)throw new TypeError("cursor is invalid");
+  }
+
+  const clauses=["tenant_id=?"];
+  const args=[tenantId];
+  if(cursor){clauses.push("(received_at>? OR (received_at=? AND id>?))");args.push(Number(cursor.received_at),Number(cursor.received_at),cursor.id);}
   if(status){clauses.push("status=?");args.push(status);}
   if(type){clauses.push("event_type=?");args.push(type);}
   args.push(limit+1);
-  const result=await db.prepare("SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE "+clauses.join(" AND ")+" ORDER BY id ASC LIMIT ?").bind(...args).all();
+  const result=await db.prepare("SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE "+clauses.join(" AND ")+" ORDER BY received_at ASC,id ASC LIMIT ?").bind(...args).all();
   const rows=result.results||[];
   return {
     items:rows.slice(0,limit).map(row=>({

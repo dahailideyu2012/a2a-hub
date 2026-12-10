@@ -79,18 +79,32 @@ def test_tenant_scoped_filtered_cursor_pagination_filters_before_limit() -> None
         insert_event(db, "evt-005", "tenant-1", "provider-005", "invoice.paid", "applied")
         insert_event(db, "evt-006", "tenant-2", "provider-006", "invoice.paid", "applied")
 
-        sql = (
+        first_sql = (
             "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code "
-            "FROM billing_provider_events WHERE tenant_id=? AND id>? AND status=? AND event_type=? "
-            "ORDER BY id ASC LIMIT ?"
+            "FROM billing_provider_events WHERE tenant_id=? AND status=? AND event_type=? "
+            "ORDER BY received_at ASC,id ASC LIMIT ?"
         )
-        first = db.execute(sql, ("tenant-1", "", "applied", "invoice.paid", 3)).fetchall()
+        first = db.execute(first_sql, ("tenant-1", "applied", "invoice.paid", 3)).fetchall()
         visible = first[:2]
         assert [row["id"] for row in visible] == ["evt-002", "evt-003"]
         assert len(first) == 3
-        cursor = visible[-1]["id"]
+        cursor = db.execute(
+            "SELECT id,received_at FROM billing_provider_events "
+            "WHERE tenant_id=? AND id=? AND status=? AND event_type=? LIMIT 1",
+            ("tenant-1", visible[-1]["id"], "applied", "invoice.paid"),
+        ).fetchone()
+        assert cursor is not None
 
-        second = db.execute(sql, ("tenant-1", cursor, "applied", "invoice.paid", 3)).fetchall()
+        next_sql = (
+            "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code "
+            "FROM billing_provider_events WHERE tenant_id=? "
+            "AND (received_at>? OR (received_at=? AND id>?)) AND status=? AND event_type=? "
+            "ORDER BY received_at ASC,id ASC LIMIT ?"
+        )
+        second = db.execute(
+            next_sql,
+            ("tenant-1", cursor["received_at"], cursor["received_at"], cursor["id"], "applied", "invoice.paid", 3),
+        ).fetchall()
         assert [row["id"] for row in second] == ["evt-005"]
         assert all(row["id"] != "evt-006" for row in second)
         assert "payload_digest" not in visible[0].keys()
@@ -100,8 +114,11 @@ def test_tenant_scoped_filtered_cursor_pagination_filters_before_limit() -> None
 
 def test_production_event_history_query_keeps_tenant_filter_and_safe_projection() -> None:
     source = (ROOT / "cloudflare" / "subscription-billing.js").read_text(encoding="utf-8")
-    assert '"tenant_id=?"' in source
-    assert '"id>?"' in source
+    assert '"tenant_id=?","id=?"' in source
+    assert "received_at>? OR (received_at=? AND id>?)" in source
+    assert "ORDER BY received_at ASC,id ASC LIMIT ?" in source
+    assert "cursorClauses.push(\"status=?\")" in source
+    assert "cursorClauses.push(\"event_type=?\")" in source
     assert "clauses.push(\"status=?\")" in source
     assert "clauses.push(\"event_type=?\")" in source
     projection = (
