@@ -36,8 +36,11 @@ test("cancellation is tenant-fenced and atomically appends a period-end event", 
   assert.deepEqual(db.calls[1].args, ["tenant-1", "sub-1"]);
   assert.match(db.calls[2].sql, /tenant_id=\? AND id=\? AND status IN/);
   assert.match(db.calls[2].sql, /cancel_at_period_end=0/);
+  assert.match(db.calls[2].sql, /EXISTS \(SELECT 1 FROM tenants t WHERE t.id=subscriptions.tenant_id AND t.status='active'\)/);
+  assert.match(db.calls[1].sql, /EXISTS \(SELECT 1 FROM tenants t WHERE t.id=subscriptions.tenant_id AND t.status='active'\)/);
   assert.match(db.calls[3].sql, /subscription\.cancellation_scheduled/);
   assert.match(db.calls[3].sql, /changes\(\)=1/);
+  assert.match(db.calls[3].sql, /EXISTS \(SELECT 1 FROM tenants t WHERE t.id=subscriptions.tenant_id AND t.status='active'\)/);
 });
 
 test("same idempotency key replays only for the same tenant subscription", async () => {
@@ -108,4 +111,19 @@ test("cancellation route validates method, JSON and body shape", async () => {
   }), db, identity);
   assert.equal(invalid.status, 400);
   assert.equal(db.calls.length, 0);
+});
+
+test("tenant suspension between lookup and write prevents cancellation and event append", async () => {
+  const db = mockDb({ results: [{ meta: { changes: 0 } }, { meta: { changes: 0 } }] });
+  await assert.rejects(
+    () => scheduleSubscriptionCancellation(db, {
+      tenantId: "tenant-1", subscriptionId: "sub-1", idempotencyKey: "cancel-race", now: 60,
+    }),
+    (error) => error.code === "subscription_transition_conflict",
+  );
+  const update = db.calls.find((call) => call.sql.startsWith("UPDATE subscriptions"));
+  const event = db.calls.find((call) => call.sql.startsWith("INSERT INTO subscription_events"));
+  assert.match(update.sql, /t.status='active'/);
+  assert.match(event.sql, /t.status='active'/);
+  assert.equal(db.calls.length, 4);
 });
