@@ -44,8 +44,8 @@ test("task listing always filters tenant and validates cursor bounds", async () 
  const db=dbMock();
  const out=await listTasks(db,"tenant-1",{contextId:"ctx-1",limit:10});
  assert.equal(out.items.length,1);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id>\? AND context_id=\?/);
- assert.equal(db.calls[0].args[0],"tenant-1");
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND context_id=\? ORDER BY created_at DESC,id DESC LIMIT \?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","ctx-1",11]);
  await assert.rejects(()=>listTasks(db,"tenant-1",{limit:101}),/between 1 and 100/);
 });
 test("cancel is tenant-scoped and atomically cancels only tasks with pending outbox", async () => {
@@ -118,4 +118,34 @@ test("HTTP task submission returns 429 when the tenant monthly allowance is exha
  }),db,identity);
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
+});
+
+
+test("task list cursor is tenant-, context- and status-bound with stable timestamp/id seek", async () => {
+ const db=dbMock({task:{...row,created_at:20},rows:[{...row,id:"task-2",created_at:20}]});
+ const result=await listTasks(db,"tenant-1",{contextId:"ctx-1",status:"submitted",limit:1,after:"task-1"});
+ assert.equal(result.items.length,1);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? AND context_id=\? AND status=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","task-1","ctx-1","submitted"]);
+ assert.match(db.calls[1].sql,/created_at<\? OR \(created_at=\? AND id<\?\)/);
+ assert.match(db.calls[1].sql,/ORDER BY created_at DESC,id DESC/);
+ assert.deepEqual(db.calls[1].args,["tenant-1",20,20,"task-1","ctx-1","submitted",2]);
+});
+
+test("task list rejects a missing or filter-mismatched cursor before page query", async () => {
+ const db=dbMock({task:null});
+ await assert.rejects(()=>listTasks(db,"tenant-1",{after:"task-foreign"}),/cursor is invalid/);
+ assert.equal(db.calls.length,1);
+ const badStatus=dbMock();
+ await assert.rejects(()=>listTasks(badStatus,"tenant-1",{status:"unknown"}),/status is invalid/);
+ assert.equal(badStatus.calls.length,0);
+});
+
+test("task list HTTP rejects duplicate, empty and unknown query parameters before DB", async () => {
+ for(const query of ["?after=a&after=b","?status=","?contextId=x&contextId=y","?unknown=1"]){
+  const db=dbMock();
+  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"+query),db,identity);
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
 });
