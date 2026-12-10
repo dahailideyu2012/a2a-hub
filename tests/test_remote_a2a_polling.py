@@ -550,8 +550,8 @@ async def test_remote_poll_retry_backoff_cannot_exceed_poll_deadline(monkeypatch
 
     assert len(client.calls) == 1
     assert len(delays) == 1
-    assert delays == [0.02]
-    assert request_timeouts == [0.02]
+    assert delays == pytest.approx([0.02])
+    assert request_timeouts == pytest.approx([0.02])
     assert fake_now[0] >= deadline
 
 
