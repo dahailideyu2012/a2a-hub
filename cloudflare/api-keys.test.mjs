@@ -7,16 +7,20 @@ function fakeDb(row = null, changes = 1) {
   return {
     calls,
     prepare(sql) {
-      return { bind(...args) {
-        return {
-          async run() { calls.push({ sql, args }); return { success: true, meta: { changes } }; },
-          async first() { calls.push({ sql, args }); return row; },
-        };
-      } };
+      return {
+        sql,
+        args: [],
+        bind(...args) { this.args = args; return this; },
+        async run() { calls.push({ sql, args: this.args }); return { success: true, meta: { changes } }; },
+        async first() { calls.push({ sql, args: this.args }); return row; },
+      };
+    },
+    async batch(statements) {
+      calls.push(...statements.map((statement) => ({ sql: statement.sql, args: statement.args })));
+      return statements.map(() => ({ success: true, meta: { changes } }));
     },
   };
 }
-
 test("API key hash is deterministic and does not expose raw key", async () => {
   const key = "a2a_live_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   const digest = await hashApiKey(key);
@@ -29,12 +33,17 @@ test("API key issuance stores only digest and returns secret once", async () => 
   const db = fakeDb();
   const issued = await issueApiKey(db, { tenantId: "tenant-1", label: "CI", scopes: ["agents:read", "messages:send"] }, 100);
   assert.match(issued.key, /^a2a_live_/);
-  assert.equal(db.calls.length, 1);
+  assert.equal(db.calls.length, 2);
   assert.match(db.calls[0].sql, /key_hash/);
   assert.doesNotMatch(db.calls[0].sql, /raw_key|secret/);
   assert.equal(db.calls[0].args[0], issued.id);
   assert.match(db.calls[0].args[3], /^[a-f0-9]{64}$/);
   assert.equal(db.calls[0].args.includes(issued.key), false);
+  assert.match(db.calls[1].sql, /api_key.created/);
+  assert.match(db.calls[1].sql, /changes\\(\\)=1/);
+  assert.equal(db.calls[1].args[2], issued.id);
+  assert.equal(db.calls[1].args.includes(issued.key), false);
+  assert.equal(db.calls[1].args.includes(db.calls[0].args[3]), false);
 });
 
 test("API key issuance rejects invalid scopes and expiry", async () => {
@@ -154,12 +163,22 @@ test("API key list HTTP route rejects duplicate, empty and unknown query paramet
   assert.equal(db.calls.length,0,query);
  }
 });
-test("API key revocation is tenant-scoped and only revokes active keys", async () => {
- const calls=[];
- const db={prepare(sql){return {bind(...args){return {async run(){calls.push({sql,args});return {meta:{changes:1}};}};}};}};
- assert.equal(await revokeApiKey(db,"tenant-1","k1"),true);
- assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\? AND status='active'/);
- assert.deepEqual(calls[0].args,["tenant-1","k1"]);
+test("API key revocation is tenant-scoped and atomically audited", async () => {
+ const db=fakeDb();
+ assert.equal(await revokeApiKey(db,"tenant-1","k1","actor-1",123),true);
+ assert.equal(db.calls.length,2);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND id=\\? AND status='active'/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","k1"]);
+ assert.match(db.calls[1].sql,/api_key.revoked/);
+ assert.match(db.calls[1].sql,/status='revoked' AND changes\\(\\)=1/);
+ assert.deepEqual(db.calls[1].args.slice(1,3),["actor-1","k1"]);
+});
+
+test("API key revocation does not append an audit event when no active key was changed", async () => {
+ const db=fakeDb(null,0);
+ assert.equal(await revokeApiKey(db,"tenant-1","missing","actor-1",123),false);
+ assert.equal(db.calls.length,2);
+ assert.equal(db.calls[1].args[2],"missing");
 });
 test("API key HTTP creation cannot grant scopes the caller does not hold", async () => {
  const db=fakeDb();
