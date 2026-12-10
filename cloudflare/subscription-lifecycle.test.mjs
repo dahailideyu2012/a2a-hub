@@ -196,3 +196,17 @@ test("subscription event history route enforces scope, validates query and hides
  assert.equal(missing.status,404);
  assert.equal(missingDb.calls.length,1);
 });
+
+test("subscription event route accepts valid numeric limit parameters", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["billing:read"] };
+  for (const limit of ["2", "100"]) {
+    const db = mockDb({ rows: [] });
+    const response = await handleSubscriptionLifecycleRequest(
+      new Request("https://hub/v1/billing/subscriptions/sub-1/events?limit=" + limit),
+      db,
+      identity,
+    );
+    assert.equal(response.status, 200, "limit=" + limit);
+    assert.equal(db.calls.length, 2, "limit=" + limit);
+  }
+});
