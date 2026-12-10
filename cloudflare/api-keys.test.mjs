@@ -296,3 +296,16 @@ test("API key expiry PATCH requires keys:write and strict body allowlist", async
  assert.equal(updated.status,200);
  assert.equal(updatedDb.calls.length,2);
 });
+
+test("API key revocation requires an active tenant and validates identifiers before DB access", async () => {
+ const db=fakeDb();
+ const result=await revokeApiKey(db,"tenant-1","k1","actor-1",123);
+ assert.equal(result,true);
+ assert.match(db.calls[0].sql,/EXISTS \(SELECT 1 FROM tenants WHERE id=api_keys\.tenant_id AND status='active'\)/);
+ assert.match(db.calls[1].sql,/changes\(\)=1 AND EXISTS \(SELECT 1 FROM tenants WHERE id=api_keys\.tenant_id AND status='active'\)/);
+ const invalid=fakeDb();
+ await assert.rejects(()=>revokeApiKey(invalid,"../tenant","k1","actor-1",123),/tenantId/);
+ await assert.rejects(()=>revokeApiKey(invalid,"tenant-1","../key","actor-1",123),/keyId/);
+ await assert.rejects(()=>revokeApiKey(invalid,"tenant-1","k1","../actor",123),/actorKeyId/);
+ assert.equal(invalid.calls.length,0);
+});
