@@ -41,6 +41,14 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after=""}={}) {
   return {items,nextCursor:rows.length>limit?items.at(-1).id:null};
 }
 
+export async function getBillingInvoice(db,tenantId,invoiceId){
+  valid(tenantId,"tenantId");
+  valid(invoiceId,"invoiceId");
+  const row=await db.prepare("SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at FROM billing_invoices WHERE tenant_id=? AND id=? LIMIT 1").bind(tenantId,invoiceId).first();
+  if(!row)return null;
+  return {id:row.id,subscriptionId:row.subscription_id,providerInvoiceId:row.provider_invoice_id,invoiceNumber:row.invoice_number,status:row.status,currency:row.currency,amountDue:Number(row.amount_due),amountPaid:Number(row.amount_paid),periodStart:row.period_start,periodEnd:row.period_end,issuedAt:row.issued_at,paidAt:row.paid_at,createdAt:row.created_at};
+}
+
 // Call only after the provider signature has been verified by the webhook adapter.
 export async function applyVerifiedSubscriptionEvent(db,event,now=Math.floor(Date.now()/1000)){
   if(event?.verified!==true)throw new TypeError("provider event must be signature-verified");
@@ -173,6 +181,16 @@ export async function handleBillingReadRequest(request,db,identity){
       const raw=url.searchParams.get("limit");
       if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
       return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));
+    }
+    const invoiceMatch=/^\/v1\/billing\/invoices\/([^/]+)$/.exec(url.pathname);
+    if(invoiceMatch){
+      if(request.method!=="GET")return json({error:"method_not_allowed"},405);
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      let invoiceId;
+      try{invoiceId=decodeURIComponent(invoiceMatch[1]);valid(invoiceId,"invoiceId");}
+      catch{return json({error:"invalid_invoice_id"},400);}
+      const invoice=await getBillingInvoice(db,identity.tenantId,invoiceId);
+      return invoice?json({invoice}):json({error:"invoice_not_found"},404);
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){
       const allowed=new Set(["limit","after"]);
