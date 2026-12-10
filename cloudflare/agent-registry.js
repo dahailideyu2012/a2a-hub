@@ -7,6 +7,27 @@ function json(body, status = 200) {
   });
 }
 
+function readAgentQuery(url, allowed) {
+  const allowedSet = new Set(allowed);
+  if ([...url.searchParams.keys()].some((key) => !allowedSet.has(key))) {
+    throw new TypeError("unknown agent query parameter");
+  }
+  const values = {};
+  for (const key of allowed) {
+    const entries = url.searchParams.getAll(key);
+    if (entries.length > 1) throw new TypeError(key + " must not be repeated");
+    if (entries.length === 1 && entries[0] === "") throw new TypeError(key + " must not be empty");
+    values[key] = entries.length ? entries[0] : undefined;
+  }
+  return values;
+}
+
+function parseAgentLimit(value) {
+  if (value === undefined) return 50;
+  if (!/^[0-9]+$/.test(value)) throw new TypeError("limit must be an integer");
+  return Number(value);
+}
+
 function isNonPublicHostname(hostname) {
   const host = hostname.toLowerCase();
   if (!host || host.includes(":") || /^\d+(?:\.\d+){3}$/.test(host)) return true;
@@ -121,15 +142,20 @@ export async function handleAgentRequest(request, db, identity) {
   try {
     if (path === "/v1/agents/discover" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
-      const capability = url.searchParams.get("capability") || "";
-      const result = await discoverAgents(db, tenantId, capability);
+      const query = readAgentQuery(url, ["capability", "limit", "after"]);
+      const result = await discoverAgents(db, tenantId, query.capability ?? "", {
+        limit: parseAgentLimit(query.limit),
+        after: query.after ?? "",
+      });
       return json(result);
     }
     if (path === "/v1/agents" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
-      const limitRaw = url.searchParams.get("limit") || "50";
-      if (!/^\d+$/.test(limitRaw)) return json({ error: "invalid_limit" }, 400);
-      const result = await listAgents(db, tenantId, { limit: Number(limitRaw), after: url.searchParams.get("after") || "" });
+      const query = readAgentQuery(url, ["limit", "after"]);
+      const result = await listAgents(db, tenantId, {
+        limit: parseAgentLimit(query.limit),
+        after: query.after ?? "",
+      });
       return json(result);
     }
     if (path === "/v1/agents" && request.method === "POST") {

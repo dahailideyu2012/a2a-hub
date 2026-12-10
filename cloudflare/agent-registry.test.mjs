@@ -96,6 +96,43 @@ test("HTTP handler exposes capability discovery under read scope", async () => {
   assert.equal((await response.json()).items.length, 1);
 });
 
+test("HTTP capability discovery exposes tenant-scoped cursor pagination", async () => {
+  const db = mockDb({ rows: [dbRow, { ...dbRow, id: "agent-2" }] });
+  const response = await handleAgentRequest(
+    new Request("https://hub/v1/agents/discover?capability=code-review&limit=1&after=agent-0"),
+    db,
+    { tenantId: "tenant-1", scopes: ["agents:read"] },
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.items.length, 1);
+  assert.equal(body.nextCursor, "agent-1");
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 2]);
+});
+
+test("Agent listing and discovery reject duplicate, empty and unknown query parameters before DB access", async () => {
+  const cases = [
+    "/v1/agents/discover?capability=code-review&limit=1&limit=2",
+    "/v1/agents/discover?capability=code-review&after=",
+    "/v1/agents/discover?capability=",
+    "/v1/agents/discover?capability=code-review&after=a&after=b",
+    "/v1/agents/discover?capability=code-review&extra=1",
+    "/v1/agents?limit=1&limit=2",
+    "/v1/agents?after=",
+    "/v1/agents?extra=1",
+  ];
+  for (const path of cases) {
+    const db = mockDb();
+    const response = await handleAgentRequest(
+      new Request("https://hub" + path),
+      db,
+      { tenantId: "tenant-1", scopes: ["agents:read"] },
+    );
+    assert.equal(response.status, 400, path);
+    assert.equal(db.calls.length, 0, path);
+  }
+});
+
 test("HTTP handler lists tenant agents and rejects invalid limits", async () => {
   const db = mockDb({ rows: [dbRow] });
   const response = await handleAgentRequest(new Request("https://hub/v1/agents?limit=20"), db, {
