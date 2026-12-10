@@ -134,3 +134,27 @@ test("usage summary and atomic reservations use the active plan catalog allowanc
   const insert = reservationDb.calls.find((call) => call.sql.startsWith("INSERT INTO usage_events"));
   assert.equal(insert.args.at(-1), 7);
 });
+
+test("usage event history rejects duplicate and empty query parameters before DB access", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["usage:read"] };
+  for (const query of [
+    "?since=1&since=2",
+    "?until=1764547300&until=1764547400",
+    "?limit=1&limit=2",
+    "?after=event-1&after=event-2",
+    "?eventType=task.submitted&eventType=task.completed",
+    "?after=",
+    "?eventType=",
+    "?since=",
+    "?unknown=1",
+  ]) {
+    const db = fakeDb();
+    const response = await handleUsageRequest(
+      new Request("https://hub/v1/usage/events" + query),
+      db,
+      identity,
+    );
+    assert.equal(response.status, 400, query);
+    assert.equal(db.calls.length, 0, query);
+  }
+});
