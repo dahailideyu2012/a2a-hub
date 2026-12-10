@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -221,4 +221,51 @@ test("invoice history rejects a missing or cross-tenant cursor before page query
  await assert.rejects(()=>listBillingInvoices(db,"tenant-1",{after:"foreign-invoice"}),/cursor is invalid/);
  assert.equal(db.calls.length,1);
  assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
+});
+
+
+test("invoice detail lookup is tenant scoped and returns only safe invoice fields",async()=>{
+ const db=dbMock({firstRows:[{id:"inv-1",subscription_id:"sub-1",provider_invoice_id:"pi-1",invoice_number:"INV-1",status:"paid",currency:"USD",amount_due:1200,amount_paid:1200,period_start:10,period_end:20,issued_at:11,paid_at:12,created_at:13}]});
+ const invoice=await getBillingInvoice(db,"tenant-1","inv-1");
+ assert.equal(invoice.id,"inv-1");
+ assert.equal(invoice.amountDue,1200);
+ assert.equal(invoice.amountPaid,1200);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? LIMIT 1/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-1"]);
+ assert.doesNotMatch(db.calls[0].sql,/payload|secret|token|key_hash/i);
+ assert.equal(Object.hasOwn(invoice,"rawPayload"),false);
+});
+
+test("invoice detail endpoint returns 404 for missing or cross-tenant invoice IDs",async()=>{
+ const db=dbMock({firstRows:[null]});
+ const response=await handleBillingReadRequest(
+  new Request("https://hub/v1/billing/invoices/inv-foreign"),
+  db,{tenantId:"tenant-1",scopes:["billing:read"]},
+ );
+ assert.equal(response.status,404);
+ assert.deepEqual(await response.json(),{error:"invoice_not_found"});
+ assert.equal(db.calls.length,1);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-foreign"]);
+});
+
+test("invoice detail endpoint validates method, identifier and query before DB access",async()=>{
+ const db=dbMock();
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ const wrongMethod=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/inv-1",{method:"POST"}),db,identity);
+ assert.equal(wrongMethod.status,405);
+ const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/%2F"),db,identity);
+ assert.equal(invalid.status,400);
+ const query=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/inv-1?expand=raw"),db,identity);
+ assert.equal(query.status,400);
+ assert.equal(db.calls.length,0);
+});
+
+test("invoice detail endpoint enforces billing:read before database access",async()=>{
+ const db=dbMock();
+ const response=await handleBillingReadRequest(
+  new Request("https://hub/v1/billing/invoices/inv-1"),db,
+  {tenantId:"tenant-1",scopes:["billing:write"]},
+ );
+ assert.equal(response.status,403);
+ assert.equal(db.calls.length,0);
 });
