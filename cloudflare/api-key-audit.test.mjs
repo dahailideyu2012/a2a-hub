@@ -46,5 +46,20 @@ test("audit HTTP route checks scope before DB and rejects unknown parameters", a
   const invalid = await handleAuditRequest(new Request("https://hub/v1/audit/events?tenantId=tenant-2"), store,
     { tenantId: "tenant-1", scopes: ["audit:read"] });
   assert.equal(invalid.status, 400);
+
+  for (const query of [
+    "limit=1&limit=2",
+    "since=1&since=2",
+    "after=",
+    "action=",
+    "until=200&until=300",
+  ]) {
+    const response = await handleAuditRequest(
+      new Request("https://hub/v1/audit/events?" + query),
+      store,
+      { tenantId: "tenant-1", scopes: ["audit:read"] },
+    );
+    assert.equal(response.status, 400, query);
+  }
   assert.equal(store.calls.length, 0);
 });
