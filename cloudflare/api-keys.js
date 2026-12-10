@@ -41,7 +41,7 @@ export async function issueApiKey(db, { tenantId, label, scopes = [], expiresAt 
     "INSERT INTO api_keys(id, tenant_id, label, key_prefix, key_hash, scopes_json, status, created_at, expires_at) SELECT ?, id, ?, ?, ?, ?, 'active', ?, ? FROM tenants WHERE id=? AND status='active'"
   ).bind(keyId, label.trim(), rawKey.slice(0, 16), keyHash, JSON.stringify(normalizedScopes), now, expiresAt, tenantId);
   const audit = db.prepare(
-    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.created','api_key',?,'success',?,?,? FROM api_keys WHERE tenant_id=? AND id=? AND status='active' AND changes()=1"
+    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.created','api_key',?,'success',?,? FROM api_keys WHERE tenant_id=? AND id=? AND status='active' AND changes()=1"
   ).bind(crypto.randomUUID(), actorKeyId, keyId, JSON.stringify({ label: label.trim(), scopes: normalizedScopes, expiresAt }), now, tenantId, keyId);
   const results = await db.batch([insert, audit]);
   if (Number(results?.[0]?.meta?.changes || 0) !== 1) throw new Error("tenant does not exist or is not active");
