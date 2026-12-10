@@ -47,13 +47,19 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   const until = options.until ?? Math.floor(Date.now() / 1000) + 1;
   const after = options.after ?? "";
   const action = options.action ?? "";
+  const resourceType = options.resourceType ?? "";
+  const outcome = options.outcome ?? "";
+  const actorKeyId = options.actorKeyId ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) throw new RangeError("time range is invalid or exceeds 366 days");
   if (after && !ID.test(after)) throw new TypeError("cursor is invalid");
   if (action && !ACTION.test(action)) throw new TypeError("action is invalid");
+  if (resourceType && !RESOURCE.test(resourceType)) throw new TypeError("resourceType is invalid");
+  if (outcome && !OUTCOMES.has(outcome)) throw new TypeError("outcome is invalid");
+  if (actorKeyId && !ID.test(actorKeyId)) throw new TypeError("actorKeyId is invalid");
   const result = await db.prepare(
-    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR action=?) ORDER BY id ASC LIMIT ?"
-  ).bind(tenantId, since, until, after, action, action, limit + 1).all();
+    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?) ORDER BY id ASC LIMIT ?"
+  ).bind(tenantId, since, until, after, action, action, resourceType, resourceType, outcome, outcome, actorKeyId, actorKeyId, limit + 1).all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => {
     let metadata = {};
@@ -70,8 +76,10 @@ export async function handleAuditRequest(request, db, identity) {
   if (request.method !== "GET" || new URL(request.url).pathname !== "/v1/audit/events") return json({ error: "not_found" }, 404);
   if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "audit:read")) return json({ error: "insufficient_scope" }, 403);
   const url = new URL(request.url);
-  const allowed = new Set(["since", "until", "limit", "after", "action"]);
-  if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) return json({ error: "invalid_audit_parameter" }, 400);
+  const allowed = new Set(["since", "until", "limit", "after", "action", "resourceType", "outcome", "actorKeyId"]);
+  const keys = [...url.searchParams.keys()];
+  if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+      [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_audit_parameter" }, 400);
   const integer = (key) => {
     const raw = url.searchParams.get(key);
     if (raw === null) return undefined;
@@ -84,6 +92,8 @@ export async function handleAuditRequest(request, db, identity) {
     return json(await listAuditEvents(db, identity.tenantId, {
       since: integer("since"), until: integer("until"), limit: integer("limit"),
       after: url.searchParams.get("after") || "", action: url.searchParams.get("action") || "",
+      resourceType: url.searchParams.get("resourceType") || "", outcome: url.searchParams.get("outcome") || "",
+      actorKeyId: url.searchParams.get("actorKeyId") || "",
     }));
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
