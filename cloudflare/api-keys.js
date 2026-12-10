@@ -99,37 +99,28 @@ export async function listApiKeys(db, tenantId, options = {}) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   const limit = options.limit ?? 50;
   const after = options.after ?? "";
+  const status = options.status ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
-  if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) {
-    throw new TypeError("cursor is invalid");
-  }
-
+  if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) throw new TypeError("cursor is invalid");
+  if (status && status !== "active" && status !== "revoked") throw new TypeError("status is invalid");
   let cursor = null;
   if (after) {
-    cursor = await db.prepare(
-      "SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=? LIMIT 1"
-    ).bind(tenantId, after).first();
+    const cursorClauses = ["tenant_id=?", "id=?"];
+    const cursorArgs = [tenantId, after];
+    if (status) { cursorClauses.push("status=?"); cursorArgs.push(status); }
+    cursor = await db.prepare("SELECT id,created_at FROM api_keys WHERE " + cursorClauses.join(" AND ") + " LIMIT 1").bind(...cursorArgs).first();
     if (!cursor) throw new TypeError("cursor is invalid");
   }
-
-  const query = cursor
-    ? db.prepare(
-      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?"
-    ).bind(tenantId, cursor.created_at, cursor.created_at, cursor.id, limit + 1)
-    : db.prepare(
-      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?"
-    ).bind(tenantId, limit + 1);
-  const result = await query.all();
+  const clauses = ["tenant_id=?"];
+  const args = [tenantId];
+  if (cursor) { clauses.push("(created_at<? OR (created_at=? AND id<?))"); args.push(cursor.created_at, cursor.created_at, cursor.id); }
+  if (status) { clauses.push("status=?"); args.push(status); }
+  args.push(limit + 1);
+  const result = await db.prepare("SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE " + clauses.join(" AND ") + " ORDER BY created_at DESC,id DESC LIMIT ?").bind(...args).all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => ({
-    id: row.id,
-    label: row.label,
-    prefix: row.key_prefix,
-    scopes: parseScopes(row.scopes_json),
-    status: row.status,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
-    lastUsedAt: row.last_used_at,
+    id: row.id, label: row.label, prefix: row.key_prefix, scopes: parseScopes(row.scopes_json),
+    status: row.status, createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at,
   }));
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
@@ -167,7 +158,7 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after"]);
+      const allowed = new Set(["limit", "after", "status"]);
       if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) throw new TypeError("unknown API key query parameter");
       for (const key of allowed) {
         const values = url.searchParams.getAll(key);
@@ -184,6 +175,7 @@ export async function handleApiKeyRequest(request, db, identity) {
       return apiKeyJson(await listApiKeys(db, identity.tenantId, {
         limit,
         after: url.searchParams.get("after") ?? "",
+        status: url.searchParams.get("status") ?? "",
       }));
     }
     if (path === "/v1/api-keys" && request.method === "POST") {
