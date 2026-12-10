@@ -22,6 +22,7 @@ export async function hashApiKey(rawKey) {
 
 export async function issueApiKey(db, { tenantId, label, scopes = [], expiresAt = null, actorKeyId = null }, now = Math.floor(Date.now() / 1000)) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (actorKeyId !== null && (typeof actorKeyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(actorKeyId))) throw new TypeError("actorKeyId is invalid");
   if (typeof label !== "string" || !label.trim() || label.length > 100) throw new TypeError("label must be 1-100 characters");
   if (!Array.isArray(scopes) || scopes.length > 32 || scopes.some((scope) => typeof scope !== "string" || !/^[a-z][a-z0-9:*._-]{0,63}$/.test(scope))) {
     throw new TypeError("scopes must be an array of valid scope names");
