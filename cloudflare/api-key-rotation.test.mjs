@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { rotateApiKey, handleApiKeyRotationRequest } from "./api-key-rotation.js";
 
-function dbMock(results = [{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]) {
+function dbMock(results = [{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:0}}]) {
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;}};},async batch(statements){calls.push(...statements.map(s=>({sql:s.sql,args:s.args})));return results;}};
 }
@@ -14,7 +14,7 @@ test("rotation atomically inserts replacement, revokes prior key and audits with
  const encoded=out.key.slice("a2a_live_".length).replace(/-/g,"+").replace(/_/g,"/");
  assert.equal(atob(encoded + "=".repeat((4-encoded.length%4)%4)).length,32);
  assert.equal(out.previousKeyRevoked,true);
- assert.equal(db.calls.length,3);
+ assert.equal(db.calls.length,4);
  assert.match(db.calls[0].sql,/old\.tenant_id=\? AND old\.id=\? AND old\.status='active'/);
  assert.match(db.calls[0].sql,/old\.expires_at IS NULL OR old\.expires_at>\?/);
  assert.equal(db.calls[0].args.includes(out.key),false);
@@ -42,4 +42,30 @@ test("rotation route returns replacement credential only once after success",asy
  const body=await response.json();
  assert.match(body.key.key,/^a2a_live_/);
  assert.equal(body.key.previousKeyRevoked,true);
+});
+
+
+test("rotation fences each stage and cleans up the replacement when prior-key revoke fails", async () => {
+ const db=dbMock([{meta:{changes:1}},{meta:{changes:0}},{meta:{changes:0}},{meta:{changes:1}}]);
+ await assert.rejects(()=>rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old"},123),error=>error.code==="api_key_not_rotatable");
+ assert.equal(db.calls.length,4);
+ assert.match(db.calls[1].sql,/changes\\(\\)=1/);
+ assert.match(db.calls[2].sql,/previous\\.status='revoked'/);
+ assert.match(db.calls[3].sql,/status='active'.*changes\\(\\)=0/);
+ assert.deepEqual(db.calls[3].args,["tenant-1",db.calls[0].args[0]]);
+});
+
+test("rotation cleans up an unreturned replacement when audit persistence fails", async () => {
+ const db=dbMock([{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:0}},{meta:{changes:1}}]);
+ await assert.rejects(()=>rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old"},123),error=>error.code==="api_key_not_rotatable");
+ assert.equal(db.calls.length,4);
+ assert.match(db.calls[3].sql,/changes\\(\\)=0/);
+});
+
+test("rotation insert failure does not revoke the original key or create audit rows", async () => {
+ const db=dbMock([{meta:{changes:0}},{meta:{changes:0}},{meta:{changes:0}},{meta:{changes:0}}]);
+ await assert.rejects(()=>rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-expired"},123),error=>error.code==="api_key_not_rotatable");
+ assert.match(db.calls[1].sql,/changes\\(\\)=1/);
+ assert.match(db.calls[2].sql,/previous\\.status='revoked'/);
+ assert.match(db.calls[3].sql,/changes\\(\\)=0/);
 });
