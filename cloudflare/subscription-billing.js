@@ -27,10 +27,15 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
   if(subscriptionId)valid(subscriptionId,"subscriptionId");
   if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative integer");
   if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative integer");
-  if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*24*60*60))throw new RangeError("invoice time range is invalid");
+  if(since!==undefined&&until!==undefined&&until<=since)throw new RangeError("invoice time range is invalid");
+  if(since!==undefined&&until!==undefined&&until-since>366*24*60*60)throw new RangeError("invoice time range exceeds 366 days");
 
-  const filters=["(?='' OR status=?)","(?='' OR subscription_id=?)","(? IS NULL OR created_at>=?)","(? IS NULL OR created_at<?)"];
-  const filterArgs=[status,status,subscriptionId,subscriptionId,since??null,since??null,until??null,until??null];
+  const filters=[];
+  const filterArgs=[];
+  if(status){filters.push("status=?");filterArgs.push(status);}
+  if(subscriptionId){filters.push("subscription_id=?");filterArgs.push(subscriptionId);}
+  if(since!==undefined){filters.push("created_at>=?");filterArgs.push(since);}
+  if(until!==undefined){filters.push("created_at<?");filterArgs.push(until);}
   let cursor=null;
   if(after){
     cursor=await db.prepare("SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? AND "+filters.join(" AND ")+" LIMIT 1")
@@ -39,7 +44,7 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
   }
 
   const columns="id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at";
-  const where="tenant_id=? AND "+filters.join(" AND ");
+  const where=["tenant_id=?",...filters].join(" AND ");
   const query=cursor
     ? db.prepare("SELECT "+columns+" FROM billing_invoices WHERE "+where+" AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
       .bind(tenantId,...filterArgs,cursor.created_at,cursor.created_at,cursor.id,limit+1)
