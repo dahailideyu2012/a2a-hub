@@ -54,7 +54,12 @@ export async function authorizeApiKey(db, rawKey, requiredScopes = [], now = Mat
   try { scopes = JSON.parse(row.scopes_json); } catch { return null; }
   if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) return null;
   if (!requiredScopes.every((scope) => scopes.includes(scope) || scopes.includes("*"))) return null;
-  await db.prepare("UPDATE api_keys SET last_used_at=? WHERE id=? AND status='active'").bind(now, row.key_id).run();
+  const touched = await db.prepare(
+    "UPDATE api_keys SET last_used_at=? WHERE id=? AND tenant_id=? AND key_hash=? AND status='active' AND (expires_at IS NULL OR expires_at>?) AND EXISTS (SELECT 1 FROM tenants t WHERE t.id=api_keys.tenant_id AND t.status='active')"
+  ).bind(now, row.key_id, row.tenant_id, keyHash, now).run();
+  // Recheck authorization predicates in the write itself so a concurrent
+  // revoke, expiry, or tenant suspension cannot pass on a stale SELECT.
+  if (Number(touched.meta?.changes || 0) !== 1) return null;
   return { keyId: row.key_id, tenantId: row.tenant_id, scopes };
 }
 
