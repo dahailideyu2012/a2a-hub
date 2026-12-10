@@ -20,8 +20,9 @@ export async function hashApiKey(rawKey) {
   return toHex(new Uint8Array(digest));
 }
 
-export async function issueApiKey(db, { tenantId, label, scopes = [], expiresAt = null }, now = Math.floor(Date.now() / 1000)) {
+export async function issueApiKey(db, { tenantId, label, scopes = [], expiresAt = null, actorKeyId = null }, now = Math.floor(Date.now() / 1000)) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (actorKeyId !== null && (typeof actorKeyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(actorKeyId))) throw new TypeError("actorKeyId is invalid");
   if (typeof label !== "string" || !label.trim() || label.length > 100) throw new TypeError("label must be 1-100 characters");
   if (!Array.isArray(scopes) || scopes.length > 32 || scopes.some((scope) => typeof scope !== "string" || !/^[a-z][a-z0-9:*._-]{0,63}$/.test(scope))) {
     throw new TypeError("scopes must be an array of valid scope names");
@@ -36,10 +37,16 @@ export async function issueApiKey(db, { tenantId, label, scopes = [], expiresAt 
   const keyHash = await hashApiKey(rawKey);
   const keyId = crypto.randomUUID();
   const normalizedScopes = [...new Set(scopes)].sort();
-  const inserted = await db.prepare(
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  const insert = db.prepare(
     "INSERT INTO api_keys(id, tenant_id, label, key_prefix, key_hash, scopes_json, status, created_at, expires_at) SELECT ?, id, ?, ?, ?, ?, 'active', ?, ? FROM tenants WHERE id=? AND status='active'"
-  ).bind(keyId, label.trim(), rawKey.slice(0, 16), keyHash, JSON.stringify(normalizedScopes), now, expiresAt, tenantId).run();
-  if (inserted.meta && inserted.meta.changes === 0) throw new Error("tenant does not exist or is not active");
+  ).bind(keyId, label.trim(), rawKey.slice(0, 16), keyHash, JSON.stringify(normalizedScopes), now, expiresAt, tenantId);
+  const audit = db.prepare(
+    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.created','api_key',?,'success',?,? FROM api_keys WHERE tenant_id=? AND id=? AND status='active' AND changes()=1"
+  ).bind(crypto.randomUUID(), actorKeyId, keyId, JSON.stringify({ label: label.trim(), scopes: normalizedScopes, expiresAt }), now, tenantId, keyId);
+  const results = await db.batch([insert, audit]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1) throw new Error("tenant does not exist or is not active");
+  if (Number(results?.[1]?.meta?.changes || 0) !== 1) throw new Error("api key audit write failed");
   return { id: keyId, key: rawKey, prefix: rawKey.slice(0, 16), scopes: normalizedScopes, expiresAt };
 }
 
@@ -127,13 +134,21 @@ export async function listApiKeys(db, tenantId, options = {}) {
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
 
-export async function revokeApiKey(db, tenantId, keyId) {
+export async function revokeApiKey(db, tenantId, keyId, actorKeyId = null, now = Math.floor(Date.now() / 1000)) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   if (typeof keyId !== "string" || !keyId.trim() || keyId.length > 128) throw new TypeError("keyId is invalid");
-  const result = await db.prepare(
+  if (actorKeyId !== null && (typeof actorKeyId !== "string" || actorKeyId.length > 128)) throw new TypeError("actorKeyId is invalid");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  const revoke = db.prepare(
     "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active'"
-  ).bind(tenantId, keyId).run();
-  return Number(result.meta?.changes || 0) === 1;
+  ).bind(tenantId, keyId);
+  const audit = db.prepare(
+    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.revoked','api_key',?,'success','{}',? FROM api_keys WHERE tenant_id=? AND id=? AND status='revoked' AND changes()=1"
+  ).bind(crypto.randomUUID(), actorKeyId, keyId, now, tenantId, keyId);
+  const results = await db.batch([revoke, audit]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1) return false;
+  if (Number(results?.[1]?.meta?.changes || 0) !== 1) throw new Error("api key audit write failed");
+  return true;
 }
 
 function apiKeyJson(body, status = 200) {
@@ -185,6 +200,7 @@ export async function handleApiKeyRequest(request, db, identity) {
         label: body.label,
         scopes: requestedScopes,
         expiresAt: body.expiresAt ?? null,
+        actorKeyId: identity.keyId ?? null,
       });
       return apiKeyJson({ key }, 201);
     }
@@ -192,7 +208,7 @@ export async function handleApiKeyRequest(request, db, identity) {
     if (match && request.method === "DELETE") {
       if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
       const keyId = decodeURIComponent(match[1]);
-      const revoked = await revokeApiKey(db, identity.tenantId, keyId);
+      const revoked = await revokeApiKey(db, identity.tenantId, keyId, identity.keyId ?? null);
       return revoked ? apiKeyJson({ status: "revoked" }) : apiKeyJson({ error: "api_key_not_found" }, 404);
     }
     return apiKeyJson({ error: "not_found" }, 404);
