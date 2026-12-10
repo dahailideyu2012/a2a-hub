@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { scheduleSubscriptionCancellation, handleSubscriptionLifecycleRequest } from "./subscription-lifecycle.js";
 
-function mockDb({ prior = null, current = { id: "sub-1", status: "active", cancel_at_period_end: 0 }, results = [{ meta: { changes: 1 } }, { meta: { changes: 1 } }] } = {}) {
+function mockDb({ prior = null, current = { id: "sub-1", status: "active", cancel_at_period_end: 0 }, rows = [], results = [{ meta: { changes: 1 } }, { meta: { changes: 1 } }] } = {}) {
   const calls = [];
   return {
     calls,
@@ -15,6 +15,7 @@ function mockDb({ prior = null, current = { id: "sub-1", status: "active", cance
           calls.push({ sql, args: this.args });
           return sql.includes("FROM subscription_events") ? prior : current;
         },
+        async all() { calls.push({ sql, args: this.args }); return { results: rows }; },
       };
     },
     async batch(statements) {
@@ -108,4 +109,21 @@ test("cancellation route validates method, JSON and body shape", async () => {
   }), db, identity);
   assert.equal(invalid.status, 400);
   assert.equal(db.calls.length, 0);
+});
+
+
+test("active billing plan catalog exposes only safe active entitlement fields", async () => {
+  const db=mockDb({rows:[{plan_code:"free",included_units:1000},{plan_code:"pro",included_units:100000}]});
+  const {listBillingPlans}=await import("./subscription-lifecycle.js");
+  const result=await listBillingPlans(db);
+  assert.deepEqual(result,{plans:[{code:"free",includedUnits:1000},{code:"pro",includedUnits:100000}]});
+  assert.match(db.calls[0].sql,/WHERE active=1 ORDER BY included_units ASC,plan_code ASC/);
+  assert.doesNotMatch(db.calls[0].sql,/provider|secret|price/i);
+});
+
+test("plan catalog route requires billing:read before DB access", async () => {
+  const db=mockDb();
+  const response=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/plans"),db,{tenantId:"tenant-1",scopes:["billing:write"]});
+  assert.equal(response.status,403);
+  assert.equal(db.calls.length,0);
 });

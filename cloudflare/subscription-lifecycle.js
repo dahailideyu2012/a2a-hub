@@ -76,10 +76,26 @@ export async function scheduleSubscriptionCancellation(
   return { scheduled: true, replayed: false, eventId };
 }
 
+
+export async function listBillingPlans(db) {
+  const result = await db.prepare(
+    "SELECT plan_code,included_units FROM plan_catalog WHERE active=1 ORDER BY included_units ASC,plan_code ASC"
+  ).all();
+  return { plans: (result.results || []).map((row) => ({
+    code: row.plan_code, includedUnits: Number(row.included_units),
+  })) };
+}
+
 export async function handleSubscriptionLifecycleRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
 
   const path = new URL(request.url).pathname.replace(/\/$/, "");
+  if (path === "/v1/billing/subscriptions/plans") {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "billing:read")) return json({ error: "insufficient_scope" }, 403);
+    try { return json(await listBillingPlans(db)); }
+    catch { return json({ error: "subscription_unavailable" }, 503); }
+  }
   const match = /^\/v1\/billing\/subscriptions\/([^/]+)\/cancel$/.exec(path);
   if (!match) return json({ error: "not_found" }, 404);
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
