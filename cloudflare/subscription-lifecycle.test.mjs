@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scheduleSubscriptionCancellation, handleSubscriptionLifecycleRequest } from "./subscription-lifecycle.js";
+import { scheduleSubscriptionCancellation, listSubscriptionEvents, handleSubscriptionLifecycleRequest } from "./subscription-lifecycle.js";
 
 function mockDb({ prior = null, current = { id: "sub-1", status: "active", cancel_at_period_end: 0 }, rows = [], results = [{ meta: { changes: 1 } }, { meta: { changes: 1 } }] } = {}) {
   const calls = [];
@@ -149,4 +149,64 @@ test("subscription detail route requires billing:read before DB and hides cross-
   const missing=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/sub-other"),missingDb,{tenantId:"tenant-1",scopes:["billing:read"]});
   assert.equal(missing.status,404);
   assert.match(missingDb.calls[0].sql,/WHERE s\.tenant_id=\? AND s\.id=\? LIMIT 1/);
+});
+
+
+test("subscription event history is tenant scoped and uses stable descending pagination",async()=>{
+ const db=mockDb({rows:[
+  {id:"evt-3",event_type:"subscription.updated",from_status:"trialing",to_status:"active",occurred_at:30},
+  {id:"evt-2",event_type:"subscription.created",from_status:null,to_status:"trialing",occurred_at:20},
+ ]});
+ const result=await listSubscriptionEvents(db,"tenant-1","sub-1",{limit:2});
+ assert.equal(result.items.length,2);
+ assert.equal(result.items[0].type,"subscription.updated");
+ assert.equal(result.nextCursor,null);
+ assert.match(db.calls[1].sql,/WHERE tenant_id=\? AND subscription_id=\? ORDER BY occurred_at DESC,id DESC LIMIT \?/);
+ assert.deepEqual(db.calls[1].args,["tenant-1","sub-1",3]);
+});
+
+test("subscription event history resolves cursor inside tenant and subscription scope",async()=>{
+ const db=mockDb({prior:{id:"evt-1",occurred_at:20},rows:[{id:"evt-2",event_type:"subscription.updated",from_status:"trialing",to_status:"active",occurred_at:20}]});
+ const result=await listSubscriptionEvents(db,"tenant-1","sub-1",{limit:1,after:"evt-1"});
+ assert.equal(result.items[0].id,"evt-2");
+ assert.match(db.calls[1].sql,/WHERE tenant_id=\? AND subscription_id=\? AND id=\?/);
+ assert.deepEqual(db.calls[1].args,["tenant-1","sub-1","evt-1"]);
+ assert.match(db.calls[2].sql,/occurred_at<\? OR \(occurred_at=\? AND id<\?\)/);
+ assert.deepEqual(db.calls[2].args,["tenant-1","sub-1",20,20,"evt-1",2]);
+});
+
+test("subscription event history rejects invalid or cross-tenant cursors before page query",async()=>{
+ const db=mockDb({prior:null});
+ await assert.rejects(()=>listSubscriptionEvents(db,"tenant-1","sub-1",{after:"foreign-event"}),/cursor is invalid/);
+ assert.equal(db.calls.length,2);
+ assert.match(db.calls[1].sql,/WHERE tenant_id=\? AND subscription_id=\? AND id=\?/);
+});
+
+test("subscription event history route enforces scope, validates query and hides missing subscriptions",async()=>{
+ const deniedDb=mockDb();
+ const denied=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/sub-1/events"),deniedDb,{tenantId:"tenant-1",scopes:["billing:write"]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const invalidDb=mockDb();
+ const invalid=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/sub-1/events?after="),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(invalid.status,400);
+ assert.equal(invalidDb.calls.length,0);
+ const missingDb=mockDb({current:null});
+ const missing=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/sub-missing/events"),missingDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(missing.status,404);
+ assert.equal(missingDb.calls.length,1);
+});
+
+test("subscription event route accepts valid numeric limit parameters", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["billing:read"] };
+  for (const limit of ["2", "100"]) {
+    const db = mockDb({ rows: [] });
+    const response = await handleSubscriptionLifecycleRequest(
+      new Request("https://hub/v1/billing/subscriptions/sub-1/events?limit=" + limit),
+      db,
+      identity,
+    );
+    assert.equal(response.status, 200, "limit=" + limit);
+    assert.equal(db.calls.length, 2, "limit=" + limit);
+  }
 });

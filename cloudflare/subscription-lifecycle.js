@@ -103,6 +103,30 @@ export async function getSubscriptionById(db, tenantId, subscriptionId) {
   };
 }
 
+export async function listSubscriptionEvents(db,tenantId,subscriptionId,{limit=50,after=""}={}) {
+  validId(tenantId,"tenantId");
+  validId(subscriptionId,"subscriptionId");
+  if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
+  if(after&&(typeof after!=="string"||!ID.test(after)))throw new TypeError("cursor is invalid");
+  const subscription=await getSubscriptionById(db,tenantId,subscriptionId);
+  if(!subscription)return null;
+  let cursor=null;
+  if(after){
+    cursor=await db.prepare("SELECT id,occurred_at FROM subscription_events WHERE tenant_id=? AND subscription_id=? AND id=? LIMIT 1")
+      .bind(tenantId,subscriptionId,after).first();
+    if(!cursor)throw new TypeError("cursor is invalid");
+  }
+  const query=cursor
+    ? db.prepare("SELECT id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE tenant_id=? AND subscription_id=? AND (occurred_at<? OR (occurred_at=? AND id<?)) ORDER BY occurred_at DESC,id DESC LIMIT ?")
+      .bind(tenantId,subscriptionId,cursor.occurred_at,cursor.occurred_at,cursor.id,limit+1)
+    : db.prepare("SELECT id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE tenant_id=? AND subscription_id=? ORDER BY occurred_at DESC,id DESC LIMIT ?")
+      .bind(tenantId,subscriptionId,limit+1);
+  const result=await query.all();
+  const rows=result.results||[];
+  const items=rows.slice(0,limit).map(row=>({id:row.id,type:row.event_type,fromStatus:row.from_status,toStatus:row.to_status,occurredAt:Number(row.occurred_at)}));
+  return {items,nextCursor:rows.length>limit?items.at(-1).id:null};
+}
+
 export async function handleSubscriptionLifecycleRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
 
@@ -112,6 +136,25 @@ export async function handleSubscriptionLifecycleRequest(request, db, identity) 
     if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "billing:read")) return json({ error: "insufficient_scope" }, 403);
     try { return json(await listBillingPlans(db)); }
     catch { return json({ error: "subscription_unavailable" }, 503); }
+  }
+  const eventsMatch = /^\/v1\/billing\/subscriptions\/([^/]+)\/events$/.exec(path);
+  if(eventsMatch){
+    if(request.method!=="GET")return json({error:"method_not_allowed"},405);
+    if(!(identity.scopes||[]).some(scope=>scope==="*"||scope==="billing:read"))return json({error:"insufficient_scope"},403);
+    const url=new URL(request.url),allowed=new Set(["limit","after"]),keys=[...url.searchParams.keys()];
+    if(keys.some(key=>!allowed.has(key))||[...allowed].some(key=>url.searchParams.getAll(key).length>1)||[...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_billing_parameter"},400);
+    let subscriptionId;
+    try{subscriptionId=decodeURIComponent(eventsMatch[1]);validId(subscriptionId,"subscriptionId");}
+    catch{return json({error:"invalid_subscription_id"},400);}
+    const rawLimit=url.searchParams.get("limit");
+    if(rawLimit!==null&&!/^\d+$/.test(rawLimit))return json({error:"invalid_limit"},400);
+    try{
+      const result=await listSubscriptionEvents(db,identity.tenantId,subscriptionId,{limit:rawLimit===null?50:Number(rawLimit),after:url.searchParams.get("after")||""});
+      return result?json(result):json({error:"subscription_not_found"},404);
+    }catch(error){
+      if(error instanceof TypeError||error instanceof RangeError)return json({error:"invalid_request",detail:error.message},400);
+      return json({error:"subscription_unavailable"},503);
+    }
   }
   const detailMatch = /^\/v1\/billing\/subscriptions\/([^/]+)$/.exec(path);
   if (detailMatch && request.method === "GET") {
