@@ -199,3 +199,28 @@ test("API key listing and revocation enforce their scopes before database access
  assert.equal(revoke.status,403);
  assert.equal(db.calls.length,0);
 });
+
+
+test("API key detail is tenant-scoped and returns safe metadata only", async () => {
+ const calls=[];
+ const row={id:"k1",label:"Console",key_prefix:"a2a_live_abc",scopes_json:'["keys:read"]',status:"active",created_at:1,expires_at:null,last_used_at:2};
+ const db={prepare(sql){return {bind(...args){return {async first(){calls.push({sql,args});return row;}};}};}};
+ const {getApiKey}=await import("./api-keys.js");
+ const key=await getApiKey(db,"tenant-1","k1");
+ assert.equal(key.id,"k1");
+ assert.deepEqual(key.scopes,["keys:read"]);
+ assert.doesNotMatch(calls[0].sql,/key_hash|secret/i);
+ assert.match(calls[0].sql,/WHERE tenant_id=\\? AND id=\\?/);
+ assert.deepEqual(calls[0].args,["tenant-1","k1"]);
+});
+
+test("API key detail HTTP route enforces keys:read before DB and returns 404 for missing tenant key", async () => {
+ const deniedDb=fakeDb();
+ const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1"),deniedDb,{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const missingDb=fakeDb(null);
+ const missing=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1"),missingDb,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(missing.status,404);
+ assert.match(missingDb.calls[0].sql,/WHERE tenant_id=\\? AND id=\\?/);
+});
