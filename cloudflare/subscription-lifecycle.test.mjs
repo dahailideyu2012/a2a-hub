@@ -113,6 +113,7 @@ test("cancellation route validates method, JSON and body shape", async () => {
 test("subscription cancellation requires an active tenant in lookup, update and event append", async () => {
  const db=mockDb();
  await scheduleSubscriptionCancellation(db,{tenantId:"tenant-1",subscriptionId:"sub-1",idempotencyKey:"cancel-1",now:50});
+ assert.match(db.calls[0].sql,/JOIN tenants t ON t\.id=e\.tenant_id AND t\.status='active'/);
  assert.match(db.calls[1].sql,/JOIN tenants t ON t\.id=s\.tenant_id AND t\.status='active'/);
  assert.match(db.calls[2].sql,/EXISTS \(SELECT 1 FROM tenants WHERE id=subscriptions\.tenant_id AND status='active'\)/);
  assert.match(db.calls[3].sql,/changes\(\)=1 AND EXISTS \(SELECT 1 FROM tenants WHERE id=subscriptions\.tenant_id AND status='active'\)/);
