@@ -148,13 +148,50 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   return { items, nextCursor: found.length > limit ? items.at(-1).id : null, period: { since, until } };
 }
 
+export async function getApiKeyUsageSummary(db,tenantId,apiKeyId,options={},now=Math.floor(Date.now()/1000)){
+  validId(tenantId,"tenantId");
+  validId(apiKeyId,"apiKeyId");
+  if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(apiKeyId))throw new TypeError("apiKeyId is invalid");
+  const since=options.since??monthStart(now);
+  const until=options.until??now+1;
+  if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since)throw new RangeError("usage event time range is invalid");
+  if(until-since>366*24*60*60)throw new RangeError("usage event range cannot exceed 366 days");
+  const row=await db.prepare("SELECT k.id AS api_key_id,k.label,k.status,COALESCE(SUM(u.units),0) AS used_units,COUNT(u.id) AS event_count,MIN(u.occurred_at) AS first_used_at,MAX(u.occurred_at) AS last_used_at FROM api_keys k LEFT JOIN usage_events u ON u.tenant_id=k.tenant_id AND u.api_key_id=k.id AND u.occurred_at>=? AND u.occurred_at<? WHERE k.tenant_id=? AND k.id=? GROUP BY k.id,k.label,k.status LIMIT 1")
+    .bind(since,until,tenantId,apiKeyId).first();
+  if(!row)return null;
+  return {apiKeyId:row.api_key_id,label:row.label,status:row.status,period:{since,until},used:Number(row.used_units||0),events:Number(row.event_count||0),firstUsedAt:row.first_used_at??null,lastUsedAt:row.last_used_at??null};
+}
+
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
-  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events")) {
+  const apiKeyUsageMatch = /^\/v1\/usage\/api-keys\/([^/]+)$/.exec(url.pathname);
+  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events" && !apiKeyUsageMatch)) {
     return json({ error: "not_found" }, 404);
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
+  if(apiKeyUsageMatch){
+    const allowed=new Set(["since","until"]),keys=[...url.searchParams.keys()];
+    if(keys.some(key=>!allowed.has(key))||[...allowed].some(key=>url.searchParams.getAll(key).length>1)||[...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_usage_parameter"},400);
+    let apiKeyId;
+    try{apiKeyId=decodeURIComponent(apiKeyUsageMatch[1]);validId(apiKeyId,"apiKeyId");}
+    catch{return json({error:"invalid_api_key_id"},400);}
+    const parseInteger=(name)=>{
+      const raw=url.searchParams.get(name);
+      if(raw===null)return undefined;
+      if(!/^\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+      const value=Number(raw);
+      if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
+      return value;
+    };
+    try{
+      const usage=await getApiKeyUsageSummary(db,identity.tenantId,apiKeyId,{since:parseInteger("since"),until:parseInteger("until")});
+      return usage?json({usage}):json({error:"api_key_not_found"},404);
+    }catch(error){
+      if(error instanceof TypeError||error instanceof RangeError)return json({error:"invalid_request",detail:error.message},400);
+      return json({error:"usage_unavailable"},503);
+    }
+  }
   if (url.pathname === "/v1/usage/events") {
     const allowed = new Set(["since", "until", "limit", "after", "eventType", "apiKeyId", "agentId"]);
     const queryKeys = [...url.searchParams.keys()];

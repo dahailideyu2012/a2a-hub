@@ -1,14 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, getApiKeyUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], cursorRow = null } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], cursorRow = null, apiKeyUsageRow = null } = {}) {
   const calls = [];
   const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
       if (sql.includes("SELECT id,occurred_at FROM usage_events")) return cursorRow;
+      if (sql.includes("FROM api_keys k LEFT JOIN usage_events")) return apiKeyUsageRow;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
       if (sql.includes("SUM(u.units)")) return tenantRow && { plan_code: tenantRow.plan_code, included_units: tenantRow.included_units, used };
@@ -196,4 +197,62 @@ test("usage event HTTP filters reject duplicate and empty values before database
     assert.equal(response.status, 400, query);
     assert.equal(db.calls.length, 0, query);
   }
+});
+
+
+test("API key usage summary is tenant scoped and reports safe aggregate metrics",async()=>{
+ const row={api_key_id:"key-1",label:"automation",status:"revoked",used_units:42,event_count:7,first_used_at:100,last_used_at:200};
+ const db=fakeDb({apiKeyUsageRow:row});
+ const result=await getApiKeyUsageSummary(db,"tenant-1","key-1",{since:50,until:250},250);
+ assert.deepEqual(result,{apiKeyId:"key-1",label:"automation",status:"revoked",period:{since:50,until:250},used:42,events:7,firstUsedAt:100,lastUsedAt:200});
+ assert.match(db.calls[0].sql,/k\.tenant_id=\? AND k\.id=\?/);
+ assert.match(db.calls[0].sql,/u\.tenant_id=k\.tenant_id AND u\.api_key_id=k\.id/);
+ assert.deepEqual(db.calls[0].args,[50,250,"tenant-1","key-1"]);
+ assert.doesNotMatch(JSON.stringify(result),/hash|secret|token/i);
+});
+
+test("API key usage summary validates IDs and time range before database access",async()=>{
+ const db=fakeDb();
+ await assert.rejects(()=>getApiKeyUsageSummary(db,"tenant-1","bad id",{since:1,until:2},2),/apiKeyId is invalid/);
+ await assert.rejects(()=>getApiKeyUsageSummary(db,"tenant-1","key-1",{since:5,until:5},5),/time range/);
+ assert.equal(db.calls.length,0);
+});
+
+test("API key usage route enforces scope and hides missing or cross-tenant keys",async()=>{
+ const deniedDb=fakeDb();
+ const denied=await handleUsageRequest(new Request("https://hub/v1/usage/api-keys/key-1"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const missingDb=fakeDb({apiKeyUsageRow:null});
+ const missing=await handleUsageRequest(new Request("https://hub/v1/usage/api-keys/key-other"),missingDb,{tenantId:"tenant-1",scopes:["usage:read"]});
+ assert.equal(missing.status,404);
+ assert.equal(missingDb.calls[0].args[2],"tenant-1");
+ assert.equal(missingDb.calls[0].args[3],"key-other");
+});
+
+test("API key usage route rejects duplicate, empty, unknown and malformed parameters before database access",async()=>{
+ const identity={tenantId:"tenant-1",scopes:["usage:read"]};
+ for(const suffix of ["/bad%20id","/key-1?since=&until=2","/key-1?since=1&since=2","/key-1?unknown=1"]){
+  const db=fakeDb();
+  const response=await handleUsageRequest(new Request("https://hub/v1/usage/api-keys"+suffix),db,identity);
+  assert.equal(response.status,400);
+  assert.equal(db.calls.length,0);
+ }
+});
+
+test("API key usage route accepts valid numeric since and until parameters", async () => {
+  const db = fakeDb({ apiKeyUsageRow: {
+    api_key_id: "key-1", label: "automation", status: "active",
+    used_units: 12, event_count: 3, first_used_at: 1100, last_used_at: 1900,
+  } });
+  const response = await handleUsageRequest(
+    new Request("https://hub/v1/usage/api-keys/key-1?since=1000&until=2000"),
+    db,
+    { tenantId: "tenant-1", scopes: ["usage:read"] },
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.usage.period.since, 1000);
+  assert.equal(body.usage.period.until, 2000);
+  assert.equal(db.calls.length, 1);
 });
