@@ -125,3 +125,68 @@ test("inactive tenant cannot persist a provider event",async()=>{
   const response=await handleBillingWebhook(await requestFor(),db,SECRET,"generic",NOW);
   assert.equal(response.status,404);
 });
+
+
+async function stripeRequestFor(event, timestamp = NOW, secret = SECRET, signatures = 1) {
+  const body = JSON.stringify(event);
+  const signature = await sign(secret, timestamp, body);
+  const invalid = "0".repeat(64);
+  const values = Array.from({ length: signatures - 1 }, () => "v1=" + invalid);
+  values.push("v1=" + signature);
+  return new Request("https://hub.example/v1/billing/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json", "stripe-signature": "t=" + timestamp + "," + values.join(",") },
+    body,
+  });
+}
+
+test("Stripe-native subscription webhook verifies Stripe-Signature and normalizes metadata", async () => {
+  const stripeEvent = {
+    id: "evt_stripe_123", type: "customer.subscription.updated", created: NOW,
+    data: { object: {
+      id: "sub_stripe_123", status: "active", current_period_start: NOW,
+      current_period_end: NOW + 86400, cancel_at_period_end: false,
+      metadata: { tenant_id: "tenant-1", plan_code: "pro" },
+    } },
+  };
+  const db = dbMock();
+  const response = await handleBillingWebhook(await stripeRequestFor(stripeEvent, NOW, SECRET, 2), db, SECRET, "stripe", NOW);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { accepted: true, duplicate: false, eventId: stripeEvent.id });
+  const eventInsert = db.calls.find(call => call.kind === "batch" && call.sql.includes("INSERT INTO billing_provider_events"));
+  assert.equal(eventInsert.args[1], "stripe");
+  assert.equal(eventInsert.args[2], stripeEvent.id);
+  assert.equal(eventInsert.args[3], "tenant-1");
+});
+
+test("Stripe-native invoice webhook normalizes currency, subscription and paid timestamp", async () => {
+  const stripeEvent = {
+    id: "evt_invoice_123", type: "invoice.paid", created: NOW,
+    data: { object: {
+      id: "in_stripe_123", subscription: "sub_stripe_123", number: "INV-123",
+      status: "paid", currency: "usd", amount_due: 1200, amount_paid: 1200,
+      period_start: NOW - 86400, period_end: NOW,
+      status_transitions: { paid_at: NOW },
+      metadata: { tenant_id: "tenant-1" },
+    } },
+  };
+  const db = dbMock();
+  const response = await handleBillingWebhook(await stripeRequestFor(stripeEvent), db, SECRET, "stripe", NOW);
+  assert.equal(response.status, 202);
+  const invoiceInsert = db.calls.find(call => call.kind === "batch" && call.sql.includes("INSERT INTO billing_invoices"));
+  assert.equal(invoiceInsert.args[3], "in_stripe_123");
+  assert.equal(invoiceInsert.args[7], "USD");
+  assert.equal(invoiceInsert.args[12], NOW);
+});
+
+test("Stripe signature rejects bad signatures and stale timestamps before database access", async () => {
+  const event = { id: "evt_bad_123", type: "customer.subscription.updated", created: NOW, data: { object: {
+    id: "sub_bad_123", status: "active", metadata: { tenant_id: "tenant-1", plan_code: "pro" },
+  } } };
+  const db = dbMock();
+  const bad = await stripeRequestFor(event, NOW, "other-webhook-secret-with-at-least-32-characters");
+  assert.equal((await handleBillingWebhook(bad, db, SECRET, "stripe", NOW)).status, 401);
+  const stale = await stripeRequestFor(event, NOW - 301);
+  assert.equal((await handleBillingWebhook(stale, db, SECRET, "stripe", NOW)).status, 401);
+  assert.equal(db.calls.length, 0);
+});
