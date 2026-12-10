@@ -132,17 +132,30 @@ def test_invoice_history_is_tenant_scoped_and_uses_stable_cursor_pages() -> None
         insert_invoice(db, "inv-003", "tenant-1", "provider-inv-003")
         insert_invoice(db, "inv-004", "tenant-2", "provider-inv-004")
 
-        sql = (
-            "SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,"
-            "amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at "
-            "FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?"
+        first_sql = (
+            "SELECT id,created_at FROM billing_invoices WHERE tenant_id=? "
+            "ORDER BY created_at DESC,id DESC LIMIT ?"
         )
-        first = db.execute(sql, ("tenant-1", "", 3)).fetchall()
+        first = db.execute(first_sql, ("tenant-1", 3)).fetchall()
         visible = first[:2]
-        assert [row["id"] for row in visible] == ["inv-001", "inv-002"]
+        assert [row["id"] for row in visible] == ["inv-003", "inv-002"]
         assert len(first) == 3
-        second = db.execute(sql, ("tenant-1", visible[-1]["id"], 3)).fetchall()
-        assert [row["id"] for row in second] == ["inv-003"]
+
+        cursor = db.execute(
+            "SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? LIMIT 1",
+            ("tenant-1", visible[-1]["id"]),
+        ).fetchone()
+        assert cursor is not None
+        next_sql = (
+            "SELECT id FROM billing_invoices WHERE tenant_id=? "
+            "AND (created_at<? OR (created_at=? AND id<?)) "
+            "ORDER BY created_at DESC,id DESC LIMIT ?"
+        )
+        second = db.execute(
+            next_sql,
+            ("tenant-1", cursor["created_at"], cursor["created_at"], cursor["id"], 3),
+        ).fetchall()
+        assert [row["id"] for row in second] == ["inv-001"]
         assert all(row["id"] != "inv-004" for row in second)
         assert "payload_digest" not in visible[0].keys()
     finally:
@@ -154,32 +167,35 @@ def test_production_invoice_history_query_is_tenant_scoped_and_projection_is_all
     projection = (
         "SELECT id,subscription_id,provider_invoice_id,invoice_number,status,currency,"
         "amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at "
-        "FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?"
+        "FROM billing_invoices WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) "
+        "ORDER BY created_at DESC,id DESC LIMIT ?"
     )
     assert projection in source
+    assert "SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? LIMIT 1" in source
     route = source.split('if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){', 1)[1]
     assert "keys.some(k=>url.searchParams.getAll(k).length!==1)" in route
     assert 'url.searchParams.has("after")&&url.searchParams.get("after")===""' in route
 
 
 
-def test_invoice_history_sql_order_is_ascending_and_cursor_is_exclusive() -> None:
+def test_invoice_history_sql_order_is_descending_and_cursor_is_exclusive() -> None:
     db = make_db()
     try:
         for invoice_id in ("inv-003", "inv-001", "inv-002"):
             insert_invoice(db, invoice_id, "tenant-1", "provider-" + invoice_id)
         source = (ROOT / "cloudflare" / "subscription-billing.js").read_text(encoding="utf-8")
-        sql = source.split('db.prepare("SELECT id,subscription_id,provider_invoice_id', 1)[1].split('").bind(tenantId,after,limit+1)', 1)[0]
-        assert "WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?" in sql
+        assert "ORDER BY created_at DESC,id DESC LIMIT ?" in source
+        assert "created_at<? OR (created_at=? AND id<?)" in source
         rows = db.execute(
-            "SELECT id FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?",
-            ("tenant-1", "", 4),
+            "SELECT id FROM billing_invoices WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?",
+            ("tenant-1", 4),
         ).fetchall()
-        assert [row["id"] for row in rows] == ["inv-001", "inv-002", "inv-003"]
+        assert [row["id"] for row in rows] == ["inv-003", "inv-002", "inv-001"]
         next_page = db.execute(
-            "SELECT id FROM billing_invoices WHERE tenant_id=? AND id>? ORDER BY id ASC LIMIT ?",
-            ("tenant-1", "inv-001", 4),
+            "SELECT id FROM billing_invoices WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) "
+            "ORDER BY created_at DESC,id DESC LIMIT ?",
+            ("tenant-1", 100, 100, "inv-002", 4),
         ).fetchall()
-        assert [row["id"] for row in next_page] == ["inv-002", "inv-003"]
+        assert [row["id"] for row in next_page] == ["inv-001"]
     finally:
         db.close()
