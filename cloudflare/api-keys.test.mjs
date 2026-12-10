@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, updateApiKeyLabel, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, updateApiKeyLabel, updateApiKeyExpiry, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null, changes = 1) {
   const calls = [];
@@ -256,4 +256,42 @@ test("API key label PATCH requires keys:write and rejects extra body fields", as
  const invalid=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({label:"New",status:"active"})}),invalidDb,{tenantId:"tenant-1",scopes:["keys:write"]});
  assert.equal(invalid.status,400);
  assert.equal(invalidDb.calls.length,0);
+});
+
+
+test("API key expiry update is tenant-fenced and atomically audited", async () => {
+ const db=fakeDb();
+ assert.equal(await updateApiKeyExpiry(db,"tenant-1","k1",2000,"actor-1",1000),true);
+ assert.equal(db.calls.length,2);
+ assert.match(db.calls[0].sql,/UPDATE api_keys SET expires_at=\\? WHERE tenant_id=\\? AND id=\\? AND status='active'/);
+ assert.deepEqual(db.calls[0].args,[2000,"tenant-1","k1"]);
+ assert.match(db.calls[1].sql,/api_key\\.expiry_updated/);
+ assert.match(db.calls[1].sql,/expires_at IS \\? AND changes\\(\\)=1/);
+ assert.deepEqual(db.calls[1].args.slice(1),["actor-1","k1",JSON.stringify({expiresAt:2000}),1000,"tenant-1","k1",2000]);
+ assert.doesNotMatch(JSON.stringify(db.calls),/key_hash|a2a_live_/);
+});
+
+test("API key expiry update accepts null to remove expiry and rejects past or unsafe timestamps before DB", async () => {
+ const db=fakeDb();
+ assert.equal(await updateApiKeyExpiry(db,"tenant-1","k1",null,"actor-1",1000),true);
+ assert.equal(db.calls[0].args[0],null);
+ const invalid=fakeDb();
+ await assert.rejects(()=>updateApiKeyExpiry(invalid,"tenant-1","k1",999,"actor-1",1000),/future Unix timestamp/);
+ await assert.rejects(()=>updateApiKeyExpiry(invalid,"tenant-1","k1",Number.MAX_SAFE_INTEGER+1,"actor-1",1000),/future Unix timestamp/);
+ assert.equal(invalid.calls.length,0);
+});
+
+test("API key expiry PATCH requires keys:write and strict body allowlist", async () => {
+ const deniedDb=fakeDb();
+ const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1/expiry",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({expiresAt:2000})}),deniedDb,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const invalidDb=fakeDb();
+ const invalid=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1/expiry",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({expiresAt:2000,status:"active"})}),invalidDb,{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal(invalid.status,400);
+ assert.equal(invalidDb.calls.length,0);
+ const updatedDb=fakeDb();
+ const updated=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1/expiry",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({expiresAt:2000})}),updatedDb,{tenantId:"tenant-1",scopes:["keys:write"],keyId:"actor-1"});
+ assert.equal(updated.status,200);
+ assert.equal(updatedDb.calls.length,2);
 });
