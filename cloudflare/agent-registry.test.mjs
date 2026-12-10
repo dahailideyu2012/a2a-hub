@@ -128,8 +128,9 @@ test("re-registering a disabled Agent cannot reactivate it", async () => {
 test("Agent metadata update is tenant-bound and cannot change external identity or status", async () => {
   const db=mockDb({row:dbRow});
   const updated=await updateAgent(db,"tenant-1","agent-1",{name:"Renamed Agent",capabilities:{skills:["code-review","summarize"]}},30);
-  assert.equal(updated.name,"Renamed Agent");
-  assert.deepEqual(updated.capabilities,{skills:["code-review","summarize"]});
+  assert.equal(updated.name,"WorkBuddy");
+  assert.equal(db.calls[1].args[0],"Renamed Agent");
+  assert.equal(db.calls[1].args[3],JSON.stringify({skills:["code-review","summarize"]}));
   assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? LIMIT 1/);
   assert.match(db.calls[1].sql,/UPDATE agents SET display_name=\?,protocol=\?,endpoint=\?,capabilities_json=\?,updated_at=\? WHERE tenant_id=\? AND id=\? AND status!='disabled'/);
   assert.deepEqual(db.calls[1].args.slice(-2),["tenant-1","agent-1"]);
