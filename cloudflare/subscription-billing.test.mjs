@@ -135,7 +135,7 @@ test("billing event history rejects duplicate and empty query parameters before 
 });
 
 test("billing event history cursor is carried into the next filtered page",async()=>{
- const db=dbMock({allRows:[
+ const db=dbMock({firstRows:[{id:"evt-002",received_at:3}],allRows:[
   {id:"evt-001",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:1,processed_at:2,rejection_code:null},
   {id:"evt-002",provider:"stripe",provider_event_id:"evt_2",event_type:"invoice.paid",status:"applied",received_at:3,processed_at:4,rejection_code:null},
   {id:"evt-003",provider:"stripe",provider_event_id:"evt_3",event_type:"invoice.paid",status:"applied",received_at:5,processed_at:6,rejection_code:null},
