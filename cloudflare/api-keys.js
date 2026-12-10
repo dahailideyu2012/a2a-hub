@@ -134,6 +134,20 @@ export async function listApiKeys(db, tenantId, options = {}) {
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
 
+
+export async function getApiKey(db, tenantId, keyId) {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(keyId)) throw new TypeError("keyId is invalid");
+  const row = await db.prepare(
+    "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND id=? LIMIT 1"
+  ).bind(tenantId, keyId).first();
+  if (!row) return null;
+  return {
+    id: row.id, label: row.label, prefix: row.key_prefix, scopes: parseScopes(row.scopes_json),
+    status: row.status, createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at,
+  };
+}
+
 export async function revokeApiKey(db, tenantId, keyId, actorKeyId = null, now = Math.floor(Date.now() / 1000)) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   if (typeof keyId !== "string" || !keyId.trim() || keyId.length > 128) throw new TypeError("keyId is invalid");
@@ -205,6 +219,12 @@ export async function handleApiKeyRequest(request, db, identity) {
       return apiKeyJson({ key }, 201);
     }
     const match = /^\/v1\/api-keys\/([^/]+)$/.exec(path);
+    if (match && request.method === "GET") {
+      if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      const keyId = decodeURIComponent(match[1]);
+      const key = await getApiKey(db, identity.tenantId, keyId);
+      return key ? apiKeyJson({ key }) : apiKeyJson({ error: "api_key_not_found" }, 404);
+    }
     if (match && request.method === "DELETE") {
       if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
       const keyId = decodeURIComponent(match[1]);
