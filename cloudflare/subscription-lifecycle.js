@@ -147,7 +147,7 @@ export async function handleSubscriptionLifecycleRequest(request, db, identity) 
     try{subscriptionId=decodeURIComponent(eventsMatch[1]);validId(subscriptionId,"subscriptionId");}
     catch{return json({error:"invalid_subscription_id"},400);}
     const rawLimit=url.searchParams.get("limit");
-    if(rawLimit!==null&&!/^\\d+$/.test(rawLimit))return json({error:"invalid_limit"},400);
+    if(rawLimit!==null&&!/^\d+$/.test(rawLimit))return json({error:"invalid_limit"},400);
     try{
       const result=await listSubscriptionEvents(db,identity.tenantId,subscriptionId,{limit:rawLimit===null?50:Number(rawLimit),after:url.searchParams.get("after")||""});
       return result?json(result):json({error:"subscription_not_found"},404);
