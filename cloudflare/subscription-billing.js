@@ -27,24 +27,36 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
   if(subscriptionId)valid(subscriptionId,"subscriptionId");
   if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative integer");
   if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative integer");
-  if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*24*60*60))throw new RangeError("invoice time range is invalid");
+  if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*24*60*60))throw new RangeError("invoice time range is invalid; maximum range is 366 days");
 
-  const filters=["(?='' OR status=?)","(?='' OR subscription_id=?)","(? IS NULL OR created_at>=?)","(? IS NULL OR created_at<?)"];
-  const filterArgs=[status,status,subscriptionId,subscriptionId,since??null,since??null,until??null,until??null];
+  const columns="id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at";
+  const hasFilters=Boolean(status||subscriptionId||since!==undefined||until!==undefined);
   let cursor=null;
   if(after){
-    cursor=await db.prepare("SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? AND "+filters.join(" AND ")+" LIMIT 1")
-      .bind(tenantId,after,...filterArgs).first();
+    const cursorQuery=hasFilters
+      ? db.prepare("SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? AND (?='' OR status=?) AND (?='' OR subscription_id=?) AND (? IS NULL OR created_at>=?) AND (? IS NULL OR created_at<?) LIMIT 1")
+        .bind(tenantId,after,status,status,subscriptionId,subscriptionId,since??null,since??null,until??null,until??null)
+      : db.prepare("SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? LIMIT 1").bind(tenantId,after);
+    cursor=await cursorQuery.first();
     if(!cursor)throw new TypeError("cursor is invalid for the current invoice filters");
   }
 
-  const columns="id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at";
-  const where="tenant_id=? AND "+filters.join(" AND ");
-  const query=cursor
-    ? db.prepare("SELECT "+columns+" FROM billing_invoices WHERE "+where+" AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
-      .bind(tenantId,...filterArgs,cursor.created_at,cursor.created_at,cursor.id,limit+1)
-    : db.prepare("SELECT "+columns+" FROM billing_invoices WHERE "+where+" ORDER BY created_at DESC,id DESC LIMIT ?")
-      .bind(tenantId,...filterArgs,limit+1);
+  let query;
+  if(!hasFilters){
+    query=cursor
+      ? db.prepare("SELECT "+columns+" FROM billing_invoices WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
+        .bind(tenantId,cursor.created_at,cursor.created_at,cursor.id,limit+1)
+      : db.prepare("SELECT "+columns+" FROM billing_invoices WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?")
+        .bind(tenantId,limit+1);
+  }else{
+    const filters=["(?='' OR status=?)","(?='' OR subscription_id=?)","(? IS NULL OR created_at>=?)","(? IS NULL OR created_at<?)"];
+    const filterArgs=[status,status,subscriptionId,subscriptionId,since??null,since??null,until??null,until??null];
+    query=cursor
+      ? db.prepare("SELECT "+columns+" FROM billing_invoices WHERE tenant_id=? AND "+filters.join(" AND ")+" AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
+        .bind(tenantId,...filterArgs,cursor.created_at,cursor.created_at,cursor.id,limit+1)
+      : db.prepare("SELECT "+columns+" FROM billing_invoices WHERE tenant_id=? AND "+filters.join(" AND ")+" ORDER BY created_at DESC,id DESC LIMIT ?")
+        .bind(tenantId,...filterArgs,limit+1);
+  }
   const result=await query.all();
   const rows=result.results||[];
   const items=rows.slice(0,limit).map(r=>({id:r.id,subscriptionId:r.subscription_id,providerInvoiceId:r.provider_invoice_id,invoiceNumber:r.invoice_number,status:r.status,currency:r.currency,amountDue:Number(r.amount_due),amountPaid:Number(r.amount_paid),periodStart:r.period_start,periodEnd:r.period_end,issuedAt:r.issued_at,paidAt:r.paid_at,createdAt:r.created_at}));
@@ -205,7 +217,8 @@ export async function handleBillingReadRequest(request,db,identity){
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){
       const allowed=new Set(["limit","after","status","subscriptionId","since","until"]);
       const keys=[...url.searchParams.keys()];
-      if(keys.some(k=>!allowed.has(k))||[...allowed].some(k=>url.searchParams.getAll(k).length>1))return json({error:"invalid_billing_parameter"},400);
+      if(keys.some(k=>!allowed.has(k))||keys.some(k=>url.searchParams.getAll(k).length!==1))return json({error:"invalid_billing_parameter"},400);
+      if(url.searchParams.has("after")&&url.searchParams.get("after")==="")return json({error:"invalid_billing_parameter"},400);
       if([...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_billing_parameter"},400);
       const parseInteger=(name)=>{
         const raw=url.searchParams.get(name);
