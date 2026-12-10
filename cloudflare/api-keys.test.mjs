@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, updateApiKeyLabel, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null, changes = 1) {
   const calls = [];
@@ -223,4 +223,37 @@ test("API key detail HTTP route enforces keys:read before DB and returns 404 for
  const missing=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1"),missingDb,{tenantId:"tenant-1",scopes:["keys:read"]});
  assert.equal(missing.status,404);
  assert.match(missingDb.calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
+});
+
+
+test("API key label update is tenant-fenced and atomically audited without credential material", async () => {
+ const db=fakeDb();
+ assert.equal(await updateApiKeyLabel(db,"tenant-1","k1","  Production  ","actor-1",123),true);
+ assert.equal(db.calls.length,2);
+ assert.match(db.calls[0].sql,/UPDATE api_keys SET label=\? WHERE tenant_id=\? AND id=\? AND status='active'/);
+ assert.deepEqual(db.calls[0].args,["Production","tenant-1","k1"]);
+ assert.match(db.calls[1].sql,/api_key\.label_updated/);
+ assert.match(db.calls[1].sql,/changes\(\)=1/);
+ assert.equal(db.calls[1].args.includes("Production"),true);
+ assert.doesNotMatch(JSON.stringify(db.calls),/a2a_live_|key_hash/i);
+});
+
+test("API key label update fails closed on no-op and validates before DB", async () => {
+ const db=fakeDb(null,0);
+ assert.equal(await updateApiKeyLabel(db,"tenant-1","missing","Label",null,123),false);
+ assert.equal(db.calls.length,2);
+ const invalid=fakeDb();
+ await assert.rejects(()=>updateApiKeyLabel(invalid,"tenant-1","k1"," ".repeat(101)),/label/);
+ assert.equal(invalid.calls.length,0);
+});
+
+test("API key label PATCH requires keys:write and rejects extra body fields", async () => {
+ const deniedDb=fakeDb();
+ const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({label:"New"})}),deniedDb,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const invalidDb=fakeDb();
+ const invalid=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({label:"New",status:"active"})}),invalidDb,{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal(invalid.status,400);
+ assert.equal(invalidDb.calls.length,0);
 });
