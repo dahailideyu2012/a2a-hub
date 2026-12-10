@@ -97,6 +97,30 @@ export async function discoverAgents(db, tenantId, capability, options = {}) {
   return { items, nextCursor: found.length > limit ? items.at(-1).id : null };
 }
 
+
+export async function updateAgent(db, tenantId, agentId, input, now = Math.floor(Date.now() / 1000)) {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (typeof agentId !== "string" || !ID_RE.test(agentId)) throw new TypeError("agentId is invalid");
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("agent patch must be an object");
+  const allowed = new Set(["name", "protocol", "endpoint", "capabilities"]);
+  const keys = Object.keys(input);
+  if (!keys.length || keys.some((key) => !allowed.has(key))) throw new TypeError("agent patch contains unsupported fields");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  const current = await getAgent(db, tenantId, agentId);
+  if (!current || current.status === "disabled") return null;
+  const merged = validateAgent({
+    externalId: current.externalId,
+    name: Object.hasOwn(input, "name") ? input.name : current.name,
+    protocol: Object.hasOwn(input, "protocol") ? input.protocol : current.protocol,
+    endpoint: Object.hasOwn(input, "endpoint") ? input.endpoint : current.endpoint,
+    capabilities: Object.hasOwn(input, "capabilities") ? input.capabilities : current.capabilities,
+  });
+  const row = await db.prepare(
+    "UPDATE agents SET display_name=?,protocol=?,endpoint=?,capabilities_json=?,updated_at=? WHERE tenant_id=? AND id=? AND status!='disabled' RETURNING id,tenant_id,external_id,display_name,protocol,endpoint,status,capabilities_json,created_at,updated_at"
+  ).bind(merged.name, merged.protocol, merged.endpoint, merged.capabilitiesJson, now, tenantId, agentId).first();
+  return row ? presentAgent(row) : null;
+}
+
 export async function heartbeatAgent(db, tenantId, agentId, now = Math.floor(Date.now() / 1000)) {
   const result = await db.prepare(
     "UPDATE agents SET status='active', updated_at=? WHERE tenant_id=? AND id=? AND status IN ('pending','active','unavailable')"
@@ -142,6 +166,13 @@ export async function handleAgentRequest(request, db, identity) {
       if (!has("agents:write")) return json({ error: "insufficient_scope" }, 403);
       const ok = await heartbeatAgent(db, tenantId, decodeURIComponent(match[1]));
       return ok ? json({ status: "active" }) : json({ error: "agent_not_found" }, 404);
+    }
+    if (match && !match[2] && request.method === "PATCH") {
+      if (!has("agents:write")) return json({ error: "insufficient_scope" }, 403);
+      const agentId = decodeURIComponent(match[1]);
+      const body = await request.json();
+      const agent = await updateAgent(db, tenantId, agentId, body);
+      return agent ? json({ agent }) : json({ error: "agent_not_found" }, 404);
     }
     if (match && !match[2] && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
