@@ -56,6 +56,91 @@ async function verifySignature(secret, timestamp, rawBody, signature) {
   );
 }
 
+function stripeMetadata(object) {
+  return {
+    ...(object?.parent?.subscription_details?.metadata || {}),
+    ...(object?.subscription_details?.metadata || {}),
+    ...(object?.metadata || {}),
+  };
+}
+
+function stripeSubscriptionId(object) {
+  const value = object?.subscription ?? object?.parent?.subscription_details?.subscription;
+  return typeof value === "string" ? value : value?.id;
+}
+
+function normalizeStripeEvent(payload) {
+  if (!payload || typeof payload !== "object" || !validId(payload.id) ||
+      !Number.isSafeInteger(payload.created) || payload.created < 1 ||
+      typeof payload.type !== "string" || !payload.data?.object ||
+      typeof payload.data.object !== "object" || Array.isArray(payload.data.object)) return null;
+  const object = payload.data.object;
+  const metadata = stripeMetadata(object);
+  const tenantId = metadata.tenant_id;
+  if (!validId(tenantId)) return null;
+
+  if (payload.type.startsWith("customer.subscription.")) {
+    const deleted = payload.type === "customer.subscription.deleted";
+    const planCode = metadata.plan_code;
+    const status = deleted ? "canceled" : object.status;
+    if (!validId(object.id) || !validId(planCode) ||
+        !["incomplete", "trialing", "active", "past_due", "canceled", "unpaid"].includes(status)) return null;
+    return {
+      id: payload.id,
+      type: deleted ? "subscription.deleted" : payload.type === "customer.subscription.created" ? "subscription.created" : "subscription.updated",
+      created: payload.created,
+      tenantId,
+      data: {
+        providerSubscriptionId: object.id,
+        planCode,
+        status,
+        currentPeriodStart: object.current_period_start ?? null,
+        currentPeriodEnd: object.current_period_end ?? null,
+        cancelAtPeriodEnd: object.cancel_at_period_end === true,
+        canceledAt: object.canceled_at ?? null,
+      },
+    };
+  }
+
+  const invoiceTypes = new Map([
+    ["invoice.created", "invoice.created"],
+    ["invoice.updated", "invoice.updated"],
+    ["invoice.finalized", "invoice.updated"],
+    ["invoice.paid", "invoice.paid"],
+    ["invoice.payment_succeeded", "invoice.paid"],
+    ["invoice.payment_failed", "invoice.updated"],
+    ["invoice.voided", "invoice.voided"],
+    ["invoice.marked_uncollectible", "invoice.updated"],
+  ]);
+  const normalizedType = invoiceTypes.get(payload.type);
+  if (!normalizedType) return null;
+  const providerSubscriptionId = stripeSubscriptionId(object);
+  const status = object.status;
+  if (!validId(object.id) || !["draft", "open", "paid", "void", "uncollectible"].includes(status) ||
+      typeof object.currency !== "string" || !/^[a-z]{3}$/i.test(object.currency) ||
+      !Number.isSafeInteger(object.amount_due) || object.amount_due < 0 ||
+      !Number.isSafeInteger(object.amount_paid) || object.amount_paid < 0) return null;
+  return {
+    id: payload.id,
+    type: normalizedType,
+    created: payload.created,
+    tenantId,
+    data: {
+      providerInvoiceId: object.id,
+      providerSubscriptionId: validId(providerSubscriptionId) ? providerSubscriptionId : "",
+      invoiceNumber: typeof object.number === "string" ? object.number : null,
+      status,
+      currency: object.currency.toUpperCase(),
+      amountDue: object.amount_due,
+      amountPaid: object.amount_paid,
+      periodStart: Number.isSafeInteger(object.period_start) ? object.period_start : null,
+      periodEnd: Number.isSafeInteger(object.period_end) ? object.period_end : null,
+      issuedAt: Number.isSafeInteger(object.created) ? object.created : payload.created,
+      paidAt: Number.isSafeInteger(object.status_transitions?.paid_at) ? object.status_transitions.paid_at : null,
+    },
+  };
+}
+
 async function applyVerifiedInvoiceEvent(db,event,provider,payloadDigest,now){
   const readPrior=()=>db.prepare("SELECT tenant_id,payload_digest,status FROM billing_provider_events WHERE provider=? AND provider_event_id=? LIMIT 1").bind(provider,event.id).first();
   const resolvePrior=(prior)=>{
@@ -133,17 +218,25 @@ export async function handleBillingWebhook(
   }
   if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) return json({ error: "request_too_large" }, 413);
 
-  const signatureHeader = request.headers.get("x-a2a-signature") || "";
-  const match = /^t=(\d{1,12}),v1=([a-f0-9]{64})$/i.exec(signatureHeader);
-  if (!match) return json({ error: "invalid_signature" }, 401);
-  const timestamp = Number(match[1]);
+  const stripeSignature = request.headers.get("stripe-signature");
+  const signatureHeader = stripeSignature || request.headers.get("x-a2a-signature") || "";
+  const signatureParts = signatureHeader.split(",");
+  const timestampText = signatureParts.find((part) => part.startsWith("t="))?.slice(2) || "";
+  const signatures = signatureParts.filter((part) => part.startsWith("v1=")).map((part) => part.slice(3));
+  if (!/^\d{1,12}$/.test(timestampText) || signatures.length === 0) return json({ error: "invalid_signature" }, 401);
+  const timestamp = Number(timestampText);
   if (!Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > SIGNATURE_TOLERANCE_SECONDS) {
     return json({ error: "signature_timestamp_out_of_range" }, 401);
   }
-  const signature = hexToBytes(match[2]);
-  if (!signature || !(await verifySignature(secret, match[1], rawBody, signature))) {
-    return json({ error: "invalid_signature" }, 401);
+  let verified = false;
+  for (const candidate of signatures) {
+    const signature = hexToBytes(candidate);
+    if (signature && await verifySignature(secret, timestampText, rawBody, signature)) {
+      verified = true;
+      break;
+    }
   }
+  if (!verified) return json({ error: "invalid_signature" }, 401);
 
   let event;
   try {
@@ -151,7 +244,10 @@ export async function handleBillingWebhook(
   } catch {
     return json({ error: "invalid_event" }, 400);
   }
-  if (!onlyKeys(event, new Set(["id", "type", "created", "tenantId", "data"])) ||
+  if (stripeSignature) {
+    event = normalizeStripeEvent(event);
+    if (!event) return json({ error: "invalid_event" }, 400);
+  } else if (!onlyKeys(event, new Set(["id", "type", "created", "tenantId", "data"])) ||
       !validId(event.id) || typeof event.type !== "string" ||
       !Number.isSafeInteger(event.created) || event.created < 1 || !validId(event.tenantId) ||
       !event.data || typeof event.data !== "object" || Array.isArray(event.data)) {

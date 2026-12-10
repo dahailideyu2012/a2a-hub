@@ -78,7 +78,9 @@ export async function routeApiRequest(request, env) {
   // Only the exact provider webhook endpoint uses timestamped HMAC auth.
   if (path === "/v1/billing/webhook") {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, { allow: "POST" });
-    return handleBillingWebhook(request, env.A2A_HUB_DB, env.BILLING_WEBHOOK_SECRET, env.BILLING_PROVIDER_NAME || "generic");
+    const isStripeWebhook = request.headers.has("stripe-signature");
+    const webhookSecret = isStripeWebhook ? env.BILLING_STRIPE_WEBHOOK_SECRET : env.BILLING_WEBHOOK_SECRET;
+    return handleBillingWebhook(request, env.A2A_HUB_DB, webhookSecret, isStripeWebhook ? "stripe" : (env.BILLING_PROVIDER_NAME || "generic"));
   }
   const auth = await authenticateRequest(request, env.A2A_HUB_DB);
   if (!auth.ok) return auth.response;

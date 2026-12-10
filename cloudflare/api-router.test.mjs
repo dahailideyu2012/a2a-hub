@@ -127,3 +127,23 @@ test("session creation requires sessions:write even for an active tenant Agent",
  assert.equal((await response.json()).error,"insufficient_scope");
  assert.equal(accessed,false);
 });
+
+
+test("Stripe webhook route uses the Stripe signing secret without API-key authentication", async () => {
+ const now=Math.floor(Date.now()/1000);
+ const secret="stripe-webhook-secret-with-at-least-32-characters";
+ const event={id:"evt_router_123",type:"customer.subscription.updated",created:now,data:{object:{
+  id:"sub_router_123",status:"active",current_period_start:now,current_period_end:now+86400,
+  metadata:{tenant_id:"tenant-1",plan_code:"pro"}
+ }}};
+ const raw=JSON.stringify(event);
+ const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const signatureBytes=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(now+"."+raw)));
+ const signature=Array.from(signatureBytes,b=>b.toString(16).padStart(2,"0")).join("");
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {async first(){calls.push({sql,args});return null;}};}};},async batch(statements){return statements.map(()=>({meta:{changes:1}}));}};
+ const request=new Request("https://hub.example/v1/billing/webhook",{method:"POST",headers:{"content-type":"application/json","stripe-signature":"t="+now+",v1="+signature},body:raw});
+ const response=await routeApiRequest(request,{A2A_HUB_DB:db,BILLING_STRIPE_WEBHOOK_SECRET:secret});
+ assert.equal(response.status,202);
+ assert.equal(calls.length,2);
+});
