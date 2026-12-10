@@ -130,7 +130,7 @@ test("session creation requires sessions:write even for an active tenant Agent",
 
 
 test("Stripe webhook route uses the Stripe signing secret without API-key authentication", async () => {
- const now=1_800_000_000;
+ const now=Math.floor(Date.now()/1000);
  const secret="stripe-webhook-secret-with-at-least-32-characters";
  const event={id:"evt_router_123",type:"customer.subscription.updated",created:now,data:{object:{
   id:"sub_router_123",status:"active",current_period_start:now,current_period_end:now+86400,
