@@ -190,3 +190,21 @@ test("Stripe signature rejects bad signatures and stale timestamps before databa
   assert.equal((await handleBillingWebhook(stale, db, SECRET, "stripe", NOW)).status, 401);
   assert.equal(db.calls.length, 0);
 });
+
+
+test("Stripe invoice inherits tenant metadata from subscription details when invoice metadata is empty", async () => {
+  const stripeEvent = {
+    id: "evt_invoice_metadata_123", type: "invoice.paid", created: NOW,
+    data: { object: {
+      id: "in_metadata_123", subscription: "sub_metadata_123",
+      status: "paid", currency: "usd", amount_due: 500, amount_paid: 500,
+      subscription_details: { metadata: { tenant_id: "tenant-1" } },
+      metadata: {},
+    } },
+  };
+  const db = dbMock();
+  const response = await handleBillingWebhook(await stripeRequestFor(stripeEvent), db, SECRET, "stripe", NOW);
+  assert.equal(response.status, 202);
+  const insert = db.calls.find(call => call.kind === "batch" && call.sql.includes("INSERT INTO billing_provider_events"));
+  assert.equal(insert.args[3], "tenant-1");
+});
