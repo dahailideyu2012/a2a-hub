@@ -239,3 +239,20 @@ test("API key usage route rejects duplicate, empty, unknown and malformed parame
   assert.equal(db.calls.length,0);
  }
 });
+
+test("API key usage route accepts valid numeric since and until parameters", async () => {
+  const db = fakeDb({ apiKeyUsageRow: {
+    api_key_id: "key-1", label: "automation", status: "active",
+    used_units: 12, event_count: 3, first_used_at: 1100, last_used_at: 1900,
+  } });
+  const response = await handleUsageRequest(
+    new Request("https://hub/v1/usage/api-keys/key-1?since=1000&until=2000"),
+    db,
+    { tenantId: "tenant-1", scopes: ["usage:read"] },
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.usage.period.since, 1000);
+  assert.equal(body.usage.period.until, 2000);
+  assert.equal(db.calls.length, 1);
+});
