@@ -285,7 +285,7 @@ test("invoice history filters bind status, subscription and time window into bot
  assert.ok(db.calls[0].sql.includes("created_at<?"));
  assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","paid","paid","sub-1","sub-1",100,100,300,300]);
  assert.ok(db.calls[1].sql.includes("ORDER BY created_at DESC,id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1",100,100,300,300,200,200,"inv-cursor",11]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","paid","sub-1",100,300,200,200,"inv-cursor",11]);
 });
 
 test("invoice history rejects cursors outside the current filter before page query",async()=>{
@@ -321,5 +321,5 @@ test("invoice history HTTP route accepts status, subscription and numeric time f
   db,{tenantId:"tenant-1",scopes:["billing:read"]},
  );
  assert.equal(response.status,200);
- assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","sub-1","sub-1",100,100,200,200,26]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","paid","sub-1",100,200,26]);
 });
