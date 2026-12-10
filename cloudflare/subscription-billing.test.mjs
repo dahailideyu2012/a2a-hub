@@ -198,7 +198,7 @@ test("invoice history defaults to 50 rows and fetches one lookahead row",async()
   {tenantId:"tenant-1",scopes:["billing:read"]},
  );
  assert.equal(response.status,200);
- assert.deepEqual(db.calls[0].args,["tenant-1","",51]);
+ assert.deepEqual(db.calls[0].args,["tenant-1",51]);
 });
 
 
