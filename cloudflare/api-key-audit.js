@@ -72,6 +72,11 @@ export async function handleAuditRequest(request, db, identity) {
   const url = new URL(request.url);
   const allowed = new Set(["since", "until", "limit", "after", "action"]);
   if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) return json({ error: "invalid_audit_parameter" }, 400);
+  for (const key of allowed) {
+    const values = url.searchParams.getAll(key);
+    if (values.length > 1) return json({ error: "duplicate_audit_parameter", parameter: key }, 400);
+    if (values.length === 1 && values[0] === "") return json({ error: "empty_audit_parameter", parameter: key }, 400);
+  }
   const integer = (key) => {
     const raw = url.searchParams.get(key);
     if (raw === null) return undefined;
