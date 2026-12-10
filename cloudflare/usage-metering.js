@@ -106,9 +106,18 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("after cursor is invalid");
   if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  let afterAt = since;
+  if (after) {
+    const cursor = await db.prepare(
+      "SELECT id,occurred_at FROM usage_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) LIMIT 1"
+    ).bind(tenantId, after, since, until, eventType, eventType).first();
+    if (!cursor) throw new TypeError("after cursor is invalid");
+    afterAt = Number(cursor.occurred_at);
+    if (!Number.isSafeInteger(afterAt) || afterAt < since || afterAt >= until) throw new TypeError("after cursor is invalid");
+  }
   const rows = await db.prepare(
-    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR event_type=?) ORDER BY id LIMIT ?"
-  ).bind(tenantId, since, until, after, eventType, eventType, limit + 1).all();
+    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (occurred_at>? OR (occurred_at=? AND id>?)) AND (?='' OR event_type=?) ORDER BY occurred_at ASC,id ASC LIMIT ?"
+  ).bind(tenantId, since, until, afterAt, afterAt, after, eventType, eventType, limit + 1).all();
   const found = rows.results || [];
   const items = found.slice(0, limit).map((row) => ({
     id: row.id,
