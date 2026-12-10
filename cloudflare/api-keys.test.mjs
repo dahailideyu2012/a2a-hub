@@ -40,7 +40,7 @@ test("API key issuance stores only digest and returns secret once", async () => 
   assert.match(db.calls[0].args[3], /^[a-f0-9]{64}$/);
   assert.equal(db.calls[0].args.includes(issued.key), false);
   assert.match(db.calls[1].sql, /api_key.created/);
-  assert.match(db.calls[1].sql, /changes\\(\\)=1/);
+  assert.match(db.calls[1].sql, /changes\(\)=1/);
   assert.equal(db.calls[1].args[2], issued.id);
   assert.equal(db.calls[1].args.includes(issued.key), false);
   assert.equal(db.calls[1].args.includes(db.calls[0].args[3]), false);
@@ -170,7 +170,7 @@ test("API key revocation is tenant-scoped and atomically audited", async () => {
  assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND id=\\? AND status='active'/);
  assert.deepEqual(db.calls[0].args,["tenant-1","k1"]);
  assert.match(db.calls[1].sql,/api_key.revoked/);
- assert.match(db.calls[1].sql,/status='revoked' AND changes\\(\\)=1/);
+ assert.match(db.calls[1].sql,/status='revoked' AND changes\(\)=1/);
  assert.deepEqual(db.calls[1].args.slice(1,3),["actor-1","k1"]);
 });
 
