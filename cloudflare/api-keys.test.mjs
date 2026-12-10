@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, handleApiKeyRequest } from "./api-keys.js";
 
-function fakeDb(row = null) {
+function fakeDb(row = null, changes = 1) {
   const calls = [];
   return {
     calls,
     prepare(sql) {
       return { bind(...args) {
         return {
-          async run() { calls.push({ sql, args }); return { success: true }; },
+          async run() { calls.push({ sql, args }); return { success: true, meta: { changes } }; },
           async first() { calls.push({ sql, args }); return row; },
         };
       } };
@@ -50,9 +50,29 @@ test("authorization enforces tenant active state, expiry and scopes", async () =
   assert.deepEqual(identity, { keyId: "key-1", tenantId: "tenant-1", scopes: ["agents:read"] });
   assert.equal(db.calls.length, 2);
   assert.match(db.calls[1].sql, /last_used_at/);
+  assert.match(db.calls[1].sql, /status='active'/);
+  assert.match(db.calls[1].sql, /expires_at IS NULL OR expires_at>\?/);
+  assert.match(db.calls[1].sql, /t.status='active'/);
   assert.equal(await authorizeApiKey(fakeDb({ ...row, tenant_status: "suspended" }), key, [], 200), null);
   assert.equal(await authorizeApiKey(fakeDb({ ...row, expires_at: 200 }), key, [], 200), null);
   assert.equal(await authorizeApiKey(fakeDb(row), key, ["messages:send"], 200), null);
+});
+
+test("authorization fails closed when the key is revoked or tenant suspended after lookup", async () => {
+  const key = "a2a_live_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  const row = {
+    key_id: "key-raced",
+    tenant_id: "tenant-1",
+    scopes_json: '["agents:read"]',
+    expires_at: null,
+    tenant_status: "active",
+  };
+  const db = fakeDb(row, 0);
+  assert.equal(await authorizeApiKey(db, key, ["agents:read"], 200), null);
+  assert.equal(db.calls.length, 2);
+  assert.match(db.calls[1].sql, /WHERE id=\? AND tenant_id=\? AND key_hash=\?/);
+  assert.match(db.calls[1].sql, /status='active'/);
+  assert.match(db.calls[1].sql, /EXISTS \(SELECT 1 FROM tenants/);
 });
 
 test("bearer parser rejects malformed authorization headers", () => {
