@@ -142,8 +142,8 @@ test("usage breakdown groups tenant-scoped units by the selected safe dimension"
   assert.equal(result.dimension, "agent");
   assert.deepEqual(result.items, [{ id: "agent-1", used: 7, events: 3 }, { id: null, used: 2, events: 1 }]);
   assert.match(db.calls[0].sql, /agent_id AS dimension_id/);
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\\? AND occurred_at>=\\? AND occurred_at<\\?/);
-  assert.match(db.calls[0].sql, /GROUP BY agent_id ORDER BY used_units DESC,dimension_id ASC LIMIT \\?/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+  assert.match(db.calls[0].sql, /GROUP BY agent_id ORDER BY used_units DESC,dimension_id ASC LIMIT \?/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 200, 5]);
   const keyDb = fakeDb({ events: [{ dimension_id: "key-1", used_units: 9, event_count: 4 }] });
   await getUsageBreakdown(keyDb, "tenant-1", { since: 100, until: 200, dimension: "apiKey" }, 150);
