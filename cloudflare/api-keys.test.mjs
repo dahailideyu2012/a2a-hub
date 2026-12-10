@@ -210,7 +210,7 @@ test("API key detail is tenant-scoped and returns safe metadata only", async () 
  assert.equal(key.id,"k1");
  assert.deepEqual(key.scopes,["keys:read"]);
  assert.doesNotMatch(calls[0].sql,/key_hash|secret/i);
- assert.match(calls[0].sql,/WHERE tenant_id=\\? AND id=\\?/);
+ assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
  assert.deepEqual(calls[0].args,["tenant-1","k1"]);
 });
 
@@ -222,5 +222,5 @@ test("API key detail HTTP route enforces keys:read before DB and returns 404 for
  const missingDb=fakeDb(null);
  const missing=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1"),missingDb,{tenantId:"tenant-1",scopes:["keys:read"]});
  assert.equal(missing.status,404);
- assert.match(missingDb.calls[0].sql,/WHERE tenant_id=\\? AND id=\\?/);
+ assert.match(missingDb.calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
 });
