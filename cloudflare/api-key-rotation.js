@@ -26,13 +26,19 @@ export async function rotateApiKey(db, { tenantId, keyId, actorKeyId = null }, n
     "INSERT INTO api_keys(id,tenant_id,label,key_prefix,key_hash,scopes_json,status,created_at,expires_at) SELECT ?,old.tenant_id,old.label,?,?,old.scopes_json,'active',?,old.expires_at FROM api_keys old JOIN tenants t ON t.id=old.tenant_id WHERE old.tenant_id=? AND old.id=? AND old.status='active' AND t.status='active' AND (old.expires_at IS NULL OR old.expires_at>?)"
   ).bind(nextId, rawKey.slice(0, 16), keyHash, now, tenantId, keyId, now);
   const revoke = db.prepare(
-    "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active' AND EXISTS (SELECT 1 FROM api_keys WHERE tenant_id=? AND id=? AND status='active')"
+    "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active' AND changes()=1 AND EXISTS (SELECT 1 FROM api_keys WHERE tenant_id=? AND id=? AND status='active')"
   ).bind(tenantId, keyId, tenantId, nextId);
   const audit = db.prepare(
-    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.rotated','api_key',?,'success',?,? FROM api_keys WHERE tenant_id=? AND id=? AND status='active'"
-  ).bind(auditId, actorKeyId, keyId, JSON.stringify({ replacementKeyId: nextId }), now, tenantId, nextId);
-  const results = await db.batch([insert, revoke, audit]);
-  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1 || Number(results?.[2]?.meta?.changes || 0) !== 1) {
+    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,replacement.tenant_id,?,'api_key.rotated','api_key',?,'success',?,? FROM api_keys replacement WHERE replacement.tenant_id=? AND replacement.id=? AND replacement.status='active' AND EXISTS (SELECT 1 FROM api_keys previous WHERE previous.tenant_id=? AND previous.id=? AND previous.status='revoked')"
+  ).bind(auditId, actorKeyId, keyId, JSON.stringify({ replacementKeyId: nextId }), now, tenantId, nextId, tenantId, keyId);
+  const cleanup = db.prepare(
+    "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active' AND changes()=0"
+  ).bind(tenantId, nextId);
+  const results = await db.batch([insert, revoke, audit, cleanup]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 ||
+      Number(results?.[1]?.meta?.changes || 0) !== 1 ||
+      Number(results?.[2]?.meta?.changes || 0) !== 1 ||
+      Number(results?.[3]?.meta?.changes || 0) !== 0) {
     const error = new Error("api_key_not_rotatable");
     error.code = "api_key_not_rotatable";
     throw error;
