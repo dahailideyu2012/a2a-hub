@@ -50,7 +50,7 @@ export async function scheduleSubscriptionCancellation(
   }
 
   const current = await db.prepare(
-    "SELECT id,status,cancel_at_period_end FROM subscriptions WHERE tenant_id=? AND id=? LIMIT 1",
+    "SELECT s.id,s.status,s.cancel_at_period_end FROM subscriptions s JOIN tenants t ON t.id=s.tenant_id AND t.status='active' WHERE s.tenant_id=? AND s.id=? LIMIT 1",
   ).bind(tenantId, subscriptionId).first();
 
   if (!current) throw domainError("subscription_not_found");
@@ -61,10 +61,10 @@ export async function scheduleSubscriptionCancellation(
   const eventId = crypto.randomUUID();
   const results = await db.batch([
     db.prepare(
-      "UPDATE subscriptions SET cancel_at_period_end=1,updated_at=? WHERE tenant_id=? AND id=? AND status IN ('trialing','active','past_due') AND cancel_at_period_end=0",
+      "UPDATE subscriptions SET cancel_at_period_end=1,updated_at=? WHERE tenant_id=? AND id=? AND status IN ('trialing','active','past_due') AND cancel_at_period_end=0 AND EXISTS (SELECT 1 FROM tenants WHERE id=subscriptions.tenant_id AND status='active')",
     ).bind(now, tenantId, subscriptionId),
     db.prepare(
-      "INSERT INTO subscription_events(id,tenant_id,subscription_id,event_type,from_status,to_status,idempotency_key,occurred_at) SELECT ?,tenant_id,id,'subscription.cancellation_scheduled',status,status,?,? FROM subscriptions WHERE tenant_id=? AND id=? AND cancel_at_period_end=1 AND changes()=1",
+      "INSERT INTO subscription_events(id,tenant_id,subscription_id,event_type,from_status,to_status,idempotency_key,occurred_at) SELECT ?,tenant_id,id,'subscription.cancellation_scheduled',status,status,?,? FROM subscriptions WHERE tenant_id=? AND id=? AND cancel_at_period_end=1 AND changes()=1 AND EXISTS (SELECT 1 FROM tenants WHERE id=subscriptions.tenant_id AND status='active')",
     ).bind(eventId, idempotencyKey, now, tenantId, subscriptionId),
   ]);
 
