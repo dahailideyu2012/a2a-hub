@@ -86,6 +86,23 @@ export async function listBillingPlans(db) {
   })) };
 }
 
+
+export async function getSubscriptionById(db, tenantId, subscriptionId) {
+  validId(tenantId, "tenantId");
+  validId(subscriptionId, "subscriptionId");
+  const row = await db.prepare(
+    "SELECT s.id,s.plan_code,s.status,s.provider,s.provider_subscription_id,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=? AND s.id=? LIMIT 1"
+  ).bind(tenantId, subscriptionId).first();
+  if (!row) return null;
+  return {
+    id: row.id, plan: row.plan_code, status: row.status, provider: row.provider,
+    providerSubscriptionId: row.provider_subscription_id, currentPeriodStart: row.current_period_start,
+    currentPeriodEnd: row.current_period_end, cancelAtPeriodEnd: Boolean(row.cancel_at_period_end),
+    canceledAt: row.canceled_at, includedUnits: Number(row.included_units),
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
 export async function handleSubscriptionLifecycleRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
 
@@ -95,6 +112,17 @@ export async function handleSubscriptionLifecycleRequest(request, db, identity) 
     if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "billing:read")) return json({ error: "insufficient_scope" }, 403);
     try { return json(await listBillingPlans(db)); }
     catch { return json({ error: "subscription_unavailable" }, 503); }
+  }
+  const detailMatch = /^\/v1\/billing\/subscriptions\/([^/]+)$/.exec(path);
+  if (detailMatch && request.method === "GET") {
+    if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "billing:read")) return json({ error: "insufficient_scope" }, 403);
+    try {
+      const subscription = await getSubscriptionById(db, identity.tenantId, decodeURIComponent(detailMatch[1]));
+      return subscription ? json({ subscription }) : json({ error: "subscription_not_found" }, 404);
+    } catch (error) {
+      if (error instanceof TypeError) return json({ error: "invalid_request", detail: error.message }, 400);
+      return json({ error: "subscription_unavailable" }, 503);
+    }
   }
   const match = /^\/v1\/billing\/subscriptions\/([^/]+)\/cancel$/.exec(path);
   if (!match) return json({ error: "not_found" }, 404);

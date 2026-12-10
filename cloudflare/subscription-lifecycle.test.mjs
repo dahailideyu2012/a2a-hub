@@ -127,3 +127,26 @@ test("plan catalog route requires billing:read before DB access", async () => {
   assert.equal(response.status,403);
   assert.equal(db.calls.length,0);
 });
+
+
+test("subscription detail lookup is tenant-bound and returns safe subscription fields", async () => {
+  const db=mockDb({current:{id:"sub-1",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"psub-1",current_period_start:100,current_period_end:200,cancel_at_period_end:0,canceled_at:null,created_at:10,updated_at:20,included_units:100000}});
+  const {getSubscriptionById}=await import("./subscription-lifecycle.js");
+  const result=await getSubscriptionById(db,"tenant-1","sub-1");
+  assert.equal(result.id,"sub-1");
+  assert.equal(result.includedUnits,100000);
+  assert.match(db.calls[0].sql,/WHERE s\.tenant_id=\? AND s\.id=\? LIMIT 1/);
+  assert.deepEqual(db.calls[0].args,["tenant-1","sub-1"]);
+  assert.doesNotMatch(db.calls[0].sql,/payload|secret|payment_method/i);
+});
+
+test("subscription detail route requires billing:read before DB and hides cross-tenant IDs", async () => {
+  const deniedDb=mockDb();
+  const denied=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/sub-1"),deniedDb,{tenantId:"tenant-1",scopes:["billing:write"]});
+  assert.equal(denied.status,403);
+  assert.equal(deniedDb.calls.length,0);
+  const missingDb=mockDb({current:null});
+  const missing=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/sub-other"),missingDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal(missing.status,404);
+  assert.match(missingDb.calls[0].sql,/WHERE s\.tenant_id=\? AND s\.id=\? LIMIT 1/);
+});
