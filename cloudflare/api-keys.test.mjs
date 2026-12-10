@@ -242,11 +242,12 @@ test("API key status filter rejects unsupported values and mismatched cursors be
 });
 
 test("API key list HTTP accepts status filter and rejects duplicate or empty status before DB", async () => {
- const db=fakeDb();
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:[]};}};}};},calls};
  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?status=active&limit=5"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
  assert.equal(response.status,200);
- assert.match(db.calls[0].sql,/status=\?/);
- assert.deepEqual(db.calls[0].args,["tenant-1","active",6]);
+ assert.match(calls[0].sql,/status=\?/);
+ assert.deepEqual(calls[0].args,["tenant-1","active",6]);
  for(const query of ["status=","status=active&status=revoked"]){
   const invalidDb=fakeDb();
   const invalid=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),invalidDb,{tenantId:"tenant-1",scopes:["keys:read"]});
