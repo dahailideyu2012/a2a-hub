@@ -151,6 +151,7 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
 export async function getApiKeyUsageSummary(db,tenantId,apiKeyId,options={},now=Math.floor(Date.now()/1000)){
   validId(tenantId,"tenantId");
   validId(apiKeyId,"apiKeyId");
+  if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(apiKeyId))throw new TypeError("apiKeyId is invalid");
   const since=options.since??monthStart(now);
   const until=options.until??now+1;
   if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since)throw new RangeError("usage event time range is invalid");
