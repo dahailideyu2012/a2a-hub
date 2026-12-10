@@ -323,3 +323,33 @@ test("invoice history HTTP route accepts status, subscription and numeric time f
  assert.equal(response.status,200);
  assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","sub-1","sub-1",100,100,200,200,26]);
 });
+
+test("invoice summary groups tenant-scoped totals by currency and status without cross-currency sums",async()=>{
+ const db=dbMock({allRows:[
+  {currency:"EUR",status:"paid",invoice_count:2,amount_due:300,amount_paid:300},
+  {currency:"USD",status:"open",invoice_count:3,amount_due:900,amount_paid:200},
+ ]});
+ const out=await getBillingInvoiceSummary(db,"tenant-1");
+ assert.deepEqual(out.groups,[
+  {currency:"EUR",status:"paid",invoiceCount:2,amountDue:300,amountPaid:300},
+  {currency:"USD",status:"open",invoiceCount:3,amountDue:900,amountPaid:200},
+ ]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
+ assert.match(db.calls[0].sql,/GROUP BY currency,status ORDER BY currency ASC,status ASC/);
+ assert.deepEqual(db.calls[0].args,["tenant-1"]);
+ assert.doesNotMatch(JSON.stringify(out),/providerInvoiceId|payload|secret|key_hash/i);
+});
+test("invoice summary route enforces billing:read before DB and rejects query parameters",async()=>{
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const invalidDb=dbMock();
+ const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary?currency=USD"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(invalid.status,400);
+ assert.equal(invalidDb.calls.length,0);
+ const okDb=dbMock({allRows:[]});
+ const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),okDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(ok.status,200);
+ assert.deepEqual(await ok.json(),{groups:[]});
+});
