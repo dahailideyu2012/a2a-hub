@@ -120,6 +120,24 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   return { items, nextCursor: found.length > limit ? items.at(-1).id : null, period: { since, until } };
 }
 
+export async function getUsageBreakdown(db, tenantId, options = {}, now = Math.floor(Date.now() / 1000)) {
+  validId(tenantId, "tenantId");
+  const since = options.since ?? monthStart(now);
+  const until = options.until ?? now + 1;
+  const limit = options.limit ?? 50;
+  const dimension = options.dimension ?? "agent";
+  if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since) throw new RangeError("usage event time range is invalid");
+  if (until - since > 366 * 24 * 60 * 60) throw new RangeError("usage event range cannot exceed 366 days");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
+  if (dimension !== "agent" && dimension !== "apiKey") throw new TypeError("dimension is unsupported");
+  const column = dimension === "agent" ? "agent_id" : "api_key_id";
+  const rows = await db.prepare("SELECT " + column + " AS dimension_id,COALESCE(SUM(units),0) AS used_units,COUNT(*) AS event_count FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? GROUP BY " + column + " ORDER BY used_units DESC,dimension_id ASC LIMIT ?").bind(tenantId, since, until, limit).all();
+  return {
+    dimension, period: { since, until },
+    items: (rows.results || []).map((row) => ({ id: row.dimension_id ?? null, used: Number(row.used_units || 0), events: Number(row.event_count || 0) })),
+  };
+}
+
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
