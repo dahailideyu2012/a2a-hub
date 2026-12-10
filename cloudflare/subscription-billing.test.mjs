@@ -125,6 +125,7 @@ test("billing event history rejects duplicate and empty query parameters before 
   "?limit=1&limit=2",
   "?status=applied&status=rejected",
   "?type=",
+  "?after=",
   "?after=x&after=y",
   "?unknown=1",
  ]) {
