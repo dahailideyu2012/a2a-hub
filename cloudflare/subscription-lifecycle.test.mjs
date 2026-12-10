@@ -36,10 +36,11 @@ test("cancellation is tenant-fenced and atomically appends a period-end event", 
   assert.deepEqual(db.calls[1].args, ["tenant-1", "sub-1"]);
   assert.match(db.calls[2].sql, /tenant_id=\? AND id=\? AND status IN/);
   assert.match(db.calls[2].sql, /cancel_at_period_end=0/);
-  assert.match(db.calls[2].sql, /EXISTS \\(SELECT 1 FROM tenants t WHERE t.id=subscriptions.tenant_id AND t.status='active'\\)/);
-  assert.match(db.calls[0].sql, /EXISTS \\(SELECT 1 FROM tenants t WHERE t.id=subscriptions.tenant_id AND t.status='active'\\)/);
+  assert.match(db.calls[2].sql, /EXISTS \(SELECT 1 FROM tenants t WHERE t.id=subscriptions.tenant_id AND t.status='active'\)/);
+  assert.match(db.calls[0].sql, /EXISTS \(SELECT 1 FROM tenants t WHERE t.id=subscriptions.tenant_id AND t.status='active'\)/);
   assert.match(db.calls[3].sql, /subscription\.cancellation_scheduled/);
   assert.match(db.calls[3].sql, /changes\(\)=1/);
+  assert.match(db.calls[3].sql, /EXISTS \\(SELECT 1 FROM tenants t WHERE t.id=subscriptions.tenant_id AND t.status='active'\\)/);
 });
 
 test("same idempotency key replays only for the same tenant subscription", async () => {
