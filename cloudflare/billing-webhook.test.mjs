@@ -175,7 +175,7 @@ test("Stripe-native invoice webhook normalizes currency, subscription and paid t
   assert.equal(response.status, 202);
   const invoiceInsert = db.calls.find(call => call.kind === "batch" && call.sql.includes("INSERT INTO billing_invoices"));
   assert.equal(invoiceInsert.args[3], "in_stripe_123");
-  assert.equal(invoiceInsert.args[7], "USD");
+  assert.equal(invoiceInsert.args[6], "USD");
   assert.equal(invoiceInsert.args[12], NOW);
 });
 
