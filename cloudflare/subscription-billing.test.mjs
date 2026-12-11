@@ -283,9 +283,9 @@ test("invoice history filters bind status, subscription and time window into bot
  assert.ok(db.calls[0].sql.includes("subscription_id=?"));
  assert.ok(db.calls[0].sql.includes("created_at>=?"));
  assert.ok(db.calls[0].sql.includes("created_at<?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","paid","paid","sub-1","sub-1",100,100,300,300]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","paid","paid","sub-1","sub-1","","",100,100,300,300]);
  assert.ok(db.calls[1].sql.includes("ORDER BY created_at DESC,id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1",100,100,300,300,200,200,"inv-cursor",11]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1","","",100,100,300,300,200,200,"inv-cursor",11]);
 });
 
 test("invoice history rejects cursors outside the current filter before page query",async()=>{
