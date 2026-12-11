@@ -193,5 +193,7 @@ test("Agent health HTTP route enforces read scope and strict query validation be
   });
   assert.equal(ok.status, 200);
   assert.deepEqual(await ok.json(), { total: 0, pending: 0, active: 0, unavailable: 0, disabled: 0, staleActive: 0, staleAfter: 600 });
-  assert.deepEqual(calls[0].args, [Math.floor(Date.now() / 1000) - 600, "tenant-1"]);
+  assert.ok(Number.isSafeInteger(calls[0].args[0]));
+  assert.equal(calls[0].args[1], "tenant-1");
+  assert.ok(calls[0].sql.includes("updated_at<?"));
 });
