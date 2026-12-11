@@ -383,7 +383,7 @@ test("invoice history HTTP route accepts currency and rejects empty or duplicate
   db,{tenantId:"tenant-1",scopes:["billing:read"]},
  );
  assert.equal(response.status,200);
- assert.deepEqual(db.calls[0].args,["tenant-1","","","USD","USD",null,null,null,null,11]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","USD","USD",null,null,null,null,11]);
  const invalidDb=dbMock();
  const identity={tenantId:"tenant-1",scopes:["billing:read"]};
  for(const query of ["?currency=","?currency=USD&currency=EUR","?currency=usd","?currency=US"]){
