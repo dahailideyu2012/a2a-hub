@@ -116,11 +116,11 @@ export async function listApiKeys(db, tenantId, options = {}) {
 
   const query = cursor
     ? db.prepare(
-      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?"
-    ).bind(tenantId, cursor.created_at, cursor.created_at, cursor.id, limit + 1)
+      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (?='' OR status=?) AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?"
+    ).bind(tenantId, status, status, cursor.created_at, cursor.created_at, cursor.id, limit + 1)
     : db.prepare(
-      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?"
-    ).bind(tenantId, limit + 1);
+      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (?='' OR status=?) ORDER BY created_at DESC,id DESC LIMIT ?"
+    ).bind(tenantId, status, status, limit + 1);
   const result = await query.all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => ({
