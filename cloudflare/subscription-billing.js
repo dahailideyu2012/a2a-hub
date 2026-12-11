@@ -185,7 +185,7 @@ export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",s
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
   if(after&&!ID.test(after))throw new TypeError("cursor is invalid");
   if(status&& !["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
-  if(type&&(type.length>128||! /^[a-z][a-z0-9_]*(?:\\.[a-z0-9_]+){1,3}$/.test(type)))throw new TypeError("type is invalid");
+  if(type&&(type.length>128||type.split(".").length<2||type.split(".").length>4||type.split(".").some(part=>! /^[a-z][a-z0-9_]*$/.test(part))))throw new TypeError("type is invalid");
   const filters=[status,status,type,type];
   let cursor=null;
   if(after){
