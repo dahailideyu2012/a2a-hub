@@ -57,7 +57,7 @@ test("listing is tenant-filtered and cursor bounded", async () => {
   const result = await listAgents(db, "tenant-1", { limit: 2 });
   assert.equal(result.items.length, 2);
   assert.equal(result.nextCursor, "agent-2");
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id>\?/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND id>\?/);
   assert.equal(db.calls[0].args[0], "tenant-1");
 });
 
@@ -122,4 +122,27 @@ test("re-registering a disabled Agent cannot reactivate it", async () => {
   const agent = await registerAgent(db, "tenant-1", { externalId: "workbuddy", name: "WorkBuddy", protocol: "a2a" }, 20);
   assert.equal(agent.status, "disabled");
   assert.match(db.calls[0].sql, /CASE WHEN agents\.status='disabled' THEN 'disabled'/);
+});
+
+
+test("Agent inventory filters by lifecycle status within the tenant", async () => {
+  const db = mockDb({ rows: [{ ...dbRow, status: "disabled" }] });
+  const result = await listAgents(db, "tenant-1", { status: "disabled", limit: 5 });
+  assert.equal(result.items[0].status, "disabled");
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND id>\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "disabled", "disabled", "", 6]);
+  await assert.rejects(() => listAgents(db, "tenant-1", { status: "unknown" }), /status is invalid/);
+});
+
+test("Agent inventory HTTP rejects unknown, duplicate and empty filters before DB", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  for (const query of ["?status=", "?status=active&status=disabled", "?unknown=1"]) {
+    const response = await handleAgentRequest(new Request("https://hub/v1/agents" + query), db, identity);
+    assert.equal(response.status, 400, query);
+  }
+  assert.equal(db.calls.length, 0);
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents?status=active"), db, identity);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "", 51]);
 });
