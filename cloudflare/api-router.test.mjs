@@ -127,3 +127,11 @@ test("session creation requires sessions:write even for an active tenant Agent",
  assert.equal((await response.json()).error,"insufficient_scope");
  assert.equal(accessed,false);
 });
+
+test("daily usage analytics is routed through the authenticated tenant gateway",async()=>{
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/usage/daily?since=100&until=200"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).period,{since:100,until:200});
+ assert.ok(db.calls.some(call=>call.sql.includes("GROUP BY date(occurred_at,'unixepoch'),event_type")));
+});
