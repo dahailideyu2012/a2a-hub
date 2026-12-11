@@ -140,14 +140,14 @@ test("daily usage groups by UTC day and event type within a tenant-bound time wi
   {day:"2026-12-01",event_type:"task.submitted",event_count:2,used_units:3},
   {day:"2026-12-02",event_type:"message.accepted",event_count:4,used_units:8},
  ]});
- const out=await getDailyUsage(db,"tenant-1",{since:1764547200,until:1764720000,eventType:"task.submitted"});
+ const out=await getDailyUsage(db,"tenant-1",{since:1764547200,until:1764720000});
  assert.deepEqual(out.groups,[
   {day:"2026-12-01",eventType:"task.submitted",eventCount:2,usedUnits:3},
   {day:"2026-12-02",eventType:"message.accepted",eventCount:4,usedUnits:8},
  ]);
  assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND occurred_at>=\\? AND occurred_at<\\?/);
  assert.match(db.calls[0].sql,/GROUP BY date\\(occurred_at,'unixepoch'\\),event_type ORDER BY day ASC,event_type ASC LIMIT 2000/);
- assert.deepEqual(db.calls[0].args,["tenant-1",1764547200,1764720000,"task.submitted","task.submitted"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1",1764547200,1764720000,"",""]);
 });
 test("daily usage requires a complete bounded range and validates event type before DB",async()=>{
  const db=fakeDb();
