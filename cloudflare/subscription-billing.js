@@ -63,9 +63,17 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
   return {items,nextCursor:rows.length>limit?items.at(-1).id:null};
 }
 
-export async function getBillingInvoiceSummary(db,tenantId){
+export async function getBillingInvoiceSummary(db,tenantId,{since,until}={}){
   valid(tenantId,"tenantId");
-  const result=await db.prepare("SELECT currency,status,COUNT(*) AS invoice_count,COALESCE(SUM(amount_due),0) AS amount_due,COALESCE(SUM(amount_paid),0) AS amount_paid FROM billing_invoices WHERE tenant_id=? GROUP BY currency,status ORDER BY currency ASC,status ASC").bind(tenantId).all();
+  if((since===undefined)!==(until===undefined))throw new TypeError("since and until must be provided together");
+  if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative integer");
+  if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative integer");
+  if(since!==undefined&&(until<=since||until-since>366*24*60*60))throw new RangeError("invoice summary time range is invalid; maximum range is 366 days");
+  const sql=since===undefined
+    ? "SELECT currency,status,COUNT(*) AS invoice_count,COALESCE(SUM(amount_due),0) AS amount_due,COALESCE(SUM(amount_paid),0) AS amount_paid FROM billing_invoices WHERE tenant_id=? GROUP BY currency,status ORDER BY currency ASC,status ASC"
+    : "SELECT currency,status,COUNT(*) AS invoice_count,COALESCE(SUM(amount_due),0) AS amount_due,COALESCE(SUM(amount_paid),0) AS amount_paid FROM billing_invoices WHERE tenant_id=? AND created_at>=? AND created_at<? GROUP BY currency,status ORDER BY currency ASC,status ASC";
+  const statement=since===undefined?db.prepare(sql).bind(tenantId):db.prepare(sql).bind(tenantId,since,until);
+  const result=await statement.all();
   return {
     groups:(result.results||[]).map(row=>({
       currency:row.currency,
@@ -219,8 +227,19 @@ export async function handleBillingReadRequest(request,db,identity){
       return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices/summary"){
-      if(url.search)return json({error:"invalid_billing_parameter"},400);
-      return json(await getBillingInvoiceSummary(db,identity.tenantId));
+      const allowed=new Set(["since","until"]);
+      const keys=[...url.searchParams.keys()];
+      if(keys.some(k=>!allowed.has(k))||keys.some(k=>url.searchParams.getAll(k).length!==1))return json({error:"invalid_billing_parameter"},400);
+      if([...url.searchParams.values()].some(value=>value===""))return json({error:"invalid_billing_parameter"},400);
+      const parseInteger=(name)=>{
+        const raw=url.searchParams.get(name);
+        if(raw===null)return undefined;
+        if(!/^\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+        const value=Number(raw);
+        if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
+        return value;
+      };
+      return json(await getBillingInvoiceSummary(db,identity.tenantId,{since:parseInteger("since"),until:parseInteger("until")}));
     }
     const invoiceMatch=/^\/v1\/billing\/invoices\/([^/]+)$/.exec(url.pathname);
     if(invoiceMatch){

@@ -339,6 +339,21 @@ test("invoice summary groups tenant-scoped totals by currency and status without
  assert.deepEqual(db.calls[0].args,["tenant-1"]);
  assert.doesNotMatch(JSON.stringify(out),/providerInvoiceId|payload|secret|key_hash/i);
 });
+test("invoice summary binds an inclusive/exclusive bounded time window",async()=>{
+ const db=dbMock({allRows:[{currency:"USD",status:"paid",invoice_count:2,amount_due:300,amount_paid:300}]});
+ const out=await getBillingInvoiceSummary(db,"tenant-1",{since:100,until:200});
+ assert.deepEqual(out.groups,[{currency:"USD",status:"paid",invoiceCount:2,amountDue:300,amountPaid:300}]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND created_at>=\? AND created_at<\? GROUP BY currency,status/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
+});
+test("invoice summary rejects incomplete, invalid and overlong time windows before DB",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>getBillingInvoiceSummary(db,"tenant-1",{since:100}),/provided together/);
+ await assert.rejects(()=>getBillingInvoiceSummary(db,"tenant-1",{since:-1,until:200}),/since/);
+ await assert.rejects(()=>getBillingInvoiceSummary(db,"tenant-1",{since:200,until:200}),/time range/);
+ await assert.rejects(()=>getBillingInvoiceSummary(db,"tenant-1",{since:1,until:40000000}),/366 days/);
+ assert.equal(db.calls.length,0);
+});
 test("invoice summary route enforces billing:read before DB and rejects query parameters",async()=>{
  const deniedDb=dbMock();
  const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),deniedDb,{tenantId:"tenant-1",scopes:[]});
@@ -347,9 +362,14 @@ test("invoice summary route enforces billing:read before DB and rejects query pa
  const invalidDb=dbMock();
  const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary?currency=USD"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(invalid.status,400);
+ const duplicate=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary?since=1&since=2&until=3"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(duplicate.status,400);
+ const empty=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary?since=&until=2"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(empty.status,400);
  assert.equal(invalidDb.calls.length,0);
  const okDb=dbMock({allRows:[]});
- const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),okDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary?since=100&until=200"),okDb,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(ok.status,200);
  assert.deepEqual(await ok.json(),{groups:[]});
+ assert.deepEqual(okDb.calls[0].args,["tenant-1",100,200]);
 });
