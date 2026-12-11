@@ -35,7 +35,7 @@ test("audit history is tenant-scoped, bounded and cursor-paginated", async () =>
   const result = await listAuditEvents(store, "tenant-1", { since: 1, until: 200, limit: 1 });
   assert.equal(result.items[0].action, "api_key.revoked");
   assert.match(store.calls[0].sql, /WHERE tenant_id=\?/);
-  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "", "", "", "", "", "", "", "", "", 2]);
+  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "", "", "", "", "", "", "", "", 2]);
   await assert.rejects(() => listAuditEvents(store, "tenant-1", { since: 0, until: 40000000 }), /366 days/);
 });
 
@@ -51,7 +51,7 @@ test("audit history filters by action, resource type, outcome and actor within t
   assert.match(store.calls[0].sql, /resource_type=\?/);
   assert.match(store.calls[0].sql, /outcome=\?/);
   assert.match(store.calls[0].sql, /actor_key_id=\?/);
-  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "", "api_key.revoked", "api_key.revoked",
+  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "api_key.revoked", "api_key.revoked",
     "api_key", "api_key", "success", "success", "key-1", "key-1", 6]);
   await assert.rejects(() => listAuditEvents(store, "tenant-1", { since: 1, until: 200, outcome: "unknown" }), /outcome is invalid/);
   await assert.rejects(() => listAuditEvents(store, "tenant-1", { since: 1, until: 200, actorKeyId: "bad id" }), /actorKeyId is invalid/);
