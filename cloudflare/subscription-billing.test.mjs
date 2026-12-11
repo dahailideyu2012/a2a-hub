@@ -283,9 +283,9 @@ test("invoice history filters bind status, subscription and time window into bot
  assert.ok(db.calls[0].sql.includes("subscription_id=?"));
  assert.ok(db.calls[0].sql.includes("created_at>=?"));
  assert.ok(db.calls[0].sql.includes("created_at<?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","paid","paid","sub-1","sub-1","","",100,100,300,300]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","paid","paid","sub-1","sub-1","","","", "",100,100,300,300]);
  assert.ok(db.calls[1].sql.includes("ORDER BY created_at DESC,id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1","","",100,100,300,300,200,200,"inv-cursor",11]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1","","","", "",100,100,300,300,200,200,"inv-cursor",11]);
 });
 
 test("invoice history rejects cursors outside the current filter before page query",async()=>{
@@ -307,7 +307,7 @@ test("invoice history validates status, subscription and time range before DB ac
 
 test("invoice history HTTP filters reject duplicates, empty and unknown parameters before DB",async()=>{
  const db=dbMock(),identity={tenantId:"tenant-1",scopes:["billing:read"]};
- for(const query of ["?status=paid&status=open","?subscriptionId=","?since=1&since=2","?unknown=1","?after="]){
+ for(const query of ["?status=paid&status=open","?subscriptionId=","?providerInvoiceId=","?since=1&since=2","?unknown=1","?after="]){
   const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices"+query),db,identity);
   assert.equal(response.status,400,query);
  }
@@ -321,7 +321,7 @@ test("invoice history HTTP route accepts status, subscription and numeric time f
   db,{tenantId:"tenant-1",scopes:["billing:read"]},
  );
  assert.equal(response.status,200);
- assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","sub-1","sub-1","","",100,100,200,200,26]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","sub-1","sub-1","","","", "",100,100,200,200,26]);
 });
 
 test("invoice summary groups tenant-scoped totals by currency and status without cross-currency sums",async()=>{
@@ -363,10 +363,10 @@ test("invoice currency filter is applied identically to cursor lookup and page S
  const out=await listBillingInvoices(db,"tenant-1",{limit:10,after:"inv-cursor",currency:"USD",since:100,until:300});
  assert.equal(out.items[0].currency,"USD");
  assert.ok(db.calls[0].sql.includes("currency=?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","","","","","USD","USD",100,100,300,300]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","","","","","","","USD","USD",100,100,300,300]);
  assert.ok(db.calls[1].sql.includes("(?='' OR currency=?)"));
  assert.ok(db.calls[1].sql.includes("ORDER BY created_at DESC,id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","","","","","USD","USD",100,100,300,300,200,200,"inv-cursor",11]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","","","","","","","USD","USD",100,100,300,300,200,200,"inv-cursor",11]);
 });
 
 test("invoice currency filter rejects malformed codes before database access",async()=>{
@@ -383,7 +383,7 @@ test("invoice history HTTP route accepts currency and rejects empty or duplicate
   db,{tenantId:"tenant-1",scopes:["billing:read"]},
  );
  assert.equal(response.status,200);
- assert.deepEqual(db.calls[0].args,["tenant-1","","","","","USD","USD",null,null,null,null,11]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","","","USD","USD",null,null,null,null,11]);
  const invalidDb=dbMock();
  const identity={tenantId:"tenant-1",scopes:["billing:read"]};
  for(const query of ["?currency=","?currency=USD&currency=EUR","?currency=usd","?currency=US"]){
@@ -391,4 +391,31 @@ test("invoice history HTTP route accepts currency and rejects empty or duplicate
   assert.equal(invalid.status,400,query);
  }
  assert.equal(invalidDb.calls.length,0);
+});
+
+
+test("invoice history filters by provider invoice ID in cursor and page SQL",async()=>{
+ const db=dbMock({
+  firstRows:[{id:"inv-cursor",created_at:200}],
+  allRows:[{id:"inv-next",subscription_id:"sub-1",provider_invoice_id:"in_123",status:"paid",currency:"USD",amount_due:100,amount_paid:100,created_at:150}],
+ });
+ const out=await listBillingInvoices(db,"tenant-1",{limit:5,after:"inv-cursor",providerInvoiceId:"in_123"});
+ assert.equal(out.items[0].providerInvoiceId,"in_123");
+ assert.ok(db.calls[0].sql.includes("provider_invoice_id=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","","","","","in_123","in_123","","",null,null,null,null]);
+ assert.ok(db.calls[1].sql.includes("(?='' OR provider_invoice_id=?)"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","","","","","in_123","in_123","","",null,null,null,null,200,200,"inv-cursor",6]);
+});
+
+test("invoice provider ID filter validates before database access and is exposed over HTTP",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>listBillingInvoices(db,"tenant-1",{providerInvoiceId:"bad id"}),/providerInvoiceId is invalid/);
+ assert.equal(db.calls.length,0);
+ const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?providerInvoiceId=in_123"),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(response.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","in_123","in_123","","",null,null,null,null,51]);
+ const invalid=dbMock();
+ const bad=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?providerInvoiceId="),invalid,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(bad.status,400);
+ assert.equal(invalid.calls.length,0);
 });
