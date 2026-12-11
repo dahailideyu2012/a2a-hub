@@ -99,6 +99,7 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   const limit = options.limit ?? 50;
   const after = options.after ?? "";
   const eventType = options.eventType ?? "";
+  const agentId = options.agentId ?? "";
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since) {
     throw new RangeError("usage event time range is invalid");
   }
@@ -106,9 +107,10 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("after cursor is invalid");
   if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  if (agentId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(agentId)) throw new TypeError("agentId is invalid");
   const rows = await db.prepare(
-    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR event_type=?) ORDER BY id LIMIT ?"
-  ).bind(tenantId, since, until, after, eventType, eventType, limit + 1).all();
+    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) ORDER BY id LIMIT ?"
+  ).bind(tenantId, since, until, after, eventType, eventType, agentId, agentId, limit + 1).all();
   const found = rows.results || [];
   const items = found.slice(0, limit).map((row) => ({
     id: row.id,
@@ -128,8 +130,10 @@ export async function handleUsageRequest(request, db, identity) {
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
   if (url.pathname === "/v1/usage/events") {
-    const allowed = new Set(["since", "until", "limit", "after", "eventType"]);
-    if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) return json({ error: "invalid_usage_parameter" }, 400);
+    const allowed = new Set(["since", "until", "limit", "after", "eventType", "agentId"]);
+    if ([...url.searchParams.keys()].some((key) => !allowed.has(key)) ||
+        [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+        [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_usage_parameter" }, 400);
     const parseInteger = (name) => {
       const raw = url.searchParams.get(name);
       if (raw === null) return undefined;
@@ -145,6 +149,7 @@ export async function handleUsageRequest(request, db, identity) {
         limit: parseInteger("limit"),
         after: url.searchParams.get("after") || "",
         eventType: url.searchParams.get("eventType") || "",
+        agentId: url.searchParams.get("agentId") || "",
       });
       return json(result);
     } catch (error) {
