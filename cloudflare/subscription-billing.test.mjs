@@ -102,7 +102,7 @@ test("billing provider event history is tenant scoped, sanitized and cursor boun
  assert.equal(Object.hasOwn(out.items[0],"payloadDigest"),false);
  assert.equal(Object.hasOwn(out.items[0],"rawPayload"),false);
  assert.ok(db.calls[0].sql.includes("ORDER BY received_at ASC,id ASC"));
- assert.deepEqual(db.calls[0].args,["tenant-1","applied","applied","invoice.paid","invoice.paid",3]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","applied","applied","","","invoice.paid","invoice.paid",3]);
 });
 test("billing event history rejects invalid filters and enforces billing read scope before DB",async()=>{
  const db=dbMock();
@@ -145,8 +145,8 @@ test("billing event history cursor is carried into the next filtered page",async
  assert.equal(first.nextCursor,"evt-002");
  await listBillingProviderEvents(db,"tenant-1",{limit:2,after:first.nextCursor,status:"applied",type:"invoice.paid"});
  const calls=db.calls.filter(c=>c.kind==="all");
- assert.deepEqual(calls[1].args,["tenant-1","applied","applied","invoice.paid","invoice.paid",3,3,"evt-002",3]);
- assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR event_type=?)"));
+ assert.deepEqual(calls[1].args,["tenant-1","applied","applied","","","invoice.paid","invoice.paid",3,3,"evt-002",3]);
+ assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR provider=?) AND (?='' OR event_type=?)"));
  assert.ok(calls[1].sql.includes("received_at>? OR (received_at=? AND id>?)"));
  assert.ok(calls[1].sql.includes("ORDER BY received_at ASC,id ASC"));
 });
@@ -364,5 +364,29 @@ test("billing event cursor is tenant-, status- and event-type-bound before page 
  assert.equal(db.calls.length,1);
  assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id=?"));
  assert.ok(db.calls[0].sql.includes("event_type=?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","evt-foreign","applied","applied","invoice.paid","invoice.paid"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","evt-foreign","applied","applied","","","invoice.paid","invoice.paid"]);
+});
+
+
+test("billing provider event history filters by provider in cursor and page SQL",async()=>{
+ const db=dbMock({
+  firstRows:[{id:"evt-cursor",received_at:3}],
+  allRows:[{id:"evt-next",provider:"stripe",provider_event_id:"evt_2",event_type:"invoice.paid",status:"applied",received_at:4,processed_at:5,rejection_code:null}],
+ });
+ const out=await listBillingProviderEvents(db,"tenant-1",{limit:2,after:"evt-cursor",status:"applied",type:"invoice.paid",provider:"stripe"});
+ assert.equal(out.items[0].provider,"stripe");
+ assert.ok(db.calls[0].sql.includes("provider=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","evt-cursor","applied","applied","stripe","stripe","invoice.paid","invoice.paid"]);
+ assert.ok(db.calls[1].sql.includes("(?='' OR provider=?)"));
+ assert.ok(db.calls[1].sql.includes("received_at>? OR (received_at=? AND id>?)"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","applied","applied","stripe","stripe","invoice.paid","invoice.paid",3,3,"evt-cursor",3]);
+});
+
+test("billing provider event provider filter rejects malformed values before DB",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>listBillingProviderEvents(db,"tenant-1",{provider:"Stripe!"}),/provider is invalid/);
+ assert.equal(db.calls.length,0);
+ const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/events?provider=stripe"),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(response.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","stripe","stripe","", "",51]);
 });
