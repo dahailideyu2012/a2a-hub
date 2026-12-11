@@ -111,7 +111,7 @@ test("API key listing returns safe tenant-scoped metadata only", async () => {
  assert.doesNotMatch(calls[0].sql,/key_hash/);
  assert.match(calls[0].sql,/WHERE tenant_id=\?/);
  assert.match(calls[0].sql,/ORDER BY created_at DESC,id DESC LIMIT \?/);
- assert.deepEqual(calls[0].args,["tenant-1","","","","","",51]);
+ assert.deepEqual(calls[0].args,["tenant-1","","","","",51]);
 });
 
 test("API key listing uses a tenant-bound stable cursor and limit-plus-one lookahead", async () => {
@@ -129,10 +129,10 @@ test("API key listing uses a tenant-bound stable cursor and limit-plus-one looka
  assert.deepEqual(result.items.map((item)=>item.id),["k1","k2"]);
  assert.equal(result.nextCursor,"k2");
  assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
- assert.deepEqual(calls[0].args,["tenant-1","cursor-0","","","","",""]);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-0","","","",""]);
  assert.match(calls[1].sql,/created_at<\? OR \(created_at=\? AND id<\?\)/);
  assert.match(calls[1].sql,/WHERE tenant_id=\?/);
- assert.deepEqual(calls[1].args,["tenant-1","","","","","",40,40,"cursor-0",3]);
+ assert.deepEqual(calls[1].args,["tenant-1","","","","",40,40,"cursor-0",3]);
  assert.doesNotMatch(calls[1].sql,/key_hash/);
 });
 
@@ -237,9 +237,9 @@ test("API key label filter is tenant-bound and identical for cursor and page SQL
  };}};}};
  const result=await listApiKeys(db,"tenant-1",{after:"cursor-1",status:"active",label:"Build Bot",limit:2});
  assert.equal(result.items[0].label,"Build Bot");
- assert.match(calls[0].sql,/tenant_id=\\? AND id=\\? AND \\(\\?='' OR status=\\?\\) AND \\(\\?='' OR label=\\?\\)/);
+ assert.match(calls[0].sql,/tenant_id=\? AND id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR label=\?\)/);
  assert.deepEqual(calls[0].args,["tenant-1","cursor-1","active","active","Build Bot","Build Bot"]);
- assert.match(calls[1].sql,/tenant_id=\\? AND \\(\\?='' OR status=\\?\\) AND \\(\\?='' OR label=\\?\\)/);
+ assert.match(calls[1].sql,/tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR label=\?\)/);
  assert.deepEqual(calls[1].args,["tenant-1","active","active","Build Bot","Build Bot",20,20,"cursor-1",3]);
  assert.doesNotMatch(calls[1].sql,/key_hash/);
 });
