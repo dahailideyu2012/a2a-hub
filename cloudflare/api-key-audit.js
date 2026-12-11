@@ -57,9 +57,21 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   if (resourceType && !RESOURCE.test(resourceType)) throw new TypeError("resourceType is invalid");
   if (outcome && !OUTCOMES.has(outcome)) throw new TypeError("outcome is invalid");
   if (actorKeyId && !ID.test(actorKeyId)) throw new TypeError("actorKeyId is invalid");
-  const result = await db.prepare(
-    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?) ORDER BY id ASC LIMIT ?"
-  ).bind(tenantId, since, until, after, action, action, resourceType, resourceType, outcome, outcome, actorKeyId, actorKeyId, limit + 1).all();
+  const filters = [action, action, resourceType, resourceType, outcome, outcome, actorKeyId, actorKeyId];
+  let cursor = null;
+  if (after) {
+    cursor = await db.prepare(
+      "SELECT id,occurred_at FROM audit_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?) LIMIT 1"
+    ).bind(tenantId, after, since, until, ...filters).first();
+    if (!cursor) throw new TypeError("cursor is not valid for this tenant, time range or filter");
+  }
+  const pageSql = cursor
+    ? "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?) AND (occurred_at<? OR (occurred_at=? AND id<?)) ORDER BY occurred_at DESC,id DESC LIMIT ?"
+    : "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?) ORDER BY occurred_at DESC,id DESC LIMIT ?";
+  const pageArgs = [tenantId, since, until, ...filters];
+  if (cursor) pageArgs.push(cursor.occurred_at, cursor.occurred_at, cursor.id);
+  pageArgs.push(limit + 1);
+  const result = await db.prepare(pageSql).bind(...pageArgs).all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => {
     let metadata = {};
