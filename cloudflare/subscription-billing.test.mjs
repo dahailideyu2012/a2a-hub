@@ -353,3 +353,42 @@ test("invoice summary route enforces billing:read before DB and rejects query pa
  assert.equal(ok.status,200);
  assert.deepEqual(await ok.json(),{groups:[]});
 });
+
+
+test("invoice currency filter is applied identically to cursor lookup and page SQL",async()=>{
+ const db=dbMock({
+  firstRows:[{id:"inv-cursor",created_at:200}],
+  allRows:[{id:"inv-next",subscription_id:"sub-1",provider_invoice_id:"pi-next",status:"paid",currency:"USD",amount_due:100,amount_paid:100,created_at:150}],
+ });
+ const out=await listBillingInvoices(db,"tenant-1",{limit:10,after:"inv-cursor",currency:"USD",since:100,until:300});
+ assert.equal(out.items[0].currency,"USD");
+ assert.ok(db.calls[0].sql.includes("currency=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","","","","","USD","USD",100,100,300,300]);
+ assert.ok(db.calls[1].sql.includes("(?='' OR currency=?)"));
+ assert.ok(db.calls[1].sql.includes("ORDER BY created_at DESC,id DESC"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","","","","","USD","USD",100,100,300,300,200,200,"inv-cursor",11]);
+});
+
+test("invoice currency filter rejects malformed codes before database access",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>listBillingInvoices(db,"tenant-1",{currency:"usd"}),/uppercase ISO currency/);
+ await assert.rejects(()=>listBillingInvoices(db,"tenant-1",{currency:"US"}),/uppercase ISO currency/);
+ assert.equal(db.calls.length,0);
+});
+
+test("invoice history HTTP route accepts currency and rejects empty or duplicate currency parameters",async()=>{
+ const db=dbMock({allRows:[]});
+ const response=await handleBillingReadRequest(
+  new Request("https://hub/v1/billing/invoices?currency=USD&limit=10"),
+  db,{tenantId:"tenant-1",scopes:["billing:read"]},
+ );
+ assert.equal(response.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","USD","USD",null,null,null,null,11]);
+ const invalidDb=dbMock();
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ for(const query of ["?currency=","?currency=USD&currency=EUR","?currency=usd","?currency=US"]){
+  const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices"+query),invalidDb,identity);
+  assert.equal(invalid.status,400,query);
+ }
+ assert.equal(invalidDb.calls.length,0);
+});
