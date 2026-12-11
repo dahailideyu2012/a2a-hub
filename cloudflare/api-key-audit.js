@@ -35,7 +35,7 @@ export async function appendAuditEvent(db, input, now = Math.floor(Date.now() / 
   const metadata = safeMetadata(input.metadata);
   const id = crypto.randomUUID();
   await db.prepare(
-    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,id,?,?,?,?,?,?,? FROM tenants WHERE id=?"
+    "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,id,?,?,?,?,?,?,? FROM tenants WHERE id=? AND status='active'"
   ).bind(id, actorKeyId, input.action, input.resourceType, resourceId, input.outcome, JSON.stringify(metadata), now, tenantId).run();
   return { id, occurredAt: now };
 }
