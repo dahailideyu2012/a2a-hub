@@ -54,8 +54,11 @@ test("cancel is tenant-scoped and atomically cancels only tasks with pending out
  const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks"));
  assert.match(update.sql,/status NOT IN \('completed','failed','canceled'\)/);
  assert.match(update.sql,/task_outbox WHERE tenant_id=\? AND task_id=\? AND status='pending'/);
+ assert.match(update.sql,/EXISTS \(SELECT 1 FROM tenants WHERE id=a2a_tasks\.tenant_id AND status='active'\)/);
  assert.equal(update.args[2],"tenant-1");
- assert.match(db.calls.find(x=>x.sql?.startsWith("UPDATE task_outbox")).sql,/status='pending'/);
+ const outboxUpdate=db.calls.find(x=>x.sql?.startsWith("UPDATE task_outbox"));
+ assert.match(outboxUpdate.sql,/status='pending'/);
+ assert.match(outboxUpdate.sql,/EXISTS \(SELECT 1 FROM tenants WHERE id=task_outbox\.tenant_id AND status='active'\)/);
 });
 test("cancel cannot claim success once task outbox is no longer pending", async () => {
  const db=dbMock({changes:0});

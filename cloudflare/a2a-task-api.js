@@ -101,9 +101,9 @@ export async function listTasks(db, tenantId, { contextId, status, limit = 50, a
 
 export async function cancelTask(db, tenantId, id, now = Math.floor(Date.now() / 1000)) {
   const result = await db.batch([
-    db.prepare("UPDATE a2a_tasks SET status='canceled',updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status NOT IN ('completed','failed','canceled') AND EXISTS (SELECT 1 FROM task_outbox WHERE tenant_id=? AND task_id=? AND status='pending')")
+    db.prepare("UPDATE a2a_tasks SET status='canceled',updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status NOT IN ('completed','failed','canceled') AND EXISTS (SELECT 1 FROM tenants WHERE id=a2a_tasks.tenant_id AND status='active') AND EXISTS (SELECT 1 FROM task_outbox WHERE tenant_id=? AND task_id=? AND status='pending')")
       .bind(now, now, tenantId, id, tenantId, id),
-    db.prepare("UPDATE task_outbox SET status='dead',last_error_code='task_cancelled',lease_until=NULL,updated_at=? WHERE tenant_id=? AND task_id=? AND status='pending' AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='canceled')")
+    db.prepare("UPDATE task_outbox SET status='dead',last_error_code='task_cancelled',lease_until=NULL,updated_at=? WHERE tenant_id=? AND task_id=? AND status='pending' AND EXISTS (SELECT 1 FROM tenants WHERE id=task_outbox.tenant_id AND status='active') AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='canceled')")
       .bind(now, tenantId, id, tenantId, id),
   ]);
   return Number(result?.[0]?.meta?.changes || 0) === 1;
