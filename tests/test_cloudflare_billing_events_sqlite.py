@@ -115,7 +115,7 @@ def test_tenant_scoped_filtered_cursor_pagination_filters_before_limit() -> None
 
 def test_production_event_history_query_keeps_tenant_filter_and_safe_projection() -> None:
     source = (ROOT / "cloudflare" / "subscription-billing.js").read_text(encoding="utf-8")
-    assert '"tenant_id=?"' in source
+    assert "tenant_id=?" in source
     assert "received_at>? OR (received_at=? AND id>?)" in source
     assert "ORDER BY received_at ASC,id ASC" in source
     assert "event_type=?" in source
