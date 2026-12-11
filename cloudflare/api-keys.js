@@ -100,27 +100,37 @@ export async function listApiKeys(db, tenantId, options = {}) {
   const limit = options.limit ?? 50;
   const after = options.after ?? "";
   const status = options.status ?? "";
+  const expiresAfter = options.expiresAfter;
+  const expiresBefore = options.expiresBefore;
   if (status && !["active", "revoked"].includes(status)) throw new TypeError("status is invalid");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) {
     throw new TypeError("cursor is invalid");
   }
+  for (const [name, value] of [["expiresAfter", expiresAfter], ["expiresBefore", expiresBefore]]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative safe integer");
+  }
+  if (expiresAfter !== undefined && expiresBefore !== undefined &&
+      (expiresBefore <= expiresAfter || expiresBefore - expiresAfter > 3660 * 86400)) {
+    throw new RangeError("API key expiry window is invalid or exceeds 10 years");
+  }
 
+  const filters = [status, status, expiresAfter ?? null, expiresAfter ?? null, expiresBefore ?? null, expiresBefore ?? null];
   let cursor = null;
   if (after) {
     cursor = await db.prepare(
-      "SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=? AND (?='' OR status=?) LIMIT 1"
-    ).bind(tenantId, after, status, status).first();
-    if (!cursor) throw new TypeError("cursor is invalid");
+      "SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=? AND (?='' OR status=?) AND (? IS NULL OR expires_at>=?) AND (? IS NULL OR expires_at<?) LIMIT 1"
+    ).bind(tenantId, after, ...filters).first();
+    if (!cursor) throw new TypeError("cursor is invalid for the current API key filters");
   }
 
   const query = cursor
     ? db.prepare(
-      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (?='' OR status=?) AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?"
-    ).bind(tenantId, status, status, cursor.created_at, cursor.created_at, cursor.id, limit + 1)
+      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (?='' OR status=?) AND (? IS NULL OR expires_at>=?) AND (? IS NULL OR expires_at<?) AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?"
+    ).bind(tenantId, ...filters, cursor.created_at, cursor.created_at, cursor.id, limit + 1)
     : db.prepare(
-      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (?='' OR status=?) ORDER BY created_at DESC,id DESC LIMIT ?"
-    ).bind(tenantId, status, status, limit + 1);
+      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (?='' OR status=?) AND (? IS NULL OR expires_at>=?) AND (? IS NULL OR expires_at<?) ORDER BY created_at DESC,id DESC LIMIT ?"
+    ).bind(tenantId, ...filters, limit + 1);
   const result = await query.all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => ({
@@ -169,24 +179,27 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after", "status"]);
+      const allowed = new Set(["limit", "after", "status", "expiresAfter", "expiresBefore"]);
       if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) throw new TypeError("unknown API key query parameter");
       for (const key of allowed) {
         const values = url.searchParams.getAll(key);
         if (values.length > 1) throw new TypeError(key + " must not be repeated");
         if (values.length === 1 && values[0] === "") throw new TypeError(key + " must not be empty");
       }
-      const rawLimit = url.searchParams.get("limit");
-      let limit = 50;
-      if (rawLimit !== null) {
-        if (!/^\d+$/.test(rawLimit)) throw new TypeError("limit must be an integer");
-        limit = Number(rawLimit);
-        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
-      }
+      const parseInteger = (key, fallback) => {
+        const raw = url.searchParams.get(key);
+        if (raw === null) return fallback;
+        if (!/^\d+$/.test(raw)) throw new TypeError(key + " must be an integer");
+        const value = Number(raw);
+        if (!Number.isSafeInteger(value)) throw new TypeError(key + " must be a safe integer");
+        return value;
+      };
       return apiKeyJson(await listApiKeys(db, identity.tenantId, {
-        limit,
+        limit: parseInteger("limit", 50),
         after: url.searchParams.get("after") ?? "",
         status: url.searchParams.get("status") ?? "",
+        expiresAfter: parseInteger("expiresAfter", undefined),
+        expiresBefore: parseInteger("expiresBefore", undefined),
       }));
     }
     if (path === "/v1/api-keys" && request.method === "POST") {
