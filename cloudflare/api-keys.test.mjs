@@ -211,9 +211,9 @@ test("API key listing filters by status and binds the status to cursor lookup an
  const result=await listApiKeys(db,"tenant-1",{limit:5,after:"cursor-1",status:"active"});
  assert.equal(result.items[0].status,"active");
  assert.match(calls[0].sql,/tenant_id=\? AND id=\? AND \(\?='' OR status=\?\)/);
- assert.deepEqual(calls[0].args,["tenant-1","cursor-1","active","active"]);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-1","active","active",null,null,null,null]);
  assert.match(calls[1].sql,/tenant_id=\? AND \(\?='' OR status=\?\) AND \(created_at</);
- assert.deepEqual(calls[1].args,["tenant-1","active","active",20,20,"cursor-1",6]);
+ assert.deepEqual(calls[1].args,["tenant-1","active","active",null,null,null,null,20,20,"cursor-1",6]);
  await assert.rejects(()=>listApiKeys(db,"tenant-1",{status:"expired"}),/status is invalid/);
 });
 
