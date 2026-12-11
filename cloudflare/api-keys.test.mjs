@@ -129,7 +129,7 @@ test("API key listing uses a tenant-bound stable cursor and limit-plus-one looka
  assert.deepEqual(result.items.map((item)=>item.id),["k1","k2"]);
  assert.equal(result.nextCursor,"k2");
  assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
- assert.deepEqual(calls[0].args,["tenant-1","cursor-0","","","","",""]);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-0","","","",""]);
  assert.match(calls[1].sql,/created_at<\? OR \(created_at=\? AND id<\?\)/);
  assert.match(calls[1].sql,/WHERE tenant_id=\?/);
  assert.deepEqual(calls[1].args,["tenant-1","","","", "",40,40,"cursor-0",3]);
@@ -212,7 +212,7 @@ test("API key listing filters by status and binds the status to cursor lookup an
  assert.equal(result.items[0].status,"active");
  assert.match(calls[0].sql,/tenant_id=\? AND id=\? AND \(\?='' OR status=\?\)/);
  assert.deepEqual(calls[0].args,["tenant-1","cursor-1","active","active","",""]);
- assert.match(calls[1].sql,/tenant_id=\? AND \(\?='' OR status=\?\) AND \(created_at</);
+ assert.match(calls[1].sql,/tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR EXISTS \(SELECT 1 FROM json_each\(api_keys\.scopes_json\) WHERE value=\?\)\) AND \(created_at</);
  assert.deepEqual(calls[1].args,["tenant-1","active","active","","",20,20,"cursor-1",6]);
  await assert.rejects(()=>listApiKeys(db,"tenant-1",{status:"expired"}),/status is invalid/);
 });
