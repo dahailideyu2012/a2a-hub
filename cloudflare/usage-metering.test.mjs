@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [] } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], cursor = null } = {}) {
   const calls = [];
   const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
+      if (sql.includes("SELECT id,occurred_at FROM usage_events")) return cursor;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
       if (sql.includes("SUM(u.units)")) return tenantRow && { plan_code: tenantRow.plan_code, included_units: tenantRow.included_units, used };
@@ -86,7 +87,7 @@ test("usage event history is tenant-scoped, filtered and cursor-paginated", asyn
   assert.equal(result.items[0].units, 2);
   assert.equal(result.nextCursor, "event-1");
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "", "message.accepted", "message.accepted", "", "", 2]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "message.accepted", "message.accepted", "", "", 2]);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 100, until: 100 }), /time range is invalid/);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 1, until: 40000000 }), /366 days/);
 });
@@ -143,7 +144,7 @@ test("usage event history filters by Agent within tenant and time window", async
   }, 1764547200);
   assert.equal(result.items[0].agentId, "agent-1");
   assert.match(db.calls[0].sql, /tenant_id=\? AND occurred_at>=\? AND occurred_at<\?.*agent_id=\?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "", "task.completed", "task.completed", "agent-1", "agent-1", 6]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "task.completed", "task.completed", "agent-1", "agent-1", 6]);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", {
     since: 1764547200, until: 1764547300, agentId: "bad id",
   }), /agentId is invalid/);
@@ -160,4 +161,38 @@ test("usage event HTTP validates Agent filters before database access", async ()
   const response = await handleUsageRequest(new Request("https://hub/v1/usage/events?agentId=agent-1"), db, identity);
   assert.equal(response.status, 200);
   assert.deepEqual(db.calls[0].args.slice(-3), ["agent-1", "agent-1", 51]);
+});
+
+
+test("usage event cursor is bound to tenant, time window, event type and Agent", async () => {
+  const cursor = { id: "event-1", occurred_at: 1764547201 };
+  const events = [{ id: "event-2", event_type: "task.completed", units: 3, agent_id: "agent-1", occurred_at: 1764547202 }];
+  const db = fakeDb({ cursor, events });
+  const result = await listUsageEvents(db, "tenant-1", {
+    since: 1764547200, until: 1764547300, after: "event-1",
+    eventType: "task.completed", agentId: "agent-1", limit: 1,
+  }, 1764547200);
+  assert.equal(result.items[0].id, "event-2");
+  assert.equal(db.calls.length, 2);
+  assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<?"));
+  assert.ok(db.calls[0].sql.includes("event_type=?"));
+  assert.ok(db.calls[0].sql.includes("agent_id=?"));
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "event-1", 1764547200, 1764547300,
+    "task.completed", "task.completed", "agent-1", "agent-1"]);
+  assert.ok(db.calls[1].sql.includes("occurred_at>? OR (occurred_at=? AND id>?)"));
+  assert.ok(db.calls[1].sql.includes("ORDER BY occurred_at ASC,id ASC"));
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 1764547200, 1764547300,
+    "task.completed", "task.completed", "agent-1", "agent-1",
+    1764547201, 1764547201, "event-1", 2]);
+});
+
+test("usage event cursor mismatch fails before page query", async () => {
+  const db = fakeDb({ cursor: null });
+  await assert.rejects(() => listUsageEvents(db, "tenant-1", {
+    since: 1764547200, until: 1764547300, after: "event-foreign",
+    eventType: "task.completed", agentId: "agent-1",
+  }, 1764547200), /cursor is invalid/);
+  assert.equal(db.calls.length, 1);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "event-foreign", 1764547200, 1764547300,
+    "task.completed", "task.completed", "agent-1", "agent-1"]);
 });
