@@ -123,3 +123,26 @@ test("re-registering a disabled Agent cannot reactivate it", async () => {
   assert.equal(agent.status, "disabled");
   assert.match(db.calls[0].sql, /CASE WHEN agents\.status='disabled' THEN 'disabled'/);
 });
+
+
+test("capability discovery filters by protocol with the same tenant and capability predicates", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const result = await discoverAgents(db, "tenant-1", "code-review", { protocol: "a2a" });
+  assert.equal(result.items.length, 1);
+  assert.match(db.calls[0].sql, /tenant_id=\? AND status='active' AND \(\?='' OR protocol=\?\)/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "a2a", "a2a", "code-review", "code-review", "", 51]);
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { protocol: "bad protocol" }), /protocol is invalid/);
+});
+
+test("discovery HTTP protocol filter rejects duplicate, empty and unknown parameters before DB", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  for (const query of ["?capability=code-review&protocol=", "?capability=code-review&protocol=a2a&protocol=mcp", "?capability=code-review&unknown=1"]) {
+    const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover" + query), db, identity);
+    assert.equal(response.status, 400, query);
+  }
+  assert.equal(db.calls.length, 0);
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&protocol=a2a"), db, identity);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "a2a", "a2a", "code-review", "code-review", "", 51]);
+});
