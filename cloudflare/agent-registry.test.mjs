@@ -123,3 +123,27 @@ test("re-registering a disabled Agent cannot reactivate it", async () => {
   assert.equal(agent.status, "disabled");
   assert.match(db.calls[0].sql, /CASE WHEN agents\.status='disabled' THEN 'disabled'/);
 });
+
+
+test("capability discovery supports tenant-bound cursor pagination", async () => {
+  const db = mockDb({ rows: [dbRow, { ...dbRow, id: "agent-2" }, { ...dbRow, id: "agent-3" }] });
+  const result = await discoverAgents(db, "tenant-1", "code-review", { limit: 2, after: "agent-1" });
+  assert.equal(result.items.length, 2);
+  assert.equal(result.nextCursor, "agent-2");
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-1", 3]);
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { after: "bad cursor" }), /cursor is invalid/);
+});
+
+test("discovery HTTP validates parameters and passes limit/cursor before database access", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  for (const query of ["?capability=code-review&unknown=1", "?capability=", "?capability=code-review&limit=101",
+    "?capability=code-review&after=a&after=b"]) {
+    const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover" + query), db, identity);
+    assert.equal(response.status, 400, query);
+  }
+  assert.equal(db.calls.length, 0);
+  const ok = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&limit=1&after=agent-0"), db, identity);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 2]);
+});
