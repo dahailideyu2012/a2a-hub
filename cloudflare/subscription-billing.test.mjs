@@ -321,7 +321,7 @@ test("invoice history HTTP route accepts status, subscription and numeric time f
   db,{tenantId:"tenant-1",scopes:["billing:read"]},
  );
  assert.equal(response.status,200);
- assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","sub-1","sub-1",100,100,200,200,26]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","sub-1","sub-1","","",100,100,200,200,26]);
 });
 
 test("invoice summary groups tenant-scoped totals by currency and status without cross-currency sums",async()=>{
