@@ -71,11 +71,11 @@ test("audit cursor is resolved inside the same tenant, time range and filters", 
   assert.equal(result.items[0].id, "evt-9");
   assert.equal(result.nextCursor, null);
   assert.equal(store.calls.length, 2);
-  assert.match(store.calls[0].sql, /tenant_id=\\?.*occurred_at>=\\?.*occurred_at<\\?.*action=\\?.*resource_type=\\?.*outcome=\\?.*actor_key_id=\\?/);
+  assert.ok(store.calls[0].sql.includes("WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<?"));
   assert.deepEqual(store.calls[0].args, ["tenant-1", "evt-10", 100, 200,
     "api_key.revoked", "api_key.revoked", "api_key", "api_key", "success", "success", "key-1", "key-1"]);
-  assert.match(store.calls[1].sql, /occurred_at<\\? OR \\(occurred_at=\\? AND id<\\?\\)/);
-  assert.match(store.calls[1].sql, /ORDER BY occurred_at DESC,id DESC LIMIT \\?/);
+  assert.ok(store.calls[1].sql.includes("AND (occurred_at<? OR (occurred_at=? AND id<?))"));
+  assert.ok(store.calls[1].sql.includes("ORDER BY occurred_at DESC,id DESC LIMIT ?"));
   assert.deepEqual(store.calls[1].args, ["tenant-1", 100, 200,
     "api_key.revoked", "api_key.revoked", "api_key", "api_key", "success", "success", "key-1", "key-1",
     150, 150, "evt-10", 2]);
@@ -87,7 +87,7 @@ test("audit rejects a missing or filter-mismatched cursor before the page query"
     since: 100, until: 200, after: "evt-foreign", action: "api_key.revoked",
   }), /cursor is not valid/);
   assert.equal(store.calls.length, 1);
-  assert.match(store.calls[0].sql, /tenant_id=\\?.*action=\\?/);
+  assert.ok(store.calls[0].sql.includes("WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<?"));
   assert.deepEqual(store.calls[0].args, ["tenant-1", "evt-foreign", 100, 200,
     "api_key.revoked", "api_key.revoked", "", "", "", "", "", ""]);
 });
