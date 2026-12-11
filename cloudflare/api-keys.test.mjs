@@ -129,7 +129,7 @@ test("API key listing uses a tenant-bound stable cursor and limit-plus-one looka
  assert.deepEqual(result.items.map((item)=>item.id),["k1","k2"]);
  assert.equal(result.nextCursor,"k2");
  assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
- assert.deepEqual(calls[0].args,["tenant-1","cursor-0"]);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-0","",""]);
  assert.match(calls[1].sql,/created_at<\? OR \(created_at=\? AND id<\?\)/);
  assert.match(calls[1].sql,/WHERE tenant_id=\?/);
  assert.deepEqual(calls[1].args,["tenant-1","","",40,40,"cursor-0",3]);
