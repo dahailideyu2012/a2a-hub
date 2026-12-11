@@ -66,7 +66,7 @@ test("capability discovery returns active agents only", async () => {
   const result = await discoverAgents(db, "tenant-1", "code-review");
   assert.deepEqual(result.items.map((item) => item.id), ["agent-1"]);
   assert.match(db.calls[0].sql, /tenant_id=\? AND status=\x27active\x27/);
-  assert.deepEqual(db.calls[0].args.slice(0, 3), ["tenant-1", "code-review", "code-review"]);
+  assert.deepEqual(db.calls[0].args.slice(0, 5), ["tenant-1", "", "", "code-review", "code-review"]);
 });
 
 test("heartbeat and disable operations include tenant predicate", async () => {
