@@ -10,7 +10,7 @@ function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agen
   async first(){
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
-   if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("COUNT(*) AS eligible_count")) return {eligible_count:0,oldest_event_at:null,newest_event_at:null}; if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
@@ -76,6 +76,17 @@ test("API key management route is wired through the authenticated Worker gateway
  assert.equal(response.status,200);
  assert.deepEqual((await response.json()).items,[]);
  assert.ok(db.calls.some(x=>x.sql.includes("FROM api_keys")));
+});
+
+
+test("audit retention preview is routed through authenticated audit:read scope", async () => {
+ const db=dbMock({keyScopes:[...scopes,"audit:read"]});
+ const response=await routeApiRequest(authorized("/v1/audit/retention/preview?since=100&before=200"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{
+  previewOnly:true,window:{since:100,before:200},eligibleCount:0,oldestEventAt:null,newestEventAt:null,
+ });
+ assert.ok(db.calls.some(x=>x.sql.includes("COUNT(*) AS eligible_count") && x.sql.includes("WHERE tenant_id=?")));
 });
 
 test("tenant-wide rate limit rejects authenticated API requests at the configured ceiling", async () => {
