@@ -44,7 +44,7 @@ export async function handleAuditRetentionPreviewRequest(request, db, identity, 
   }
   const integer = (key) => {
     const raw = url.searchParams.get(key);
-    if (raw === null || !/^\\d+$/.test(raw)) throw new TypeError(key + " must be an integer");
+    if (raw === null || !/^\d+$/.test(raw)) throw new TypeError(key + " must be an integer");
     const value = Number(raw);
     if (!Number.isSafeInteger(value)) throw new TypeError(key + " must be a safe integer");
     return value;
