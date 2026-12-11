@@ -57,7 +57,7 @@ test("listing is tenant-filtered and cursor bounded", async () => {
   const result = await listAgents(db, "tenant-1", { limit: 2 });
   assert.equal(result.items.length, 2);
   assert.equal(result.nextCursor, "agent-2");
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND id>\?/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR protocol=\?\) AND id>\?/);
   assert.equal(db.calls[0].args[0], "tenant-1");
 });
 
@@ -129,7 +129,7 @@ test("Agent inventory filters by lifecycle status within the tenant", async () =
   const db = mockDb({ rows: [{ ...dbRow, status: "disabled" }] });
   const result = await listAgents(db, "tenant-1", { status: "disabled", limit: 5 });
   assert.equal(result.items[0].status, "disabled");
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND id>\?/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR protocol=\?\) AND id>\?/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "disabled", "disabled", "", "", "", 6]);
   await assert.rejects(() => listAgents(db, "tenant-1", { status: "unknown" }), /status is invalid/);
 });
