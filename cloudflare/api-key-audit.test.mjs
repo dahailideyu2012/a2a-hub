@@ -71,3 +71,12 @@ test("audit HTTP route checks scope before DB and rejects unknown parameters", a
   }
   assert.equal(store.calls.length, 0);
 });
+
+
+test("audit append refuses writes for inactive tenants in the INSERT statement", async () => {
+  const store = db();
+  await appendAuditEvent(store, { tenantId: "tenant-1", action: "agent.disabled", resourceType: "agent",
+    resourceId: "agent-1", outcome: "success", metadata: {} }, 123);
+  assert.match(store.calls[0].sql, /FROM tenants WHERE id=\? AND status='active'/);
+  assert.equal(store.calls[0].args.at(-1), "tenant-1");
+});
