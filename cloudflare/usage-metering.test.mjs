@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getDailyUsage, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [] } = {}) {
   const calls = [];
@@ -133,4 +133,42 @@ test("usage summary and atomic reservations use the active plan catalog allowanc
   }, 1764547200);
   const insert = reservationDb.calls.find((call) => call.sql.startsWith("INSERT INTO usage_events"));
   assert.equal(insert.args.at(-1), 7);
+});
+
+test("daily usage groups by UTC day and event type within a tenant-bound time window",async()=>{
+ const db=fakeDb({events:[
+  {day:"2026-12-01",event_type:"task.submitted",event_count:2,used_units:3},
+  {day:"2026-12-02",event_type:"message.accepted",event_count:4,used_units:8},
+ ]});
+ const out=await getDailyUsage(db,"tenant-1",{since:1764547200,until:1764720000,eventType:"task.submitted"});
+ assert.deepEqual(out.groups,[
+  {day:"2026-12-01",eventType:"task.submitted",eventCount:2,usedUnits:3},
+  {day:"2026-12-02",eventType:"message.accepted",eventCount:4,usedUnits:8},
+ ]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND occurred_at>=\\? AND occurred_at<\\?/);
+ assert.match(db.calls[0].sql,/GROUP BY date\\(occurred_at,'unixepoch'\\),event_type ORDER BY day ASC,event_type ASC LIMIT 2000/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",1764547200,1764720000,"task.submitted","task.submitted"]);
+});
+test("daily usage requires a complete bounded range and validates event type before DB",async()=>{
+ const db=fakeDb();
+ await assert.rejects(()=>getDailyUsage(db,"tenant-1",{since:1}),/required/);
+ await assert.rejects(()=>getDailyUsage(db,"tenant-1",{since:10,until:10}),/time range/);
+ await assert.rejects(()=>getDailyUsage(db,"tenant-1",{since:1,until:40000000}),/366 days/);
+ await assert.rejects(()=>getDailyUsage(db,"tenant-1",{since:1,until:2,eventType:"unknown"}),/unsupported/);
+ assert.equal(db.calls.length,0);
+});
+test("daily usage route validates scope, duplicates, empty and unknown parameters before DB",async()=>{
+ const db=fakeDb();
+ const denied=await handleUsageRequest(new Request("https://hub/v1/usage/daily?since=1&until=2"),db,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ const identity={tenantId:"tenant-1",scopes:["usage:read"]};
+ for(const query of ["?since=1","?since=1&until=2&since=3","?since=&until=2","?since=1&until=2&other=3","?since=x&until=2"]){
+  const response=await handleUsageRequest(new Request("https://hub/v1/usage/daily"+query),db,identity);
+  assert.equal(response.status,400,query);
+ }
+ assert.equal(db.calls.length,0);
+ const ok=await handleUsageRequest(new Request("https://hub/v1/usage/daily?since=100&until=200"),db,identity);
+ assert.equal(ok.status,200);
+ assert.deepEqual((await ok.json()).period,{since:100,until:200});
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200,"",""]);
 });

@@ -120,13 +120,40 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   return { items, nextCursor: found.length > limit ? items.at(-1).id : null, period: { since, until } };
 }
 
+export async function getDailyUsage(db,tenantId,{since,until,eventType=""}={}) {
+  validId(tenantId,"tenantId");
+  if(since===undefined||until===undefined)throw new TypeError("since and until are required");
+  if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<0||until<=since)throw new RangeError("daily usage time range is invalid");
+  if(until-since>366*24*60*60)throw new RangeError("daily usage range cannot exceed 366 days");
+  if(eventType&&!EVENT_TYPES.has(eventType))throw new TypeError("eventType is unsupported");
+  const result=await db.prepare("SELECT date(occurred_at,'unixepoch') AS day,event_type,COUNT(*) AS event_count,COALESCE(SUM(units),0) AS used_units FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) GROUP BY date(occurred_at,'unixepoch'),event_type ORDER BY day ASC,event_type ASC LIMIT 2000")
+    .bind(tenantId,since,until,eventType,eventType).all();
+  return {period:{since,until},groups:(result.results||[]).map(row=>({day:row.day,eventType:row.event_type,eventCount:Number(row.event_count||0),usedUnits:Number(row.used_units||0)}))};
+}
+
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
-  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events")) {
+  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events" && url.pathname !== "/v1/usage/daily")) {
     return json({ error: "not_found" }, 404);
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
+  if(url.pathname==="/v1/usage/daily") {
+    const allowed=new Set(["since","until","eventType"]);
+    const keys=[...url.searchParams.keys()];
+    if(keys.some(key=>!allowed.has(key))||keys.some(key=>url.searchParams.getAll(key).length!==1))return json({error:"invalid_usage_parameter"},400);
+    if([...url.searchParams.values()].some(value=>value===""))return json({error:"invalid_usage_parameter"},400);
+    const parseInteger=(name)=>{
+      const raw=url.searchParams.get(name);
+      if(raw===null)return undefined;
+      if(!/^\\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+      const value=Number(raw);
+      if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
+      return value;
+    };
+    try{return json(await getDailyUsage(db,identity.tenantId,{since:parseInteger("since"),until:parseInteger("until"),eventType:url.searchParams.get("eventType")||""}));}
+    catch(error){if(error instanceof TypeError||error instanceof RangeError)return json({error:"invalid_request",detail:error.message},400);return json({error:"usage_unavailable"},503);}
+  }
   if (url.pathname === "/v1/usage/events") {
     const allowed = new Set(["since", "until", "limit", "after", "eventType"]);
     if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) return json({ error: "invalid_usage_parameter" }, 400);
