@@ -34,7 +34,7 @@ test("audit history is tenant-scoped, bounded and cursor-paginated", async () =>
   const result = await listAuditEvents(store, "tenant-1", { since: 1, until: 200, limit: 1 });
   assert.equal(result.items[0].action, "api_key.revoked");
   assert.match(store.calls[0].sql, /WHERE tenant_id=\?/);
-  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "", "", "", "", "", "", "", "", "", 2]);
+  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "", "", "", "", "", "", "", "", "", "", "", 2]);
   await assert.rejects(() => listAuditEvents(store, "tenant-1", { since: 0, until: 40000000 }), /366 days/);
 });
 
@@ -51,7 +51,7 @@ test("audit history filters by action, resource type, outcome and actor within t
   assert.match(store.calls[0].sql, /outcome=\?/);
   assert.match(store.calls[0].sql, /actor_key_id=\?/);
   assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "", "api_key.revoked", "api_key.revoked",
-    "api_key", "api_key", "success", "success", "key-1", "key-1", 6]);
+    "api_key", "api_key", "success", "success", "key-1", "key-1", "", "", 6]);
   await assert.rejects(() => listAuditEvents(store, "tenant-1", { since: 1, until: 200, outcome: "unknown" }), /outcome is invalid/);
   await assert.rejects(() => listAuditEvents(store, "tenant-1", { since: 1, until: 200, actorKeyId: "bad id" }), /actorKeyId is invalid/);
 });
@@ -64,10 +64,25 @@ test("audit HTTP route checks scope before DB and rejects unknown parameters", a
   const invalid = await handleAuditRequest(new Request("https://hub/v1/audit/events?tenantId=tenant-2"), store,
     { tenantId: "tenant-1", scopes: ["audit:read"] });
   assert.equal(invalid.status, 400);
-  for (const query of ["?outcome=", "?action=x&action=y", "?resourceType=api_key&resourceType=agent", "?actorKeyId="]) {
+  for (const query of ["?outcome=", "?action=x&action=y", "?resourceType=api_key&resourceType=agent", "?actorKeyId=", "?resourceId="]) {
     const response = await handleAuditRequest(new Request("https://hub/v1/audit/events" + query), store,
       { tenantId: "tenant-1", scopes: ["audit:read"] });
     assert.equal(response.status, 400, query);
   }
   assert.equal(store.calls.length, 0);
+});
+
+
+test("audit history filters by resourceId within the authenticated tenant", async () => {
+  const store = db([{ id: "evt-1", actor_key_id: "key-1", action: "api_key.revoked",
+    resource_type: "api_key", resource_id: "key-2", outcome: "success",
+    metadata_json: "{}", occurred_at: 123 }]);
+  const result = await listAuditEvents(store, "tenant-1", { since: 1, until: 200, resourceId: "key-2" });
+  assert.equal(result.items[0].resourceId, "key-2");
+  assert.ok(store.calls[0].sql.includes("tenant_id=?"));
+  assert.ok(store.calls[0].sql.includes("(?='' OR resource_id=?)"));
+  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "", "", "", "", "", "", "", "", "", "key-2", "key-2", 51]);
+  const invalid = db();
+  await assert.rejects(() => listAuditEvents(invalid, "tenant-1", { since: 1, until: 200, resourceId: "bad id" }), /resourceId is invalid/);
+  assert.equal(invalid.calls.length, 0);
 });
