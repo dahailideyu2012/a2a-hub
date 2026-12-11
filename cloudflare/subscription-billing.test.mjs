@@ -146,7 +146,7 @@ test("billing event history cursor is carried into the next filtered page",async
  await listBillingProviderEvents(db,"tenant-1",{limit:2,after:first.nextCursor,status:"applied",type:"invoice.paid"});
  const calls=db.calls.filter(c=>c.kind==="all");
  assert.deepEqual(calls[1].args,["tenant-1","applied","applied","","","invoice.paid","invoice.paid",3,3,"evt-002",3]);
- assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR event_type=?)"));
+ assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR provider=?) AND (?='' OR event_type=?)"));
  assert.ok(calls[1].sql.includes("received_at>? OR (received_at=? AND id>?)"));
  assert.ok(calls[1].sql.includes("ORDER BY received_at ASC,id ASC"));
 });
@@ -364,7 +364,7 @@ test("billing event cursor is tenant-, status- and event-type-bound before page 
  assert.equal(db.calls.length,1);
  assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id=?"));
  assert.ok(db.calls[0].sql.includes("event_type=?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","evt-foreign","applied","applied","invoice.paid","invoice.paid"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","evt-foreign","applied","applied","","","invoice.paid","invoice.paid"]);
 });
 
 
