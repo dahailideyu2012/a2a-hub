@@ -111,7 +111,7 @@ test("API key listing returns safe tenant-scoped metadata only", async () => {
  assert.doesNotMatch(calls[0].sql,/key_hash/);
  assert.match(calls[0].sql,/WHERE tenant_id=\?/);
  assert.match(calls[0].sql,/ORDER BY created_at DESC,id DESC LIMIT \?/);
- assert.deepEqual(calls[0].args,["tenant-1",51]);
+ assert.deepEqual(calls[0].args,["tenant-1","","",51]);
 });
 
 test("API key listing uses a tenant-bound stable cursor and limit-plus-one lookahead", async () => {
@@ -132,7 +132,7 @@ test("API key listing uses a tenant-bound stable cursor and limit-plus-one looka
  assert.deepEqual(calls[0].args,["tenant-1","cursor-0"]);
  assert.match(calls[1].sql,/created_at<\? OR \(created_at=\? AND id<\?\)/);
  assert.match(calls[1].sql,/WHERE tenant_id=\?/);
- assert.deepEqual(calls[1].args,["tenant-1",40,40,"cursor-0",3]);
+ assert.deepEqual(calls[1].args,["tenant-1","","",40,40,"cursor-0",3]);
  assert.doesNotMatch(calls[1].sql,/key_hash/);
 });
 
