@@ -119,3 +119,35 @@ test("HTTP task submission returns 429 when the tenant monthly allowance is exha
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
 });
+
+
+test("task cursor is bound to tenant, context and status with stable chronological seek", async () => {
+ const next={...row,id:"task-2",created_at:9};
+ const db=dbMock({task:row,rows:[next]});
+ const out=await listTasks(db,"tenant-1",{contextId:"ctx-1",status:"submitted",limit:1,after:"task-1"});
+ assert.equal(out.items[0].id,"task-2");
+ assert.equal(db.calls.length,2);
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id=?"));
+ assert.ok(db.calls[0].sql.includes("context_id=?"));
+ assert.ok(db.calls[0].sql.includes("status=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","task-1","ctx-1","ctx-1","submitted","submitted"]);
+ assert.ok(db.calls[1].sql.includes("created_at<? OR (created_at=? AND id<?)"));
+ assert.ok(db.calls[1].sql.includes("ORDER BY created_at DESC,id DESC"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","ctx-1","ctx-1","submitted","submitted",10,10,"task-1",2]);
+});
+
+test("task cursor outside the tenant or active filters is rejected before page query", async () => {
+ const db=dbMock({task:null});
+ await assert.rejects(()=>listTasks(db,"tenant-1",{after:"task-foreign",contextId:"ctx-1",status:"submitted"}),/cursor is invalid/);
+ assert.equal(db.calls.length,1);
+ assert.deepEqual(db.calls[0].args,["tenant-1","task-foreign","ctx-1","ctx-1","submitted","submitted"]);
+});
+
+test("task list HTTP route rejects duplicate, empty and unknown query parameters before DB", async () => {
+ const db=dbMock();
+ for(const query of ["?limit=1&limit=2","?after=","?contextId=","?status=submitted&status=failed","?unknown=1"]){
+  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"+query),db,identity);
+  assert.equal(response.status,400,query);
+ }
+ assert.equal(db.calls.length,0);
+});
