@@ -108,9 +108,21 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("after cursor is invalid");
   if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
   if (agentId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(agentId)) throw new TypeError("agentId is invalid");
-  const rows = await db.prepare(
-    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) ORDER BY id LIMIT ?"
-  ).bind(tenantId, since, until, after, eventType, eventType, agentId, agentId, limit + 1).all();
+  const filters = [eventType, eventType, agentId, agentId];
+  let cursor = null;
+  if (after) {
+    cursor = await db.prepare(
+      "SELECT id,occurred_at FROM usage_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) LIMIT 1"
+    ).bind(tenantId, after, since, until, ...filters).first();
+    if (!cursor) throw new TypeError("after cursor is invalid for the current tenant, time range or filters");
+  }
+  const pageSql = cursor
+    ? "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) AND (occurred_at>? OR (occurred_at=? AND id>?)) ORDER BY occurred_at ASC,id ASC LIMIT ?"
+    : "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) ORDER BY occurred_at ASC,id ASC LIMIT ?";
+  const pageArgs = [tenantId, since, until, ...filters];
+  if (cursor) pageArgs.push(cursor.occurred_at, cursor.occurred_at, cursor.id);
+  pageArgs.push(limit + 1);
+  const rows = await db.prepare(pageSql).bind(...pageArgs).all();
   const found = rows.results || [];
   const items = found.slice(0, limit).map((row) => ({
     id: row.id,
