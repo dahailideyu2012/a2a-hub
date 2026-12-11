@@ -199,3 +199,31 @@ test("API key listing and revocation enforce their scopes before database access
  assert.equal(revoke.status,403);
  assert.equal(db.calls.length,0);
 });
+
+
+test("API key listing filters by status and binds the status to cursor lookup and page query", async () => {
+ const calls=[];
+ const rows=[{id:"k-active",label:"Active",key_prefix:"p",scopes_json:"[]",status:"active",created_at:10}];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({sql,args});return {id:"cursor-1",created_at:20};},
+  async all(){calls.push({sql,args});return {results:rows};},
+ };}};}};
+ const result=await listApiKeys(db,"tenant-1",{limit:5,after:"cursor-1",status:"active"});
+ assert.equal(result.items[0].status,"active");
+ assert.match(calls[0].sql,/tenant_id=\? AND id=\? AND \(\?='' OR status=\?\)/);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-1","active","active"]);
+ assert.match(calls[1].sql,/tenant_id=\? AND \(\?='' OR status=\?\) AND \(created_at</);
+ assert.deepEqual(calls[1].args,["tenant-1","active","active",20,20,"cursor-1",6]);
+ await assert.rejects(()=>listApiKeys(db,"tenant-1",{status:"expired"}),/status is invalid/);
+});
+
+test("API key HTTP listing accepts only supported status filters", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:[]};}};}};}};
+ const ok=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?status=revoked"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(ok.status,200);
+ assert.ok(calls[0].sql.includes("status"));
+ const bad=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?status=expired"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(bad.status,400);
+ assert.equal(calls.length,1);
+});
