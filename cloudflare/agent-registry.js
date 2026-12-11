@@ -114,6 +114,27 @@ export async function disableAgent(db, tenantId, agentId, now = Math.floor(Date.
   return Number(result.meta?.changes || 0) === 1;
 }
 
+export async function getAgentHealthSummary(db, tenantId, { staleAfter = 300 } = {}, now = Math.floor(Date.now() / 1000)) {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  if (!Number.isInteger(staleAfter) || staleAfter < 60 || staleAfter > 604800) {
+    throw new RangeError("staleAfter must be between 60 and 604800 seconds");
+  }
+  const staleBefore = Math.max(0, now - staleAfter);
+  const row = await db.prepare(
+    "SELECT COUNT(*) AS total_count,COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),0) AS pending_count,COALESCE(SUM(CASE WHEN status='active' THEN 1 ELSE 0 END),0) AS active_count,COALESCE(SUM(CASE WHEN status='unavailable' THEN 1 ELSE 0 END),0) AS unavailable_count,COALESCE(SUM(CASE WHEN status='disabled' THEN 1 ELSE 0 END),0) AS disabled_count,COALESCE(SUM(CASE WHEN status='active' AND updated_at<? THEN 1 ELSE 0 END),0) AS stale_active_count FROM agents WHERE tenant_id=?"
+  ).bind(staleBefore, tenantId).first();
+  return {
+    total: Number(row?.total_count || 0),
+    pending: Number(row?.pending_count || 0),
+    active: Number(row?.active_count || 0),
+    unavailable: Number(row?.unavailable_count || 0),
+    disabled: Number(row?.disabled_count || 0),
+    staleActive: Number(row?.stale_active_count || 0),
+    staleAfter,
+  };
+}
+
 export async function handleAgentRequest(request, db, identity) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, "");
@@ -122,6 +143,19 @@ export async function handleAgentRequest(request, db, identity) {
   if (!tenantId) return json({ error: "unauthorized" }, 401);
   const has = (scope) => scopes.includes("*") || scopes.includes(scope);
   try {
+    if (path === "/v1/agents/health" && request.method === "GET") {
+      if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
+      const keys = [...url.searchParams.keys()];
+      if (keys.some((key) => key !== "staleAfter") || url.searchParams.getAll("staleAfter").length > 1 ||
+          [...url.searchParams.entries()].some(([, value]) => value === "")) {
+        return json({ error: "invalid_agent_parameter" }, 400);
+      }
+      const raw = url.searchParams.get("staleAfter");
+      if (raw !== null && !/^\d+$/.test(raw)) return json({ error: "invalid_stale_after" }, 400);
+      const staleAfter = raw === null ? 300 : Number(raw);
+      if (!Number.isSafeInteger(staleAfter)) return json({ error: "invalid_stale_after" }, 400);
+      return json(await getAgentHealthSummary(db, tenantId, { staleAfter }));
+    }
     if (path === "/v1/agents/discover" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
       const capability = url.searchParams.get("capability") || "";
