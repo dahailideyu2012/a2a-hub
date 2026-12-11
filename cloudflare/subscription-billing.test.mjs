@@ -101,8 +101,8 @@ test("billing provider event history is tenant scoped, sanitized and cursor boun
  assert.equal(out.items[0].type,"invoice.paid");
  assert.equal(Object.hasOwn(out.items[0],"payloadDigest"),false);
  assert.equal(Object.hasOwn(out.items[0],"rawPayload"),false);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id>\? AND status=\? AND event_type=\?/);
- assert.deepEqual(db.calls[0].args,["tenant-1","","applied","invoice.paid",3]);
+ assert.ok(db.calls[0].sql.includes("ORDER BY received_at ASC,id ASC"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","applied","applied","invoice.paid","invoice.paid",3]);
 });
 test("billing event history rejects invalid filters and enforces billing read scope before DB",async()=>{
  const db=dbMock();
@@ -126,6 +126,7 @@ test("billing event history rejects duplicate and empty query parameters before 
   "?status=applied&status=rejected",
   "?type=",
   "?after=x&after=y",
+  "?after=",
   "?unknown=1",
  ]) {
   const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/events"+query),db,identity);
@@ -135,7 +136,7 @@ test("billing event history rejects duplicate and empty query parameters before 
 });
 
 test("billing event history cursor is carried into the next filtered page",async()=>{
- const db=dbMock({allRows:[
+ const db=dbMock({firstRows:[{id:"evt-002",received_at:3}],allRows:[
   {id:"evt-001",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:1,processed_at:2,rejection_code:null},
   {id:"evt-002",provider:"stripe",provider_event_id:"evt_2",event_type:"invoice.paid",status:"applied",received_at:3,processed_at:4,rejection_code:null},
   {id:"evt-003",provider:"stripe",provider_event_id:"evt_3",event_type:"invoice.paid",status:"applied",received_at:5,processed_at:6,rejection_code:null},
@@ -144,8 +145,10 @@ test("billing event history cursor is carried into the next filtered page",async
  assert.equal(first.nextCursor,"evt-002");
  await listBillingProviderEvents(db,"tenant-1",{limit:2,after:first.nextCursor,status:"applied",type:"invoice.paid"});
  const calls=db.calls.filter(c=>c.kind==="all");
- assert.deepEqual(calls[1].args,["tenant-1","evt-002","applied","invoice.paid",3]);
- assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND id>? AND status=? AND event_type=?"));
+ assert.deepEqual(calls[1].args,["tenant-1","applied","applied","invoice.paid","invoice.paid",3,3,"evt-002",3]);
+ assert.ok(calls[1].sql.includes("WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR event_type=?)"));
+ assert.ok(calls[1].sql.includes("received_at>? OR (received_at=? AND id>?)"));
+ assert.ok(calls[1].sql.includes("ORDER BY received_at ASC,id ASC"));
 });
 
 
@@ -352,4 +355,14 @@ test("invoice summary route enforces billing:read before DB and rejects query pa
  const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),okDb,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(ok.status,200);
  assert.deepEqual(await ok.json(),{groups:[]});
+});
+
+
+test("billing event cursor is tenant-, status- and event-type-bound before page access",async()=>{
+ const db=dbMock({firstRows:[null]});
+ await assert.rejects(()=>listBillingProviderEvents(db,"tenant-1",{after:"evt-foreign",status:"applied",type:"invoice.paid"}),/cursor is invalid/);
+ assert.equal(db.calls.length,1);
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id=?"));
+ assert.ok(db.calls[0].sql.includes("event_type=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","evt-foreign","applied","applied","invoice.paid","invoice.paid"]);
 });

@@ -184,23 +184,30 @@ export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",s
   valid(tenantId,"tenantId");
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
   if(after&&!ID.test(after))throw new TypeError("cursor is invalid");
-  if(status&&!["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
-  if(type&&!ID.test(type))throw new TypeError("type is invalid");
-  const clauses=["tenant_id=?","id>?"];
-  const args=[tenantId,after];
-  if(status){clauses.push("status=?");args.push(status);}
-  if(type){clauses.push("event_type=?");args.push(type);}
+  if(status&& !["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
+  if(type&&(type.length>128||type.split(".").length<2||type.split(".").length>4||type.split(".").some(part=>! /^[a-z][a-z0-9_]*$/.test(part))))throw new TypeError("type is invalid");
+  const filters=[status,status,type,type];
+  let cursor=null;
+  if(after){
+    cursor=await db.prepare(
+      "SELECT id,received_at FROM billing_provider_events WHERE tenant_id=? AND id=? AND (?='' OR status=?) AND (?='' OR event_type=?) LIMIT 1"
+    ).bind(tenantId,after,...filters).first();
+    if(!cursor)throw new TypeError("cursor is invalid for the current billing event filters");
+  }
+  const pageSql=cursor
+    ? "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR event_type=?) AND (received_at>? OR (received_at=? AND id>?)) ORDER BY received_at ASC,id ASC LIMIT ?"
+    : "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR event_type=?) ORDER BY received_at ASC,id ASC LIMIT ?";
+  const args=[tenantId,...filters];
+  if(cursor)args.push(cursor.received_at,cursor.received_at,cursor.id);
   args.push(limit+1);
-  const result=await db.prepare("SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE "+clauses.join(" AND ")+" ORDER BY id ASC LIMIT ?").bind(...args).all();
+  const result=await db.prepare(pageSql).bind(...args).all();
   const rows=result.results||[];
-  return {
-    items:rows.slice(0,limit).map(row=>({
-      id:row.id,provider:row.provider,providerEventId:row.provider_event_id,
-      type:row.event_type,status:row.status,receivedAt:row.received_at,
-      processedAt:row.processed_at,rejectionCode:row.rejection_code,
-    })),
-    nextCursor:rows.length>limit?rows[limit-1].id:null,
-  };
+  const items=rows.slice(0,limit).map(row=>({
+    id:row.id,provider:row.provider,providerEventId:row.provider_event_id,
+    type:row.event_type,status:row.status,receivedAt:row.received_at,
+    processedAt:row.processed_at,rejectionCode:row.rejection_code,
+  }));
+  return {items,nextCursor:rows.length>limit?items.at(-1).id:null};
 }
 
 export async function handleBillingReadRequest(request,db,identity){
@@ -213,7 +220,7 @@ export async function handleBillingReadRequest(request,db,identity){
       const allowed=new Set(["limit","after","status","type"]);
       const keys=[...url.searchParams.keys()];
       if(keys.some(k=>!allowed.has(k))||keys.some(k=>url.searchParams.getAll(k).length!==1))return json({error:"invalid_billing_parameter"},400);
-      if(["status","type"].some(k=>url.searchParams.has(k)&&url.searchParams.get(k)===""))return json({error:"invalid_billing_parameter"},400);
+      if(["after","status","type"].some(k=>url.searchParams.has(k)&&url.searchParams.get(k)===""))return json({error:"invalid_billing_parameter"},400);
       const raw=url.searchParams.get("limit");
       if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
       return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));
