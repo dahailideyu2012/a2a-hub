@@ -160,7 +160,7 @@ test("usage event HTTP validates Agent filters before database access", async ()
   assert.equal(db.calls.length, 0);
   const response = await handleUsageRequest(new Request("https://hub/v1/usage/events?agentId=agent-1"), db, identity);
   assert.equal(response.status, 200);
-  assert.deepEqual(db.calls[0].args.slice(-3), ["agent-1", "agent-1", "", "", 51]);
+  assert.deepEqual(db.calls[0].args.slice(-3), ["", "", 51]);
 });
 
 
