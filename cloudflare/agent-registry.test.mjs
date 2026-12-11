@@ -74,7 +74,10 @@ test("heartbeat and disable operations include tenant predicate", async () => {
   assert.equal(await heartbeatAgent(db, "tenant-1", "agent-1", 10), true);
   assert.equal(await disableAgent(db, "tenant-1", "agent-1", 11), true);
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
+  assert.match(db.calls[0].sql, /EXISTS \(SELECT 1 FROM tenants WHERE id=agents\.tenant_id AND status='active'\)/);
+  assert.match(db.calls[1].sql, /EXISTS \(SELECT 1 FROM tenants WHERE id=agents\.tenant_id AND status='active'\)/);
   assert.equal(db.calls[0].args[1], "tenant-1");
+  assert.equal(db.calls[1].args[1], "tenant-1");
 });
 
 test("HTTP handler enforces scopes before registration", async () => {

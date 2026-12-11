@@ -99,14 +99,14 @@ export async function discoverAgents(db, tenantId, capability, options = {}) {
 
 export async function heartbeatAgent(db, tenantId, agentId, now = Math.floor(Date.now() / 1000)) {
   const result = await db.prepare(
-    "UPDATE agents SET status='active', updated_at=? WHERE tenant_id=? AND id=? AND status IN ('pending','active','unavailable')"
+    "UPDATE agents SET status='active', updated_at=? WHERE tenant_id=? AND id=? AND status IN ('pending','active','unavailable') AND EXISTS (SELECT 1 FROM tenants WHERE id=agents.tenant_id AND status='active')"
   ).bind(now, tenantId, agentId).run();
   return Number(result.meta?.changes || 0) === 1;
 }
 
 export async function disableAgent(db, tenantId, agentId, now = Math.floor(Date.now() / 1000)) {
   const result = await db.prepare(
-    "UPDATE agents SET status='disabled', updated_at=? WHERE tenant_id=? AND id=? AND status!='disabled'"
+    "UPDATE agents SET status='disabled', updated_at=? WHERE tenant_id=? AND id=? AND status!='disabled' AND EXISTS (SELECT 1 FROM tenants WHERE id=agents.tenant_id AND status='active')"
   ).bind(now, tenantId, agentId).run();
   return Number(result.meta?.changes || 0) === 1;
 }
