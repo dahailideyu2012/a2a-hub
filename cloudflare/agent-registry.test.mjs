@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerAgent, listAgents, discoverAgents, heartbeatAgent, disableAgent, handleAgentRequest } from "./agent-registry.js";
+import { registerAgent, listAgents, discoverAgents, heartbeatAgent, disableAgent, getAgentHealthSummary, handleAgentRequest } from "./agent-registry.js";
 
 function mockDb({ row = null, rows = [], changes = 1 } = {}) {
   const calls = [];
@@ -145,4 +145,53 @@ test("Agent inventory HTTP rejects unknown, duplicate and empty filters before D
   const response = await handleAgentRequest(new Request("https://hub/v1/agents?status=active"), db, identity);
   assert.equal(response.status, 200);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "", 51]);
+});
+
+
+test("Agent health summary is tenant-scoped and reports bounded stale-active counts without writes", async () => {
+  const calls = [];
+  const db = { prepare(sql) { return { bind(...args) { return { async first() {
+    calls.push({ sql, args });
+    return { total_count: 5, pending_count: 1, active_count: 2, unavailable_count: 1, disabled_count: 1, stale_active_count: 1 };
+  } }; } }; } };
+  const result = await getAgentHealthSummary(db, "tenant-1", { staleAfter: 300 }, 1000);
+  assert.deepEqual(result, { total: 5, pending: 1, active: 2, unavailable: 1, disabled: 1, staleActive: 1, staleAfter: 300 });
+  assert.ok(calls[0].sql.includes("updated_at<?"));
+  assert.ok(calls[0].sql.includes("FROM agents WHERE tenant_id=?"));
+  assert.deepEqual(calls[0].args, [700, "tenant-1"]);
+});
+
+test("Agent health summary rejects invalid freshness windows before database access", async () => {
+  const calls = [];
+  const db = { prepare() { return { bind() { return { async first() { calls.push("first"); return null; } }; } }; } };
+  for (const staleAfter of [0, 59, 604801, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(() => getAgentHealthSummary(db, "tenant-1", { staleAfter }, 1000));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("Agent health HTTP route enforces read scope and strict query validation before DB", async () => {
+  const calls = [];
+  const db = { prepare(sql) { return { bind(...args) { return { async first() {
+    calls.push({ sql, args });
+    return { total_count: 0, pending_count: 0, active_count: 0, unavailable_count: 0, disabled_count: 0, stale_active_count: 0 };
+  } }; } }; } };
+  const denied = await handleAgentRequest(new Request("https://hub/v1/agents/health"), db, {
+    tenantId: "tenant-1", scopes: [],
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(calls.length, 0);
+  for (const query of ["?staleAfter=", "?staleAfter=abc", "?staleAfter=60&staleAfter=120", "?unknown=1", "?staleAfter=59"]) {
+    const invalid = await handleAgentRequest(new Request("https://hub/v1/agents/health" + query), db, {
+      tenantId: "tenant-1", scopes: ["agents:read"],
+    });
+    assert.equal(invalid.status, 400, query);
+  }
+  assert.equal(calls.length, 0);
+  const ok = await handleAgentRequest(new Request("https://hub/v1/agents/health?staleAfter=600"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { total: 0, pending: 0, active: 0, unavailable: 0, disabled: 0, staleActive: 0, staleAfter: 600 });
+  assert.deepEqual(calls[0].args, [Math.floor(Date.now() / 1000) - 600, "tenant-1"]);
 });
