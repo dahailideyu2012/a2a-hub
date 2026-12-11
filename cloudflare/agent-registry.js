@@ -75,14 +75,15 @@ export async function getAgent(db, tenantId, agentId) {
   return row ? presentAgent(row) : null;
 }
 
-export async function listAgents(db, tenantId, { limit = 50, after = "", status = "" } = {}) {
+export async function listAgents(db, tenantId, { limit = 50, after = "", status = "", protocol = "" } = {}) {
   if (typeof tenantId !== "string" || !ID_RE.test(tenantId)) throw new TypeError("tenantId is invalid");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !["pending", "active", "unavailable", "disabled"].includes(status)) throw new TypeError("status is invalid");
+  if (protocol && (typeof protocol !== "string" || !/^[a-z][a-z0-9+.-]{1,31}$/i.test(protocol))) throw new TypeError("protocol is invalid");
   if (after && !ID_RE.test(after)) throw new TypeError("cursor is invalid");
   const rows = await db.prepare(
-    "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND (?='' OR status=?) AND id>? ORDER BY id LIMIT ?"
-  ).bind(tenantId, status, status, after, limit + 1).all();
+    "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR protocol=?) AND id>? ORDER BY id LIMIT ?"
+  ).bind(tenantId, status, status, protocol, protocol, after, limit + 1).all();
   const items = (rows.results || []).slice(0, limit).map(presentAgent);
   return { items, nextCursor: (rows.results || []).length > limit ? items.at(-1).id : null };
 }
@@ -130,14 +131,14 @@ export async function handleAgentRequest(request, db, identity) {
     }
     if (path === "/v1/agents" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after", "status"]);
+      const allowed = new Set(["limit", "after", "status", "protocol"]);
       const keys = [...url.searchParams.keys()];
       if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
           [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_agent_parameter" }, 400);
       const limitRaw = url.searchParams.get("limit") || "50";
       if (!/^\d+$/.test(limitRaw)) return json({ error: "invalid_limit" }, 400);
       const result = await listAgents(db, tenantId, {
-        limit: Number(limitRaw), after: url.searchParams.get("after") || "", status: url.searchParams.get("status") || "",
+        limit: Number(limitRaw), after: url.searchParams.get("after") || "", status: url.searchParams.get("status") || "", protocol: url.searchParams.get("protocol") || "",
       });
       return json(result);
     }
