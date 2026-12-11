@@ -46,7 +46,7 @@ test("task listing always filters tenant and validates cursor bounds", async () 
  assert.equal(out.items.length,1);
  assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND \(\?='' OR context_id=\?\)/);
  assert.match(db.calls[0].sql,/ORDER BY created_at DESC,id DESC/);
- assert.deepEqual(db.calls[0].args,["tenant-1","ctx-1","ctx-1","","",11]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","ctx-1","ctx-1","","","","",11]);
  await assert.rejects(()=>listTasks(db,"tenant-1",{limit:101}),/between 1 and 100/);
 });
 test("cancel is tenant-scoped and atomically cancels only tasks with pending outbox", async () => {
@@ -131,17 +131,17 @@ test("task cursor is bound to tenant, context and status with stable chronologic
  assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND id=?"));
  assert.ok(db.calls[0].sql.includes("context_id=?"));
  assert.ok(db.calls[0].sql.includes("status=?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","task-1","ctx-1","ctx-1","submitted","submitted"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","task-1","ctx-1","ctx-1","submitted","submitted","",""]);
  assert.ok(db.calls[1].sql.includes("created_at<? OR (created_at=? AND id<?)"));
  assert.ok(db.calls[1].sql.includes("ORDER BY created_at DESC,id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","ctx-1","ctx-1","submitted","submitted",10,10,"task-1",2]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","ctx-1","ctx-1","submitted","submitted","","",10,10,"task-1",2]);
 });
 
 test("task cursor outside the tenant or active filters is rejected before page query", async () => {
  const db=dbMock({task:null});
  await assert.rejects(()=>listTasks(db,"tenant-1",{after:"task-foreign",contextId:"ctx-1",status:"submitted"}),/cursor is invalid/);
  assert.equal(db.calls.length,1);
- assert.deepEqual(db.calls[0].args,["tenant-1","task-foreign","ctx-1","ctx-1","submitted","submitted"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","task-foreign","ctx-1","ctx-1","submitted","submitted","",""]);
 });
 
 test("task list HTTP route rejects duplicate, empty and unknown query parameters before DB", async () => {
@@ -151,4 +151,34 @@ test("task list HTTP route rejects duplicate, empty and unknown query parameters
   assert.equal(response.status,400,query);
  }
  assert.equal(db.calls.length,0);
+});
+
+
+test("task listing filters by initiator Agent and binds it to cursor and page SQL", async () => {
+ const db=dbMock({task:row,rows:[row]});
+ const out=await listTasks(db,"tenant-1",{initiatorAgentId:"agent-1",contextId:"ctx-1",status:"submitted",after:"task-1",limit:5});
+ assert.equal(out.items[0].initiatorAgentId,"agent-1");
+ assert.ok(db.calls[0].sql.includes("initiator_agent_id=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","task-1","ctx-1","ctx-1","submitted","submitted","agent-1","agent-1"]);
+ assert.ok(db.calls[1].sql.includes("initiator_agent_id=?"));
+ assert.ok(db.calls[1].sql.includes("created_at<? OR (created_at=? AND id<?)"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","ctx-1","ctx-1","submitted","submitted","agent-1","agent-1",10,10,"task-1",6]);
+});
+
+test("task initiator Agent filter rejects malformed values before database access", async () => {
+ const db=dbMock();
+ await assert.rejects(()=>listTasks(db,"tenant-1",{initiatorAgentId:"bad id"}),/initiatorAgentId is invalid/);
+ assert.equal(db.calls.length,0);
+});
+
+test("task list HTTP rejects empty, duplicate and malformed initiatorAgentId before DB", async () => {
+ const db=dbMock();
+ for (const query of ["?initiatorAgentId=", "?initiatorAgentId=agent-1&initiatorAgentId=agent-2", "?initiatorAgentId=bad%20id", "?unknown=1"]) {
+  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"+query),db,identity);
+  assert.equal(response.status,400,query);
+ }
+ assert.equal(db.calls.length,0);
+ const ok=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?initiatorAgentId=agent-1"),db,identity);
+ assert.equal(ok.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","agent-1","agent-1",51]);
 });

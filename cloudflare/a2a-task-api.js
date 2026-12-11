@@ -86,23 +86,25 @@ export async function getTask(db, tenantId, id) {
   return row ? decodeTask(row) : null;
 }
 
-export async function listTasks(db, tenantId, { contextId, status, limit = 50, after = "" } = {}) {
+export async function listTasks(db, tenantId, { contextId, status, initiatorAgentId, limit = 50, after = "" } = {}) {
   const tenant = required(tenantId, "tenantId");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
   const context = contextId ? required(contextId, "contextId") : "";
+  const initiator = initiatorAgentId ? required(initiatorAgentId, "initiatorAgentId") : "";
+  if (initiator && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(initiator)) throw new TypeError("initiatorAgentId is invalid");
   if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("cursor is invalid");
-  const filters = [context, context, status || "", status || ""];
+  const filters = [context, context, status || "", status || "", initiator, initiator];
   let cursor = null;
   if (after) {
     cursor = await db.prepare(
-      "SELECT id,created_at FROM a2a_tasks WHERE tenant_id=? AND id=? AND (?='' OR context_id=?) AND (?='' OR status=?) LIMIT 1"
+      "SELECT id,created_at FROM a2a_tasks WHERE tenant_id=? AND id=? AND (?='' OR context_id=?) AND (?='' OR status=?) AND (?='' OR initiator_agent_id=?) LIMIT 1"
     ).bind(tenant, after, ...filters).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current task filters");
   }
   const pageSql = cursor
-    ? SELECT_TASK + " WHERE tenant_id=? AND (?='' OR context_id=?) AND (?='' OR status=?) AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?"
-    : SELECT_TASK + " WHERE tenant_id=? AND (?='' OR context_id=?) AND (?='' OR status=?) ORDER BY created_at DESC,id DESC LIMIT ?";
+    ? SELECT_TASK + " WHERE tenant_id=? AND (?='' OR context_id=?) AND (?='' OR status=?) AND (?='' OR initiator_agent_id=?) AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?"
+    : SELECT_TASK + " WHERE tenant_id=? AND (?='' OR context_id=?) AND (?='' OR status=?) AND (?='' OR initiator_agent_id=?) ORDER BY created_at DESC,id DESC LIMIT ?";
   const args = [tenant, ...filters];
   if (cursor) args.push(cursor.created_at, cursor.created_at, cursor.id);
   args.push(limit + 1);
@@ -136,7 +138,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     if (path === "/v1/a2a/tasks" && request.method === "GET") {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after", "contextId", "status"]);
+      const allowed = new Set(["limit", "after", "contextId", "status", "initiatorAgentId"]);
       const keys = [...url.searchParams.keys()];
       if (keys.some((key) => !allowed.has(key)) ||
           [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
@@ -150,6 +152,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
       return json(await listTasks(db, identity.tenantId, {
         contextId: url.searchParams.get("contextId") || undefined,
         status: url.searchParams.get("status") || undefined,
+        initiatorAgentId: url.searchParams.get("initiatorAgentId") || undefined,
         limit, after: url.searchParams.get("after") || "",
       }));
     }
