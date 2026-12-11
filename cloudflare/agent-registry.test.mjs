@@ -69,6 +69,38 @@ test("capability discovery returns active agents only", async () => {
   assert.deepEqual(db.calls[0].args.slice(0, 3), ["tenant-1", "code-review", "code-review"]);
 });
 
+
+test("Agent Discovery emits a versioned public card with allowlisted capability metadata", async () => {
+  const row = {
+    ...dbRow,
+    endpoint: "https://agent.example/a2a?access_token=must-not-leak#fragment",
+    capabilities_json: JSON.stringify({
+      messages: true, streaming: false, pushNotifications: "yes",
+      skills: ["code-review", "bad skill", "code-review", "../private"],
+      secret: "must-not-leak", tenantPrivate: { internal: true },
+    }),
+  };
+  const db = mockDb({ rows: [row] });
+  const result = await discoverAgents(db, "tenant-1", "code-review");
+  const card = result.items[0];
+  assert.equal(card.capabilitiesVersion, 1);
+  assert.deepEqual(card.capabilities, { messages: true, streaming: false, skills: ["code-review"] });
+  assert.equal(card.endpoint, "https://agent.example/a2a");
+  assert.equal(Object.hasOwn(card, "tenantId"), false);
+  assert.equal(JSON.stringify(card).includes("must-not-leak"), false);
+  assert.equal(JSON.stringify(card).includes("tenantPrivate"), false);
+});
+
+test("Agent Discovery omits legacy endpoints containing credentials or non-public hosts", async () => {
+  const rows = [
+    { ...dbRow, id: "agent-credentials", endpoint: "https://user:pass@agent.example/a2a" },
+    { ...dbRow, id: "agent-local", endpoint: "https://localhost/a2a" },
+  ];
+  const db = mockDb({ rows });
+  const result = await discoverAgents(db, "tenant-1", "code-review");
+  assert.deepEqual(result.items.map((item) => item.endpoint), [null, null]);
+});
+
 test("heartbeat and disable operations include tenant predicate", async () => {
   const db = mockDb({ changes: 1 });
   assert.equal(await heartbeatAgent(db, "tenant-1", "agent-1", 10), true);

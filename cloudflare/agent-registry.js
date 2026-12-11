@@ -68,6 +68,42 @@ function presentAgent(row) {
   };
 }
 
+function presentPublicAgent(row) {
+  const agent = presentAgent(row);
+  const source = agent.capabilities && typeof agent.capabilities === "object" && !Array.isArray(agent.capabilities)
+    ? agent.capabilities : {};
+  const capabilities = {};
+  for (const key of ["messages", "streaming", "pushNotifications"]) {
+    if (typeof source[key] === "boolean") capabilities[key] = source[key];
+  }
+  if (Array.isArray(source.skills)) {
+    const skills = [...new Set(source.skills.filter((value) =>
+      typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(value)))].slice(0, 100);
+    if (skills.length) capabilities.skills = skills;
+  }
+  let endpoint = null;
+  if (typeof agent.endpoint === "string") {
+    try {
+      const parsed = new URL(agent.endpoint);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password && !isNonPublicHostname(parsed.hostname)) {
+        endpoint = parsed.origin + parsed.pathname;
+      }
+    } catch { /* malformed legacy endpoints are omitted from public discovery */ }
+  }
+  return {
+    id: agent.id,
+    externalId: agent.externalId,
+    name: agent.name,
+    protocol: agent.protocol,
+    endpoint,
+    status: agent.status,
+    capabilitiesVersion: 1,
+    capabilities,
+    createdAt: agent.createdAt,
+    updatedAt: agent.updatedAt,
+  };
+}
+
 export async function getAgent(db, tenantId, agentId) {
   const row = await db.prepare(
     "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND id=? LIMIT 1"
@@ -93,7 +129,7 @@ export async function discoverAgents(db, tenantId, capability, options = {}) {
     "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND status='active' AND (EXISTS (SELECT 1 FROM json_each(agents.capabilities_json) WHERE key=? AND value=1) OR EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(agents.capabilities_json,'$.skills'),'[]')) WHERE value=?)) AND id>? ORDER BY id LIMIT ?"
   ).bind(tenantId, capability, capability, after, limit + 1).all();
   const found = rows.results || [];
-  const items = found.slice(0, limit).map(presentAgent);
+  const items = found.slice(0, limit).map(presentPublicAgent);
   return { items, nextCursor: found.length > limit ? items.at(-1).id : null };
 }
 
