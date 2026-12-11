@@ -180,23 +180,24 @@ export async function upsertInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()
   return {accepted:true,providerInvoiceId:prepared.providerInvoiceId};
 }
 
-export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",status="",type=""}={}) {
+export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",status="",type="",provider=""}={}) {
   valid(tenantId,"tenantId");
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
   if(after&&!ID.test(after))throw new TypeError("cursor is invalid");
   if(status&& !["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
   if(type&&(type.length>128||type.split(".").length<2||type.split(".").length>4||type.split(".").some(part=>! /^[a-z][a-z0-9_]*$/.test(part))))throw new TypeError("type is invalid");
-  const filters=[status,status,type,type];
+  if(provider&&!/^[a-z][a-z0-9_-]{0,31}$/.test(provider))throw new TypeError("provider is invalid");
+  const filters=[status,status,provider,provider,type,type];
   let cursor=null;
   if(after){
     cursor=await db.prepare(
-      "SELECT id,received_at FROM billing_provider_events WHERE tenant_id=? AND id=? AND (?='' OR status=?) AND (?='' OR event_type=?) LIMIT 1"
+      "SELECT id,received_at FROM billing_provider_events WHERE tenant_id=? AND id=? AND (?='' OR status=?) AND (?='' OR provider=?) AND (?='' OR event_type=?) LIMIT 1"
     ).bind(tenantId,after,...filters).first();
     if(!cursor)throw new TypeError("cursor is invalid for the current billing event filters");
   }
   const pageSql=cursor
-    ? "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR event_type=?) AND (received_at>? OR (received_at=? AND id>?)) ORDER BY received_at ASC,id ASC LIMIT ?"
-    : "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR event_type=?) ORDER BY received_at ASC,id ASC LIMIT ?";
+    ? "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR provider=?) AND (?='' OR event_type=?) AND (received_at>? OR (received_at=? AND id>?)) ORDER BY received_at ASC,id ASC LIMIT ?"
+    : "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR provider=?) AND (?='' OR event_type=?) ORDER BY received_at ASC,id ASC LIMIT ?";
   const args=[tenantId,...filters];
   if(cursor)args.push(cursor.received_at,cursor.received_at,cursor.id);
   args.push(limit+1);
@@ -217,13 +218,13 @@ export async function handleBillingReadRequest(request,db,identity){
   try{
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
     if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
-      const allowed=new Set(["limit","after","status","type"]);
+      const allowed=new Set(["limit","after","status","type","provider"]);
       const keys=[...url.searchParams.keys()];
       if(keys.some(k=>!allowed.has(k))||keys.some(k=>url.searchParams.getAll(k).length!==1))return json({error:"invalid_billing_parameter"},400);
       if(["after","status","type"].some(k=>url.searchParams.has(k)&&url.searchParams.get(k)===""))return json({error:"invalid_billing_parameter"},400);
       const raw=url.searchParams.get("limit");
       if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
-      return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));
+      return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||"",provider:url.searchParams.get("provider")||""}));
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices/summary"){
       if(url.search)return json({error:"invalid_billing_parameter"},400);
