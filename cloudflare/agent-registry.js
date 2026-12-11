@@ -130,7 +130,7 @@ export async function handleAgentRequest(request, db, identity) {
       const rawLimit = url.searchParams.get("limit");
       let limit = 50;
       if (rawLimit !== null) {
-        if (!/^\\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+        if (!/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
         limit = Number(rawLimit);
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "invalid_limit" }, 400);
       }
