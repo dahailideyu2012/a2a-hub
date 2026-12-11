@@ -44,8 +44,9 @@ test("task listing always filters tenant and validates cursor bounds", async () 
  const db=dbMock();
  const out=await listTasks(db,"tenant-1",{contextId:"ctx-1",limit:10});
  assert.equal(out.items.length,1);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id>\? AND context_id=\?/);
- assert.equal(db.calls[0].args[0],"tenant-1");
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND \(\?='' OR context_id=\?\)/);
+ assert.match(db.calls[0].sql,/ORDER BY created_at DESC,id DESC/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","ctx-1","ctx-1","","",11]);
  await assert.rejects(()=>listTasks(db,"tenant-1",{limit:101}),/between 1 and 100/);
 });
 test("cancel is tenant-scoped and atomically cancels only tasks with pending outbox", async () => {
