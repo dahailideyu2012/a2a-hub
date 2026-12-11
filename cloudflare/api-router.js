@@ -6,6 +6,7 @@ import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, getUsageSummary } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
+import { handleAuditRetentionPreviewRequest } from "./audit-retention.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest } from "./subscription-lifecycle.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
@@ -110,6 +111,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/usage" || path === "/v1/usage/events") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/audit/events") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/audit/retention/preview") return handleAuditRetentionPreviewRequest(request, env.A2A_HUB_DB, identity);
     if (path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionLifecycleRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription" || path === "/v1/billing/invoices" || path.startsWith("/v1/billing/invoices/") || path === "/v1/billing/events") return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
     if (path === MCP_PATH) {
