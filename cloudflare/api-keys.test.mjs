@@ -111,7 +111,7 @@ test("API key listing returns safe tenant-scoped metadata only", async () => {
  assert.doesNotMatch(calls[0].sql,/key_hash/);
  assert.match(calls[0].sql,/WHERE tenant_id=\?/);
  assert.match(calls[0].sql,/ORDER BY created_at DESC,id DESC LIMIT \?/);
- assert.deepEqual(calls[0].args,["tenant-1","","",51]);
+ assert.deepEqual(calls[0].args,["tenant-1","","","", "",51]);
 });
 
 test("API key listing uses a tenant-bound stable cursor and limit-plus-one lookahead", async () => {
@@ -129,10 +129,10 @@ test("API key listing uses a tenant-bound stable cursor and limit-plus-one looka
  assert.deepEqual(result.items.map((item)=>item.id),["k1","k2"]);
  assert.equal(result.nextCursor,"k2");
  assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
- assert.deepEqual(calls[0].args,["tenant-1","cursor-0","",""]);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-0","","","",""]);
  assert.match(calls[1].sql,/created_at<\? OR \(created_at=\? AND id<\?\)/);
  assert.match(calls[1].sql,/WHERE tenant_id=\?/);
- assert.deepEqual(calls[1].args,["tenant-1","","",40,40,"cursor-0",3]);
+ assert.deepEqual(calls[1].args,["tenant-1","","","", "",40,40,"cursor-0",3]);
  assert.doesNotMatch(calls[1].sql,/key_hash/);
 });
 
@@ -211,9 +211,9 @@ test("API key listing filters by status and binds the status to cursor lookup an
  const result=await listApiKeys(db,"tenant-1",{limit:5,after:"cursor-1",status:"active"});
  assert.equal(result.items[0].status,"active");
  assert.match(calls[0].sql,/tenant_id=\? AND id=\? AND \(\?='' OR status=\?\)/);
- assert.deepEqual(calls[0].args,["tenant-1","cursor-1","active","active"]);
- assert.match(calls[1].sql,/tenant_id=\? AND \(\?='' OR status=\?\) AND \(created_at</);
- assert.deepEqual(calls[1].args,["tenant-1","active","active",20,20,"cursor-1",6]);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-1","active","active","",""]);
+ assert.match(calls[1].sql,/tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR EXISTS \(SELECT 1 FROM json_each\(api_keys\.scopes_json\) WHERE value=\?\)\) AND \(created_at</);
+ assert.deepEqual(calls[1].args,["tenant-1","active","active","","",20,20,"cursor-1",6]);
  await assert.rejects(()=>listApiKeys(db,"tenant-1",{status:"expired"}),/status is invalid/);
 });
 
@@ -226,4 +226,37 @@ test("API key HTTP listing accepts only supported status filters", async () => {
  const bad=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?status=expired"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
  assert.equal(bad.status,400);
  assert.equal(calls.length,1);
+});
+
+
+test("API key inventory filters by scope using tenant-bound JSON membership in cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({sql,args});return {id:"cursor-1",created_at:20};},
+  async all(){calls.push({sql,args});return {results:[{id:"k1",label:"Build",key_prefix:"p",scopes_json:'["agents:read","tasks:read"]',status:"active",created_at:10}]};},
+ };}};}};
+ const out=await listApiKeys(db,"tenant-1",{after:"cursor-1",status:"active",scope:"tasks:read",limit:2});
+ assert.equal(out.items[0].id,"k1");
+ assert.ok(calls[0].sql.includes("json_each(api_keys.scopes_json)"));
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-1","active","active","tasks:read","tasks:read"]);
+ assert.ok(calls[1].sql.includes("json_each(api_keys.scopes_json)"));
+ assert.deepEqual(calls[1].args,["tenant-1","active","active","tasks:read","tasks:read",20,20,"cursor-1",3]);
+ assert.doesNotMatch(calls[1].sql,/key_hash/);
+});
+
+test("API key scope filter validates scope grammar before database access", async () => {
+ const db=fakeDb();
+ for (const scope of ["Bad Scope","../read","A2A:read","x".repeat(65)]) {
+  await assert.rejects(()=>listApiKeys(db,"tenant-1",{scope}),/scope is invalid/);
+ }
+ assert.equal(db.calls.length,0);
+});
+
+test("API key scope HTTP filter rejects empty, duplicate and unknown parameters before DB", async () => {
+ for (const query of ["scope=", "scope=agents%3Aread&scope=tasks%3Aread", "unknown=1"]) {
+  const db=fakeDb();
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0);
+ }
 });
