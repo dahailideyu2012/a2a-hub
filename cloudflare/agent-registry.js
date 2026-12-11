@@ -89,6 +89,7 @@ export async function discoverAgents(db, tenantId, capability, options = {}) {
   const limit = options.limit ?? 50;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   const after = options.after || "";
+  if (after && (typeof after !== "string" || !ID_RE.test(after))) throw new TypeError("cursor is invalid");
   const rows = await db.prepare(
     "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND status='active' AND (EXISTS (SELECT 1 FROM json_each(agents.capabilities_json) WHERE key=? AND value=1) OR EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(agents.capabilities_json,'$.skills'),'[]')) WHERE value=?)) AND id>? ORDER BY id LIMIT ?"
   ).bind(tenantId, capability, capability, after, limit + 1).all();
@@ -121,8 +122,19 @@ export async function handleAgentRequest(request, db, identity) {
   try {
     if (path === "/v1/agents/discover" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
+      const allowed = new Set(["capability", "limit", "after"]);
+      const keys = [...url.searchParams.keys()];
+      if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+          [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_discovery_parameter" }, 400);
       const capability = url.searchParams.get("capability") || "";
-      const result = await discoverAgents(db, tenantId, capability);
+      const rawLimit = url.searchParams.get("limit");
+      let limit = 50;
+      if (rawLimit !== null) {
+        if (!/^\\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+        limit = Number(rawLimit);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "invalid_limit" }, 400);
+      }
+      const result = await discoverAgents(db, tenantId, capability, { limit, after: url.searchParams.get("after") || "" });
       return json(result);
     }
     if (path === "/v1/agents" && request.method === "GET") {
