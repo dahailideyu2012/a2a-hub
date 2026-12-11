@@ -87,7 +87,7 @@ test("usage event history is tenant-scoped, filtered and cursor-paginated", asyn
   assert.equal(result.items[0].units, 2);
   assert.equal(result.nextCursor, "event-1");
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "message.accepted", "message.accepted", "", "", 2]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "message.accepted", "message.accepted", "", "", "", "", 2]);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 100, until: 100 }), /time range is invalid/);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 1, until: 40000000 }), /366 days/);
 });
@@ -144,7 +144,7 @@ test("usage event history filters by Agent within tenant and time window", async
   }, 1764547200);
   assert.equal(result.items[0].agentId, "agent-1");
   assert.match(db.calls[0].sql, /tenant_id=\? AND occurred_at>=\? AND occurred_at<\?.*agent_id=\?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "task.completed", "task.completed", "agent-1", "agent-1", 6]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "task.completed", "task.completed", "agent-1", "agent-1", "", "", 6]);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", {
     since: 1764547200, until: 1764547300, agentId: "bad id",
   }), /agentId is invalid/);
@@ -153,14 +153,14 @@ test("usage event history filters by Agent within tenant and time window", async
 test("usage event HTTP validates Agent filters before database access", async () => {
   const db = fakeDb();
   const identity = { tenantId: "tenant-1", scopes: ["usage:read"] };
-  for (const query of ["?agentId=", "?agentId=agent-1&agentId=agent-2", "?unknown=1"]) {
+  for (const query of ["?agentId=", "?agentId=agent-1&agentId=agent-2", "?apiKeyId=", "?apiKeyId=bad%20id", "?unknown=1"]) {
     const response = await handleUsageRequest(new Request("https://hub/v1/usage/events" + query), db, identity);
     assert.equal(response.status, 400, query);
   }
   assert.equal(db.calls.length, 0);
   const response = await handleUsageRequest(new Request("https://hub/v1/usage/events?agentId=agent-1"), db, identity);
   assert.equal(response.status, 200);
-  assert.deepEqual(db.calls[0].args.slice(-3), ["agent-1", "agent-1", 51]);
+  assert.deepEqual(db.calls[0].args.slice(-3), ["agent-1", "agent-1", "", "", 51]);
 });
 
 
@@ -178,11 +178,11 @@ test("usage event cursor is bound to tenant, time window, event type and Agent",
   assert.ok(db.calls[0].sql.includes("event_type=?"));
   assert.ok(db.calls[0].sql.includes("agent_id=?"));
   assert.deepEqual(db.calls[0].args, ["tenant-1", "event-1", 1764547200, 1764547300,
-    "task.completed", "task.completed", "agent-1", "agent-1"]);
+    "task.completed", "task.completed", "agent-1", "agent-1", "", ""]);
   assert.ok(db.calls[1].sql.includes("occurred_at>? OR (occurred_at=? AND id>?)"));
   assert.ok(db.calls[1].sql.includes("ORDER BY occurred_at ASC,id ASC"));
   assert.deepEqual(db.calls[1].args, ["tenant-1", 1764547200, 1764547300,
-    "task.completed", "task.completed", "agent-1", "agent-1",
+    "task.completed", "task.completed", "agent-1", "agent-1", "", "",
     1764547201, 1764547201, "event-1", 2]);
 });
 
@@ -194,5 +194,42 @@ test("usage event cursor mismatch fails before page query", async () => {
   }, 1764547200), /cursor is invalid/);
   assert.equal(db.calls.length, 1);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "event-foreign", 1764547200, 1764547300,
-    "task.completed", "task.completed", "agent-1", "agent-1"]);
+    "task.completed", "task.completed", "agent-1", "agent-1", "", ""]);
+});
+
+
+test("usage event history filters by API key and binds it to cursor and page SQL", async () => {
+  const cursor = { id: "event-1", occurred_at: 1764547201 };
+  const events = [{ id: "event-2", event_type: "task.completed", units: 3, agent_id: "agent-1", api_key_id: "key-1", occurred_at: 1764547202 }];
+  const db = fakeDb({ cursor, events });
+  const result = await listUsageEvents(db, "tenant-1", {
+    since: 1764547200, until: 1764547300, after: "event-1",
+    eventType: "task.completed", agentId: "agent-1", apiKeyId: "key-1", limit: 1,
+  }, 1764547200);
+  assert.equal(result.items[0].apiKeyId, "key-1");
+  assert.ok(db.calls[0].sql.includes("api_key_id=?"));
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "event-1", 1764547200, 1764547300,
+    "task.completed", "task.completed", "agent-1", "agent-1", "key-1", "key-1"]);
+  assert.ok(db.calls[1].sql.includes("api_key_id=?"));
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 1764547200, 1764547300,
+    "task.completed", "task.completed", "agent-1", "agent-1", "key-1", "key-1",
+    1764547201, 1764547201, "event-1", 2]);
+});
+
+test("usage API-key filter rejects malformed IDs before database access", async () => {
+  const db = fakeDb();
+  await assert.rejects(() => listUsageEvents(db, "tenant-1", {
+    since: 1764547200, until: 1764547300, apiKeyId: "bad id",
+  }), /apiKeyId is invalid/);
+  assert.equal(db.calls.length, 0);
+});
+
+test("usage event HTTP rejects empty and malformed API-key filters before DB", async () => {
+  const db = fakeDb();
+  const identity = { tenantId: "tenant-1", scopes: ["usage:read"] };
+  for (const query of ["?apiKeyId=", "?apiKeyId=bad%20id", "?apiKeyId=key-1&apiKeyId=key-2"]) {
+    const response = await handleUsageRequest(new Request("https://hub/v1/usage/events" + query), db, identity);
+    assert.equal(response.status, 400, query);
+  }
+  assert.equal(db.calls.length, 0);
 });
