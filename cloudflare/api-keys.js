@@ -99,6 +99,8 @@ export async function listApiKeys(db, tenantId, options = {}) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   const limit = options.limit ?? 50;
   const after = options.after ?? "";
+  const status = options.status ?? "";
+  if (status && !["active", "revoked"].includes(status)) throw new TypeError("status is invalid");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) {
     throw new TypeError("cursor is invalid");
@@ -107,8 +109,8 @@ export async function listApiKeys(db, tenantId, options = {}) {
   let cursor = null;
   if (after) {
     cursor = await db.prepare(
-      "SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=? LIMIT 1"
-    ).bind(tenantId, after).first();
+      "SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=? AND (?='' OR status=?) LIMIT 1"
+    ).bind(tenantId, after, status, status).first();
     if (!cursor) throw new TypeError("cursor is invalid");
   }
 
@@ -167,7 +169,7 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after"]);
+      const allowed = new Set(["limit", "after", "status"]);
       if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) throw new TypeError("unknown API key query parameter");
       for (const key of allowed) {
         const values = url.searchParams.getAll(key);
@@ -184,6 +186,7 @@ export async function handleApiKeyRequest(request, db, identity) {
       return apiKeyJson(await listApiKeys(db, identity.tenantId, {
         limit,
         after: url.searchParams.get("after") ?? "",
+        status: url.searchParams.get("status") ?? "",
       }));
     }
     if (path === "/v1/api-keys" && request.method === "POST") {
