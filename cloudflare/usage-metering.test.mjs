@@ -328,7 +328,7 @@ test("tenant usage CSV HTTP export is scope-first and rejects invalid query para
  const db=fakeDb({events:[]});
  const ok=await handleUsageRequest(new Request("https://hub/v1/usage/export.csv?since=100&until=200&limit=10"),db,identity);
  assert.equal(ok.status,200);
- assert.match(ok.headers.get("content-type"),/text\\/csv/);
+ assert.match(ok.headers.get("content-type"),/text\/csv/);
  for(const query of ["since=","since=1&since=2","unknown=1","limit=5001","since=abc"]){
   const invalidDb=fakeDb();
   const response=await handleUsageRequest(new Request("https://hub/v1/usage/export.csv?"+query),invalidDb,identity);
