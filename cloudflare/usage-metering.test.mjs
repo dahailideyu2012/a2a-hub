@@ -255,7 +255,8 @@ test("API key usage summary is tenant-bound, aggregates revoked-key history and 
  assert.deepEqual(out,{apiKey:{id:"key-1",label:"Worker",prefix:"a2a_live_abc",status:"revoked",expiresAt:1764547200},period:{since:1764547200,until:1764547300},usage:{eventCount:3,units:27,firstEventAt:1764547201,lastEventAt:1764547299}});
  assert.match(db.calls[0].sql,/u\.tenant_id=k\.tenant_id AND u\.api_key_id=k\.id/);
  assert.match(db.calls[0].sql,/WHERE k\.tenant_id=\? AND k\.id=\?/);
- assert.deepEqual(db.calls[0].args,[1764547200,1764547300,"tenant-1","key-1"]);
+ assert.ok(db.calls[0].sql.includes("AND (?='' OR u.event_type=?)"));
+ assert.deepEqual(db.calls[0].args,[1764547200,1764547300,"","", "tenant-1","key-1"]);
  assert.doesNotMatch(JSON.stringify(out),/key_hash|secret|credential/i);
 });
 test("API key usage summary requires both read scopes and rejects invalid ranges before DB",async()=>{
@@ -301,4 +302,29 @@ test("API key usage event HTTP enforces both scopes and rejects invalid cursors 
  const invalid=await handleApiKeyUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
+});
+
+
+test("API key usage summary eventType filter stays in LEFT JOIN and preserves revoked-key history",async()=>{
+ const db=fakeDb({apiKeyUsage:{id:"key-1",label:"Worker",key_prefix:"a2a_live_abc",status:"revoked",expires_at:1764547200,event_count:2,used:8,first_event_at:101,last_event_at:150}});
+ const out=await getApiKeyUsageSummary(db,"tenant-1","key-1",{since:100,until:200,eventType:"task.completed",now:100});
+ assert.equal(out.apiKey.status,"revoked");
+ assert.equal(out.usage.units,8);
+ assert.match(db.calls[0].sql,/LEFT JOIN usage_events u ON u\.tenant_id=k\.tenant_id AND u\.api_key_id=k\.id AND u\.occurred_at>=\? AND u\.occurred_at<\? AND \(\?='' OR u\.event_type=\?\) WHERE k\.tenant_id=\?/);
+ assert.deepEqual(db.calls[0].args,[100,200,"task.completed","task.completed","tenant-1","key-1"]);
+ await assert.rejects(()=>getApiKeyUsageSummary(fakeDb(),"tenant-1","key-1",{eventType:"unknown"}),/unsupported/);
+});
+
+test("API key usage summary HTTP accepts one eventType and rejects empty, duplicate or unknown values before DB",async()=>{
+ const db=fakeDb({apiKeyUsage:{id:"key-1",label:"Worker",key_prefix:"a2a_live_abc",status:"active",expires_at:null,event_count:1,used:3,first_event_at:150,last_event_at:150}});
+ const identity={tenantId:"tenant-1",scopes:["keys:read","usage:read"]};
+ const ok=await handleApiKeyUsageRequest(new Request("https://hub/v1/api-keys/key-1/usage?since=100&until=200&eventType=task.completed"),db,identity,"key-1");
+ assert.equal(ok.status,200);
+ assert.deepEqual(db.calls[0].args,[100,200,"task.completed","task.completed","tenant-1","key-1"]);
+ for(const query of ["eventType=","eventType=unknown","eventType=task.completed&eventType=task.submitted"]){
+  const invalidDb=fakeDb();
+  const response=await handleApiKeyUsageRequest(new Request("https://hub/v1/api-keys/key-1/usage?"+query),invalidDb,identity,"key-1");
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
 });
