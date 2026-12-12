@@ -169,7 +169,7 @@ test("Agent usage event history uses tenant-Agent-time-bound stable keyset pagin
  const out=await listAgentUsageEvents(db,"tenant-1","agent-1",{since:100,until:200,after:"event-b",limit:2,now:100});
  assert.equal(out.items[0].id,"event-c");
  assert.equal(out.items[0].agentId,"agent-1");
- assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? AND id=?"));
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND id=?"));
  assert.deepEqual(db.calls[0].args,["tenant-1","agent-1",100,200,"","", "event-b"]);
  assert.ok(db.calls[0].sql.includes("(?='' OR event_type=?)"));
  assert.ok(db.calls[1].sql.includes("(?='' OR event_type=?)"));
