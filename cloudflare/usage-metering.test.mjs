@@ -287,11 +287,12 @@ test("API key usage event history uses tenant-key-time-bound stable keyset pagin
  const out=await listApiKeyUsageEvents(db,"tenant-1","key-1",{since:100,until:200,after:"event-b",limit:2,now:100});
  assert.equal(out.items[0].id,"event-c");
  assert.equal(out.items[0].apiKeyId,"key-1");
- assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND api_key_id=? AND occurred_at>=? AND occurred_at<? AND id=?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","key-1",100,200,"event-b"]);
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND api_key_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND id=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","key-1",100,200,"","", "event-b"]);
+ assert.ok(db.calls[1].sql.includes("(?='' OR event_type=?)"));
  assert.ok(db.calls[1].sql.includes("occurred_at>? OR (occurred_at=? AND id>?)"));
  assert.ok(db.calls[1].sql.includes("ORDER BY occurred_at ASC,id ASC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","key-1",100,200,123,123,"event-b",3]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","key-1",100,200,"","",123,123,"event-b",3]);
 });
 test("API key usage event HTTP enforces both scopes and rejects invalid cursors before page access",async()=>{
  const db=fakeDb({apiKeyUsageCursor:null});
@@ -301,4 +302,31 @@ test("API key usage event HTTP enforces both scopes and rejects invalid cursors 
  const invalid=await handleApiKeyUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
+});
+
+
+test("API key usage event type filter is bound to cursor and page queries",async()=>{
+ const db=fakeDb({apiKeyUsageCursor:{id:"event-a",occurred_at:123},events:[{id:"event-b",event_type:"task.completed",units:2,agent_id:"agent-1",api_key_id:"key-1",occurred_at:124}]});
+ const out=await listApiKeyUsageEvents(db,"tenant-1","key-1",{since:100,until:200,after:"event-a",eventType:"task.completed",limit:10,now:100});
+ assert.equal(out.items[0].eventType,"task.completed");
+ assert.ok(db.calls[0].sql.includes("(?='' OR event_type=?)"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","key-1",100,200,"task.completed","task.completed","event-a"]);
+ assert.ok(db.calls[1].sql.includes("(?='' OR event_type=?)"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","key-1",100,200,"task.completed","task.completed",123,123,"event-a",11]);
+ await assert.rejects(()=>listApiKeyUsageEvents(fakeDb(),"tenant-1","key-1",{eventType:"unknown"}),/unsupported/);
+});
+
+test("API key usage event HTTP accepts one eventType and rejects empty, duplicate or unknown values before DB",async()=>{
+ const db=fakeDb({events:[{id:"event-1",event_type:"task.completed",units:1,agent_id:"agent-1",api_key_id:"key-1",occurred_at:150}]});
+ const identity={tenantId:"tenant-1",scopes:["keys:read","usage:read"]};
+ const ok=await handleApiKeyUsageEventsRequest(new Request("https://hub/v1/api-keys/key-1/usage/events?since=100&until=200&eventType=task.completed"),db,identity,"key-1");
+ assert.equal(ok.status,200);
+ assert.equal((await ok.json()).items[0].eventType,"task.completed");
+ assert.deepEqual(db.calls[0].args,["tenant-1","key-1",100,200,"task.completed","task.completed",51]);
+ for(const query of ["eventType=","eventType=unknown","eventType=task.completed&eventType=task.submitted"]){
+  const invalidDb=fakeDb();
+  const response=await handleApiKeyUsageEventsRequest(new Request("https://hub/v1/api-keys/key-1/usage/events?"+query),invalidDb,identity,"key-1");
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
 });
