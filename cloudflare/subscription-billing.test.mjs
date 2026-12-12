@@ -404,9 +404,9 @@ test("billing provider event CSV export is tenant-scoped, bounded, deterministic
  assert.match(response.headers.get("content-type"),/text\/csv/);
  assert.match(response.headers.get("content-disposition"),/billing-provider-events\.csv/);
  const body=await response.text();
- assert.ok(body.startsWith("id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code\\r\\n"));
+ assert.ok(body.startsWith("id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code\r\n"));
  assert.ok(body.includes('"\'=HYPERLINK(1)"'));
- assert.ok(body.endsWith("\\r\\n"));
+ assert.ok(body.endsWith("\r\n"));
  assert.ok(!body.includes("payload_json"));
  assert.ok(!body.includes("private-digest"));
  assert.ok(!body.includes("private-signature"));
