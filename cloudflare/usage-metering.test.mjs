@@ -8,7 +8,8 @@ function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnit
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
-      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("agent_id=?")) return agentUsageCursor;\n      if (sql.includes("FROM agents a LEFT JOIN usage_events")) return agentUsage;
+      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("agent_id=?")) return agentUsageCursor;
+      if (sql.includes("FROM agents a LEFT JOIN usage_events")) return agentUsage;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
       if (sql.includes("SUM(u.units)")) return tenantRow && { plan_code: tenantRow.plan_code, included_units: tenantRow.included_units, used };
