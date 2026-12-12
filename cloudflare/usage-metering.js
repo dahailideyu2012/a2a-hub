@@ -235,7 +235,7 @@ export async function handleApiKeyUsageRequest(request,db,identity,apiKeyId){
 
 function csvField(value) {
   let text = String(value ?? "");
-  if (/^[=+@\\-\\t\\r]/.test(text)) text = "'" + text;
+  if (text.startsWith("=") || text.startsWith("+") || text.startsWith("-") || text.startsWith("@") || text.startsWith("\\t") || text.startsWith("\\r")) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
