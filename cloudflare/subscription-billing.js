@@ -210,6 +210,40 @@ function csvCell(value){
   return '"'+text.replace(/"/g,'""')+'"';
 }
 
+
+export async function exportBillingProviderEventsCsv(db,tenantId,{limit=5000,status="",type="",since,until}={}){
+  valid(tenantId,"tenantId");
+  if(!Number.isInteger(limit)||limit<1||limit>5000)throw new RangeError("limit must be 1-5000");
+  if(status&&!["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
+  if(type&&!ID.test(type))throw new TypeError("type is invalid");
+  if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative integer");
+  if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative integer");
+  if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*24*60*60))throw new RangeError("provider event time range is invalid; maximum range is 366 days");
+  const clauses=["tenant_id=?"];
+  const args=[tenantId];
+  if(status){clauses.push("status=?");args.push(status);}
+  if(type){clauses.push("event_type=?");args.push(type);}
+  if(since!==undefined){clauses.push("received_at>=?");args.push(since);}
+  if(until!==undefined){clauses.push("received_at<?");args.push(until);}
+  args.push(limit);
+  const result=await db.prepare(
+    "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE "+clauses.join(" AND ")+" ORDER BY received_at DESC,id DESC LIMIT ?"
+  ).bind(...args).all();
+  const columns=["id","provider","provider_event_id","event_type","status","received_at","processed_at","rejection_code"];
+  const rows=[columns.join(","),...(result.results||[]).map(row=>[
+    row.id,row.provider,row.provider_event_id,row.event_type,row.status,row.received_at,row.processed_at,row.rejection_code,
+  ].map(csvCell).join(","))];
+  return new Response(rows.join("\r\n")+"\r\n",{
+    status:200,
+    headers:{
+      "content-type":"text/csv; charset=utf-8",
+      "content-disposition":'attachment; filename="billing-provider-events.csv"',
+      "cache-control":"no-store",
+      "x-content-type-options":"nosniff",
+    },
+  });
+}
+
 export async function exportBillingInvoicesCsv(db,tenantId,{limit=5000,status="",subscriptionId="",since,until}={}){
   valid(tenantId,"tenantId");
   if(!Number.isInteger(limit)||limit<1||limit>5000)throw new RangeError("limit must be 1-5000");
@@ -250,6 +284,26 @@ export async function handleBillingReadRequest(request,db,identity){
   const url=new URL(request.url);
   try{
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
+    if(request.method==="GET"&&url.pathname==="/v1/billing/events/export.csv"){
+      const allowed=new Set(["limit","status","type","since","until"]);
+      const keys=[...url.searchParams.keys()];
+      if(keys.some(k=>!allowed.has(k))||keys.some(k=>url.searchParams.getAll(k).length!==1)||[...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_billing_parameter"},400);
+      const parseInteger=(name)=>{
+        const raw=url.searchParams.get(name);
+        if(raw===null)return undefined;
+        if(!/^\\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+        const value=Number(raw);
+        if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
+        return value;
+      };
+      return await exportBillingProviderEventsCsv(db,identity.tenantId,{
+        limit:parseInteger("limit")??5000,
+        status:url.searchParams.get("status")||"",
+        type:url.searchParams.get("type")||"",
+        since:parseInteger("since"),
+        until:parseInteger("until"),
+      });
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
       const allowed=new Set(["limit","after","status","type"]);
       const keys=[...url.searchParams.keys()];
