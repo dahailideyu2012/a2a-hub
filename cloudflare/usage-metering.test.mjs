@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [] } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null } = {}) {
   const calls = [];
   const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
+      if (sql.includes("FROM agents a LEFT JOIN usage_events")) return agentUsage;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
       if (sql.includes("SUM(u.units)")) return tenantRow && { plan_code: tenantRow.plan_code, included_units: tenantRow.included_units, used };
@@ -133,4 +134,28 @@ test("usage summary and atomic reservations use the active plan catalog allowanc
   }, 1764547200);
   const insert = reservationDb.calls.find((call) => call.sql.startsWith("INSERT INTO usage_events"));
   assert.equal(insert.args.at(-1), 7);
+});
+
+test("Agent usage summary is tenant-bound and retains history for disabled Agents",async()=>{
+ const db=fakeDb({agentUsage:{id:"agent-1",external_id:"external-1",display_name:"Worker",protocol:"a2a",status:"disabled",event_count:4,used:42,first_event_at:1764547201,last_event_at:1764547299}});
+ const out=await getAgentUsageSummary(db,"tenant-1","agent-1",{since:1764547200,until:1764547300,now:1764547200});
+ assert.deepEqual(out,{agent:{id:"agent-1",externalId:"external-1",name:"Worker",protocol:"a2a",status:"disabled"},period:{since:1764547200,until:1764547300},usage:{eventCount:4,units:42,firstEventAt:1764547201,lastEventAt:1764547299}});
+ assert.match(db.calls[0].sql,/u\.tenant_id=a\.tenant_id AND u\.agent_id=a\.id/);
+ assert.match(db.calls[0].sql,/WHERE a\.tenant_id=\? AND a\.id=\?/);
+ assert.deepEqual(db.calls[0].args,[1764547200,1764547300,"tenant-1","agent-1"]);
+});
+test("Agent usage summary requires agents:read and usage:read and validates query before DB",async()=>{
+ const db=fakeDb();
+ const url="https://hub/v1/agents/agent-1/usage";
+ const denied=await handleAgentUsageRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["agents:read"]},"agent-1");
+ assert.equal(denied.status,403);
+ const invalid=await handleAgentUsageRequest(new Request(url+"?until="),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
+ assert.equal(invalid.status,400);
+ assert.equal(db.calls.length,0);
+});
+test("Agent usage summary returns 404 for foreign or missing Agents",async()=>{
+ const db=fakeDb({agentUsage:null});
+ const response=await handleAgentUsageRequest(new Request("https://hub/v1/agents/foreign/usage"),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"foreign");
+ assert.equal(response.status,404);
+ assert.equal(db.calls.length,1);
 });
