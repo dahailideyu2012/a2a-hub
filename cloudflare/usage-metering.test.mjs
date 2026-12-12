@@ -143,7 +143,8 @@ test("Agent usage summary is tenant-bound and retains history for disabled Agent
  assert.deepEqual(out,{agent:{id:"agent-1",externalId:"external-1",name:"Worker",protocol:"a2a",status:"disabled"},period:{since:1764547200,until:1764547300},usage:{eventCount:4,units:42,firstEventAt:1764547201,lastEventAt:1764547299}});
  assert.match(db.calls[0].sql,/u\.tenant_id=a\.tenant_id AND u\.agent_id=a\.id/);
  assert.match(db.calls[0].sql,/WHERE a\.tenant_id=\? AND a\.id=\?/);
- assert.deepEqual(db.calls[0].args,[1764547200,1764547300,"tenant-1","agent-1"]);
+ assert.ok(db.calls[0].sql.includes("AND (?='' OR u.event_type=?)"));
+ assert.deepEqual(db.calls[0].args,[1764547200,1764547300,"","", "tenant-1","agent-1"]);
 });
 test("Agent usage summary requires agents:read and usage:read and validates query before DB",async()=>{
  const db=fakeDb();
@@ -183,4 +184,28 @@ test("Agent usage event HTTP enforces both scopes and rejects invalid cursors be
  const invalid=await handleAgentUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
+});
+
+
+test("Agent usage summary eventType filter stays in LEFT JOIN and remains tenant-bound",async()=>{
+ const db=fakeDb({agentUsage:{id:"agent-1",external_id:"external-1",display_name:"Worker",protocol:"a2a",status:"disabled",event_count:2,used:9,first_event_at:101,last_event_at:150}});
+ const out=await getAgentUsageSummary(db,"tenant-1","agent-1",{since:100,until:200,eventType:"task.completed",now:100});
+ assert.equal(out.usage.units,9);
+ assert.match(db.calls[0].sql,/LEFT JOIN usage_events u ON u\.tenant_id=a\.tenant_id AND u\.agent_id=a\.id AND u\.occurred_at>=\? AND u\.occurred_at<\? AND \(\?='' OR u\.event_type=\?\) WHERE a\.tenant_id=\?/);
+ assert.deepEqual(db.calls[0].args,[100,200,"task.completed","task.completed","tenant-1","agent-1"]);
+ await assert.rejects(()=>getAgentUsageSummary(fakeDb(),"tenant-1","agent-1",{eventType:"unknown"}),/unsupported/);
+});
+
+test("Agent usage summary HTTP accepts one eventType and rejects empty, duplicate or unknown values before DB",async()=>{
+ const db=fakeDb({agentUsage:{id:"agent-1",external_id:"external-1",display_name:"Worker",protocol:"a2a",status:"active",event_count:1,used:3,first_event_at:150,last_event_at:150}});
+ const identity={tenantId:"tenant-1",scopes:["agents:read","usage:read"]};
+ const ok=await handleAgentUsageRequest(new Request("https://hub/v1/agents/agent-1/usage?since=100&until=200&eventType=task.completed"),db,identity,"agent-1");
+ assert.equal(ok.status,200);
+ assert.deepEqual(db.calls[0].args,[100,200,"task.completed","task.completed","tenant-1","agent-1"]);
+ for(const query of ["eventType=","eventType=unknown","eventType=task.completed&eventType=task.submitted"]){
+  const invalidDb=fakeDb();
+  const response=await handleAgentUsageRequest(new Request("https://hub/v1/agents/agent-1/usage?"+query),invalidDb,identity,"agent-1");
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
 });
