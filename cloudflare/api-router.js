@@ -105,7 +105,7 @@ export async function routeApiRequest(request, env) {
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
     if (path === "/v1/api-keys" || path.startsWith("/v1/api-keys/")) return handleApiKeyRequest(request, env.A2A_HUB_DB, identity);
-    const agentUsageBreakdownMatch = /^\\/v1\\/agents\\/([^/]+)\\/usage\\/breakdown$/.exec(path);
+    const agentUsageBreakdownMatch = /^\/v1\/agents\/([^/]+)\/usage\/breakdown$/.exec(path);
     if (agentUsageBreakdownMatch) return handleAgentUsageBreakdownRequest(request, env.A2A_HUB_DB, identity, agentUsageBreakdownMatch[1]);
     const agentUsageEventsMatch = /^\/v1\/agents\/([^/]+)\/usage\/events$/.exec(path);
     if (agentUsageEventsMatch) return handleAgentUsageEventsRequest(request, env.A2A_HUB_DB, identity, agentUsageEventsMatch[1]);
