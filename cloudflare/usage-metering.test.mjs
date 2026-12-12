@@ -233,3 +233,16 @@ test("usage event HTTP rejects empty and malformed API-key filters before DB", a
   }
   assert.equal(db.calls.length, 0);
 });
+
+
+test("usage event first page includes the filtered API key identifier in its safe projection", async () => {
+  const db = fakeDb({ events: [{
+    id: "event-key-1", event_type: "task.completed", units: 1,
+    agent_id: "agent-1", api_key_id: "key-1", occurred_at: 1764547201,
+  }] });
+  const result = await listUsageEvents(db, "tenant-1", {
+    since: 1764547200, until: 1764547300, apiKeyId: "key-1",
+  }, 1764547200);
+  assert.equal(result.items[0].apiKeyId, "key-1");
+  assert.match(db.calls[0].sql, /SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events/);
+});
