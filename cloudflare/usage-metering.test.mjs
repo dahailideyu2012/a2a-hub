@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -183,4 +183,30 @@ test("Agent usage event HTTP enforces both scopes and rejects invalid cursors be
  const invalid=await handleAgentUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
+});
+
+test("tenant daily usage series is tenant-bound, UTC-bucketed and event-type filtered", async () => {
+  const db = fakeDb({ events: [
+    { day: "2026-12-01", event_count: 2, units: 5 },
+    { day: "2026-12-02", event_count: 1, units: 3 },
+  ] });
+  const result = await getUsageDailySeries(db, "tenant-1", { since: 1764547200, until: 1764806400, eventType: "task.completed" }, 1764547200);
+  assert.deepEqual(result.days, [
+    { date: "2026-12-01", eventCount: 2, units: 5 },
+    { date: "2026-12-02", eventCount: 1, units: 3 },
+  ]);
+  assert.match(db.calls[0].sql, /tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+  assert.match(db.calls[0].sql, /strftime\('%Y-%m-%d', occurred_at, 'unixepoch'\)/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764806400, "task.completed", "task.completed"]);
+  await assert.rejects(() => getUsageDailySeries(db, "tenant-1", { since: 1, until: 40000000 }), /366 days/);
+});
+
+test("tenant daily usage HTTP route checks scope and rejects malformed query before DB", async () => {
+  const db = fakeDb();
+  const denied = await handleUsageRequest(new Request("https://hub/v1/usage/daily"), db, { tenantId: "tenant-1", scopes: [] });
+  assert.equal(denied.status, 403);
+  assert.equal(db.calls.length, 0);
+  const invalid = await handleUsageRequest(new Request("https://hub/v1/usage/daily?since=&since=2"), db, { tenantId: "tenant-1", scopes: ["usage:read"] });
+  assert.equal(invalid.status, 400);
+  assert.equal(db.calls.length, 0);
 });
