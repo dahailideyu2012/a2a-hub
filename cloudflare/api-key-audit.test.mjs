@@ -99,7 +99,7 @@ test("audit pagination uses stable occurred_at/id keyset and resolves cursor wit
  assert.deepEqual(store.calls[0].args,["tenant-1","evt-b",100,200,"api_key.revoked","api_key.revoked","","","", "", "", "", "key-2","key-2"]);
  assert.ok(store.calls[1].sql.includes("occurred_at>? OR (occurred_at=? AND id>?)"));
  assert.ok(store.calls[1].sql.includes("ORDER BY occurred_at ASC,id ASC"));
- assert.deepEqual(store.calls[1].args,["tenant-1",100,200,"api_key.revoked","api_key.revoked","","","", "", "", "", "", "key-2","key-2",123,123,"evt-b",3]);
+ assert.deepEqual(store.calls[1].args,["tenant-1",100,200,"api_key.revoked","api_key.revoked","","","", "", "", "","key-2","key-2",123,123,"evt-b",3]);
 });
 test("audit cursor from another tenant, time window or active filter fails before page query",async()=>{
  const store=db([] ,null);
