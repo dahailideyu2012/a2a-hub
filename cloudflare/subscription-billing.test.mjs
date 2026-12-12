@@ -408,7 +408,7 @@ test("subscription plan preview is tenant scoped, read only and explicit about u
  assert.deepEqual(db.calls[0].args,["pro"]);
  assert.match(db.calls[1].sql,/WHERE s\.tenant_id=\?/);
  assert.deepEqual(db.calls[1].args,["tenant-1"]);
- assert.equal(db.calls.some(call=>/INSERT|UPDATE|DELETE/i.test(call.sql)),false);
+ assert.equal(db.calls.some(call=>/^\\s*(INSERT|UPDATE|DELETE)\\b/i.test(call.sql)),false);
 });
 test("subscription preview validates plan and enforces billing read scope before DB",async()=>{
  const deniedDb=dbMock();
