@@ -23,7 +23,7 @@ function monthStart(timestamp) {
 
 function csvField(value) {
   let text = String(value ?? "");
-  if (/^[\\s]*[=+\\-@]/.test(text) || /^[\\t\\r\\n]/.test(text)) text = "'" + text;
+  if (/^[\s]*[=+\-@]/.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
@@ -32,7 +32,7 @@ function csvResponse(rows) {
   for (const row of rows) {
     lines.push([row.day, Number(row.event_count || 0), Number(row.units || 0)].map(csvField).join(","));
   }
-  return new Response(lines.join("\\r\\n") + "\\r\\n", {
+  return new Response(lines.join("\r\n") + "\r\n", {
     status: 200,
     headers: {
       "content-type": "text/csv; charset=utf-8",
@@ -53,7 +53,7 @@ function parseOptions(url, now) {
   const parseInteger = (name) => {
     const raw = url.searchParams.get(name);
     if (raw === null) return undefined;
-    if (!/^\\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+    if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
     const value = Number(raw);
     if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
     return value;
