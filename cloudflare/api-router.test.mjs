@@ -151,3 +151,12 @@ test("subscription event history is routed through the authenticated billing gat
  assert.deepEqual(await response.json(),{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscription_events WHERE tenant_id=?")));
 });
+
+
+test("subscription event CSV export is routed through the authenticated tenant gateway", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+ const response=await routeApiRequest(authorized("/v1/billing/subscription-events/export.csv"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get("content-type"),/text\/csv/);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscription_events WHERE tenant_id=?")));
+});
