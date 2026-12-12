@@ -314,8 +314,8 @@ test("tenant usage CSV export is bounded, tenant-scoped and spreadsheet-safe",as
  assert.ok(body.startsWith("id,event_type,units,agent_id,api_key_id,occurred_at\r\n"));
  assert.ok(body.includes("'=formula"));
  assert.ok(body.endsWith("\r\n"));
- assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\? ORDER BY occurred_at ASC,id ASC LIMIT \?/);
- assert.deepEqual(db.calls[0].args,["tenant-1",100,200,10]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\? AND \(\?='' OR event_type=\?\) AND \(\?='' OR agent_id=\?\) AND \(\?='' OR api_key_id=\?\) ORDER BY occurred_at ASC,id ASC LIMIT \?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200,"","","","","","",10]);
  await assert.rejects(()=>exportUsageEventsCsv(fakeDb(),"tenant-1",{since:100,until:200,limit:5001}),/1-5000/);
 });
 
