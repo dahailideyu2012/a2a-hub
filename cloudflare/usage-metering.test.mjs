@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -227,6 +227,26 @@ test("Agent daily usage route requires both scopes and validates before DB",asyn
  const denied=await handleAgentUsageDailyRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["agents:read"]},"agent-1");
  assert.equal(denied.status,403);
  const invalid=await handleAgentUsageDailyRequest(new Request(url+"&extra=x"),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
+ assert.equal(invalid.status,400);
+ assert.equal(db.calls.length,0);
+});
+
+test("API key daily usage series retains revoked-key history with tenant-bound joins",async()=>{
+ const db=fakeDb({events:[{day:"2026-12-01",event_count:4,units:12}]});
+ const out=await getApiKeyUsageDailySeries(db,"tenant-1","key-1",{since:1764547200,until:1764806400,eventType:"task.completed"},1764547200);
+ assert.equal(out.apiKeyId,"key-1");
+ assert.deepEqual(out.days,[{date:"2026-12-01",eventCount:4,units:12}]);
+ assert.match(db.calls[0].sql,/u\.tenant_id=k\.tenant_id AND u\.api_key_id=k\.id/);
+ assert.match(db.calls[0].sql,/WHERE k\.tenant_id=\? AND k\.id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","key-1",1764547200,1764806400,"task.completed","task.completed"]);
+});
+
+test("API key daily usage route requires both scopes and validates before DB",async()=>{
+ const db=fakeDb();
+ const url="https://hub/v1/api-keys/key-1/usage/daily?since=1&until=2";
+ const denied=await handleApiKeyUsageDailyRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["keys:read"]},"key-1");
+ assert.equal(denied.status,403);
+ const invalid=await handleApiKeyUsageDailyRequest(new Request(url+"&unknown=x"),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,0);
 });
