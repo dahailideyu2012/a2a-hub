@@ -211,11 +211,36 @@ export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",s
   return {items,nextCursor:rows.length>limit?items.at(-1).id:null};
 }
 
+export async function previewSubscriptionPlan(db,tenantId,planCode){
+  valid(tenantId,"tenantId");
+  valid(planCode,"planCode");
+  const target=await db.prepare("SELECT plan_code,included_units FROM plan_catalog WHERE plan_code=? AND active=1 LIMIT 1").bind(planCode).first();
+  if(!target)return null;
+  const current=await getSubscription(db,tenantId);
+  return {
+    currentSubscription:current,
+    targetPlan:{code:target.plan_code,includedUnits:Number(target.included_units)},
+    effectiveAt:current?.currentPeriodEnd??null,
+    effectiveAtKind:current?"current_period_end":"not_applicable",
+    price:{available:false,reason:"plan_price_not_configured",amount:null,currency:null},
+  };
+}
+
 export async function handleBillingReadRequest(request,db,identity){
   if(!identity?.tenantId)return json({error:"unauthorized"},401);
   if(!(identity.scopes||[]).some(s=>s==="*"||s==="billing:read"))return json({error:"insufficient_scope"},403);
   const url=new URL(request.url);
   try{
+    if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions/preview"){
+      const allowed=new Set(["planCode"]);
+      const keys=[...url.searchParams.keys()];
+      if(keys.length!==1||keys.some(k=>!allowed.has(k))||url.searchParams.getAll("planCode").length!==1||url.searchParams.get("planCode")==="")return json({error:"invalid_billing_parameter"},400);
+      let planCode;
+      try{planCode=valid(url.searchParams.get("planCode"),"planCode");}
+      catch{return json({error:"invalid_plan_code"},400);}
+      const preview=await previewSubscriptionPlan(db,identity.tenantId,planCode);
+      return preview?json({preview}):json({error:"plan_not_found"},404);
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
     if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
       const allowed=new Set(["limit","after","status","type","provider"]);
