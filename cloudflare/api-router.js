@@ -104,7 +104,7 @@ export async function routeApiRequest(request, env) {
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
-    const apiKeyUsageMatch = /^\\/v1\\/api-keys\\/([^/]+)\\/usage$/.exec(path);
+    const apiKeyUsageMatch = /^\/v1\/api-keys\/([^/]+)\/usage$/.exec(path);
     if (apiKeyUsageMatch) return handleApiKeyUsageRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageMatch[1]);
     if (path === "/v1/api-keys" || path.startsWith("/v1/api-keys/")) return handleApiKeyRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
