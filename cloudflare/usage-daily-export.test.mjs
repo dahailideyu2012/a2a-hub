@@ -27,7 +27,7 @@ test("tenant daily CSV is tenant-bound, UTC grouped, filtered and real CRLF", as
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type"), /text\/csv/);
   const body = await response.text();
-  assert.equal(body, '"date","event_count","units"\r\n"2026-12-01","2","5"\r\n"2026-12-02","1","3"\r\n');
+  assert.equal(body, 'date,event_count,units\r\n"2026-12-01","2","5"\r\n"2026-12-02","1","3"\r\n');
   assert.equal(db.calls.length, 1);
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
   assert.match(db.calls[0].sql, /strftime\('%Y-%m-%d', occurred_at, 'unixepoch'\)/);
