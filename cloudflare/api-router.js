@@ -5,6 +5,7 @@ import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.j
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleApiKeyUsageRequest, handleApiKeyUsageEventsRequest, getUsageSummary } from "./usage-metering.js";
+import { handleAgentUsageExportRequest } from "./agent-usage-export.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest } from "./subscription-lifecycle.js";
@@ -109,6 +110,8 @@ export async function routeApiRequest(request, env) {
     const apiKeyUsageMatch = /^\/v1\/api-keys\/([^/]+)\/usage$/.exec(path);
     if (apiKeyUsageMatch) return handleApiKeyUsageRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageMatch[1]);
     if (path === "/v1/api-keys" || path.startsWith("/v1/api-keys/")) return handleApiKeyRequest(request, env.A2A_HUB_DB, identity);
+    const agentUsageExportMatch = /^\/v1\/agents\/([^/]+)\/usage\/export\.csv$/.exec(path);
+    if (agentUsageExportMatch) return handleAgentUsageExportRequest(request, env.A2A_HUB_DB, identity, agentUsageExportMatch[1]);
     if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
