@@ -233,13 +233,58 @@ export async function handleApiKeyUsageRequest(request,db,identity,apiKeyId){
   }
 }
 
+export async function listUsageBreakdown(db, tenantId, { since, until, now = Math.floor(Date.now() / 1000) } = {}) {
+  validId(tenantId, "tenantId");
+  const start = since ?? monthStart(now);
+  const end = until ?? now + 1;
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start) {
+    throw new RangeError("usage event time range is invalid");
+  }
+  if (end - start > 366 * 86400) throw new RangeError("usage event range cannot exceed 366 days");
+  const result = await db.prepare(
+    "SELECT event_type,COUNT(id) AS event_count,COALESCE(SUM(units),0) AS units,MIN(occurred_at) AS first_event_at,MAX(occurred_at) AS last_event_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? GROUP BY event_type ORDER BY event_type ASC"
+  ).bind(tenantId, start, end).all();
+  return {
+    period: { since: start, until: end },
+    items: (result.results || []).map((row) => ({
+      eventType: row.event_type,
+      eventCount: Number(row.event_count || 0),
+      units: Number(row.units || 0),
+      firstEventAt: row.first_event_at ?? null,
+      lastEventAt: row.last_event_at ?? null,
+    })),
+  };
+}
+
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
-  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events")) {
+  if (request.method !== "GET" || (url.pathname !== "/v1/usage" && url.pathname !== "/v1/usage/events" && url.pathname !== "/v1/usage/breakdown")) {
     return json({ error: "not_found" }, 404);
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
+  if (url.pathname === "/v1/usage/breakdown") {
+    const allowed = new Set(["since", "until"]);
+    if ([...url.searchParams.keys()].some((key) => !allowed.has(key)) ||
+        [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+        [...url.searchParams.entries()].some(([, value]) => value === "")) {
+      return json({ error: "invalid_usage_parameter" }, 400);
+    }
+    const parse = (name) => {
+      const raw = url.searchParams.get(name);
+      if (raw === null) return undefined;
+      if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+      const value = Number(raw);
+      if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
+      return value;
+    };
+    try {
+      return json(await listUsageBreakdown(db, identity.tenantId, { since: parse("since"), until: parse("until") }));
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+      return json({ error: "usage_unavailable" }, 503);
+    }
+  }
   if (url.pathname === "/v1/usage/events") {
     const allowed = new Set(["since", "until", "limit", "after", "eventType", "agentId", "apiKeyId"]);
     if ([...url.searchParams.keys()].some((key) => !allowed.has(key)) ||
