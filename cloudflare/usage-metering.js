@@ -120,7 +120,7 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   }
   const pageSql = cursor
     ? "SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) AND (?='' OR api_key_id=?) AND (occurred_at>? OR (occurred_at=? AND id>?)) ORDER BY occurred_at ASC,id ASC LIMIT ?"
-    : "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) AND (?='' OR api_key_id=?) ORDER BY occurred_at ASC,id ASC LIMIT ?";
+    : "SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) AND (?='' OR api_key_id=?) ORDER BY occurred_at ASC,id ASC LIMIT ?";
   const pageArgs = [tenantId, since, until, ...filters];
   if (cursor) pageArgs.push(cursor.occurred_at, cursor.occurred_at, cursor.id);
   pageArgs.push(limit + 1);
