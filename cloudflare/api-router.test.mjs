@@ -142,3 +142,12 @@ test("Agent usage event history is routed through the authenticated tenant gatew
  assert.equal(response.status,200);
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND agent_id=?")));
 });
+
+
+test("tenant usage event CSV export is routed through the authenticated tenant gateway",async()=>{
+ const db=dbMock({keyScopes:[...scopes,"usage:read"]});
+ const response=await routeApiRequest(authorized("/v1/usage/events/export.csv"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get("content-type"),/text\/csv/);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=?")));
+});

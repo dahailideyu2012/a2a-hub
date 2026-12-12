@@ -301,6 +301,71 @@ export async function handleApiKeyUsageDailyRequest(request, db, identity, apiKe
   catch (error) { if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400); return json({ error: "usage_unavailable" }, 503); }
 }
 
+
+function usageCsvCell(value) {
+  let text = String(value ?? "");
+  if (/^[\t\r\n]/.test(text) || /^[\s]*[=+@-]/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+export async function exportUsageEventsCsv(db, tenantId, { since, until, eventType = "", limit = 5000 } = {}, now = Math.floor(Date.now() / 1000)) {
+  validId(tenantId, "tenantId");
+  const start = since ?? monthStart(now);
+  const end = until ?? now + 1;
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start || end - start > 366 * 86400) {
+    throw new RangeError("usage event range is invalid or exceeds 366 days");
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 5000) throw new RangeError("limit must be 1-5000");
+  if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  const result = await db.prepare(
+    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) ORDER BY occurred_at DESC,id DESC LIMIT ?"
+  ).bind(tenantId, start, end, eventType, eventType, limit).all();
+  const columns = ["id", "event_type", "units", "agent_id", "occurred_at"];
+  const rows = [columns.join(","), ...(result.results || []).map((row) => [
+    row.id, row.event_type, row.units, row.agent_id, row.occurred_at,
+  ].map(usageCsvCell).join(","))];
+  return new Response(rows.join("\r\n") + "\r\n", {
+    status: 200,
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": 'attachment; filename="usage-events.csv"',
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+export async function handleUsageEventsCsvExportRequest(request, db, identity) {
+  if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "usage:read")) return json({ error: "insufficient_scope" }, 403);
+  const url = new URL(request.url);
+  const allowed = new Set(["since", "until", "eventType", "limit"]);
+  const keys = [...url.searchParams.keys()];
+  if (keys.some((key) => !allowed.has(key)) ||
+      [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+      [...url.searchParams.entries()].some(([, value]) => value === "")) {
+    return json({ error: "invalid_usage_parameter" }, 400);
+  }
+  const parse = (name) => {
+    const raw = url.searchParams.get(name);
+    if (raw === null) return undefined;
+    if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
+    return value;
+  };
+  try {
+    return await exportUsageEventsCsv(db, identity.tenantId, {
+      since: parse("since"), until: parse("until"), limit: parse("limit"),
+      eventType: url.searchParams.get("eventType") || "",
+    });
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+    return json({ error: "usage_unavailable" }, 503);
+  }
+}
+
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { exportUsageEventsCsv, handleUsageEventsCsvExportRequest,  getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -248,5 +248,37 @@ test("API key daily usage route requires both scopes and validates before DB",as
  assert.equal(denied.status,403);
  const invalid=await handleApiKeyUsageDailyRequest(new Request(url+"&unknown=x"),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
  assert.equal(invalid.status,400);
+ assert.equal(db.calls.length,0);
+});
+
+
+test("tenant usage event CSV export is tenant-scoped, bounded, ordered and spreadsheet-safe", async () => {
+ const db=fakeDb({events:[{id:"=cmd",event_type:"message.accepted",units:3,agent_id:"agent-1",occurred_at:150,request_id:"private-request"}]});
+ const response=await exportUsageEventsCsv(db,"tenant-1",{since:100,until:200,eventType:"message.accepted",limit:10});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get("content-disposition"),/usage-events\.csv/);
+ const body=await response.text();
+ assert.ok(body.startsWith("id,event_type,units,agent_id,occurred_at\r\n"));
+ assert.ok(body.includes('"\'=cmd"'));
+ assert.ok(body.endsWith("\r\n"));
+ assert.ok(!body.includes("request_id"));
+ assert.match(db.calls[0].sql,/FROM usage_events WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+ assert.match(db.calls[0].sql,/ORDER BY occurred_at DESC,id DESC LIMIT \?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200,"message.accepted","message.accepted",10]);
+ await assert.rejects(()=>exportUsageEventsCsv(fakeDb(),"tenant-1",{limit:5001}),/1-5000/);
+ await assert.rejects(()=>exportUsageEventsCsv(fakeDb(),"tenant-1",{since:100,until:100}),/366 days/);
+});
+
+test("tenant usage event CSV HTTP export is scope-first and rejects malformed parameters before DB",async()=>{
+ const deniedDb=fakeDb();
+ const denied=await handleUsageEventsCsvExportRequest(new Request("https://hub/v1/usage/events/export.csv"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const db=fakeDb();
+ const identity={tenantId:"tenant-1",scopes:["usage:read"]};
+ for(const query of ["?limit=1&limit=2","?since=","?unknown=1","?since=nope","?eventType="]){
+  const response=await handleUsageEventsCsvExportRequest(new Request("https://hub/v1/usage/events/export.csv"+query),db,identity);
+  assert.equal(response.status,400,query);
+ }
  assert.equal(db.calls.length,0);
 });
