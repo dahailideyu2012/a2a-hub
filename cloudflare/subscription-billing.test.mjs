@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,exportBillingInvoicesCsv} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -352,4 +352,40 @@ test("invoice summary route enforces billing:read before DB and rejects query pa
  const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),okDb,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(ok.status,200);
  assert.deepEqual(await ok.json(),{groups:[]});
+});
+
+
+test("billing invoice CSV export is tenant-scoped, bounded, deterministic and spreadsheet-safe",async()=>{
+ const db=dbMock({allRows:[{
+  id:"=HYPERLINK(1)",subscription_id:"sub-1",provider_invoice_id:"inv-1",invoice_number:"INV-1",
+  status:"paid",currency:"USD",amount_due:1250,amount_paid:1250,period_start:100,period_end:200,
+  issued_at:110,paid_at:120,created_at:130,
+ }]});
+ const response=await exportBillingInvoicesCsv(db,"tenant-1",{limit:10,status:"paid",subscriptionId:"sub-1",since:100,until:200});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get("content-type"),/text\\/csv/);
+ assert.match(response.headers.get("content-disposition"),/billing-invoices\\.csv/);
+ const body=await response.text();
+ assert.ok(body.startsWith("id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at\\r\\n"));
+ assert.ok(body.includes("\\\"'=HYPERLINK(1)\\\""));
+ assert.ok(body.endsWith("\\r\\n"));
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND status=\\? AND subscription_id=\\? AND created_at>=\\? AND created_at<\\?/);
+ assert.match(db.calls[0].sql,/ORDER BY created_at DESC,id DESC LIMIT \\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","paid","sub-1",100,200,10]);
+ await assert.rejects(()=>exportBillingInvoicesCsv(dbMock(),"tenant-1",{limit:5001}),/1-5000/);
+ await assert.rejects(()=>exportBillingInvoicesCsv(dbMock(),"tenant-1",{since:100,until:100}),/time range is invalid/);
+});
+
+test("billing invoice CSV HTTP route enforces scope and rejects malformed filters before DB",async()=>{
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/export.csv"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const db=dbMock();
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ for(const query of ["?limit=1&limit=2","?status=","?unknown=1","?since=nope","?subscriptionId="]){
+  const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/export.csv"+query),db,identity);
+  assert.equal(response.status,400,query);
+ }
+ assert.equal(db.calls.length,0);
 });
