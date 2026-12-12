@@ -176,6 +176,50 @@ export async function listApiKeyUsageEvents(db,tenantId,apiKeyId,{since,until,li
   return {items,nextCursor:rows.length>limit?items.at(-1).id:null,period:{since:start,until:end}};
 }
 
+export async function listApiKeyUsageBreakdown(db,tenantId,apiKeyId,{since,until,now=Math.floor(Date.now()/1000)}={}){
+  validId(tenantId,"tenantId");
+  validId(apiKeyId,"apiKeyId");
+  const start=since??monthStart(now),end=until??now+1;
+  if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(end)||end<=start||end-start>366*86400)throw new RangeError("usage time range is invalid or exceeds 366 days");
+  const result=await db.prepare("SELECT k.id AS api_key_id,k.label,k.key_prefix,k.status,k.expires_at,u.event_type,COUNT(u.id) AS event_count,COALESCE(SUM(u.units),0) AS units,MIN(u.occurred_at) AS first_event_at,MAX(u.occurred_at) AS last_event_at FROM api_keys k LEFT JOIN usage_events u ON u.tenant_id=k.tenant_id AND u.api_key_id=k.id AND u.occurred_at>=? AND u.occurred_at<? WHERE k.tenant_id=? AND k.id=? GROUP BY k.id,k.label,k.key_prefix,k.status,k.expires_at,u.event_type ORDER BY u.event_type ASC").bind(start,end,tenantId,apiKeyId).all();
+  const rows=result.results||[];
+  if(!rows.length)return null;
+  const first=rows[0];
+  return {
+    apiKey:{id:first.api_key_id,label:first.label,prefix:first.key_prefix,status:first.status,expiresAt:first.expires_at??null},
+    period:{since:start,until:end},
+    items:rows.filter(row=>row.event_type!==null).map(row=>({eventType:row.event_type,eventCount:Number(row.event_count||0),units:Number(row.units||0),firstEventAt:row.first_event_at??null,lastEventAt:row.last_event_at??null})),
+  };
+}
+
+export async function handleApiKeyUsageBreakdownRequest(request,db,identity,apiKeyId){
+  if(!identity?.tenantId)return json({error:"unauthorized"},401);
+  if(request.method!=="GET")return json({error:"method_not_allowed"},405);
+  const scopes=identity.scopes||[];
+  if(!scopes.includes("*")&&(!scopes.includes("keys:read")||!scopes.includes("usage:read")))return json({error:"insufficient_scope"},403);
+  let id;
+  try{id=decodeURIComponent(apiKeyId);validId(id,"apiKeyId");}
+  catch{return json({error:"invalid_api_key_id"},400);}
+  const url=new URL(request.url);
+  const allowed=new Set(["since","until"]);
+  if([...url.searchParams.keys()].some(key=>!allowed.has(key))||[...allowed].some(key=>url.searchParams.getAll(key).length>1)||[...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_usage_parameter"},400);
+  const parse=(name)=>{
+    const raw=url.searchParams.get(name);
+    if(raw===null)return undefined;
+    if(!/^\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+    const value=Number(raw);
+    if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
+    return value;
+  };
+  try{
+    const result=await listApiKeyUsageBreakdown(db,identity.tenantId,id,{since:parse("since"),until:parse("until")});
+    return result?json(result):json({error:"api_key_not_found"},404);
+  }catch(error){
+    if(error instanceof TypeError||error instanceof RangeError)return json({error:"invalid_request",detail:error.message},400);
+    return json({error:"usage_unavailable"},503);
+  }
+}
+
 export async function handleApiKeyUsageEventsRequest(request,db,identity,apiKeyId){
   if(!identity?.tenantId)return json({error:"unauthorized"},401);
   if(request.method!=="GET")return json({error:"method_not_allowed"},405);
