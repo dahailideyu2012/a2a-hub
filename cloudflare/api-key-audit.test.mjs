@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { appendAuditEvent, listAuditEvents, handleAuditRequest } from "./api-key-audit.js";
 
-function db(rows = []) {
+function db(rows = [], cursor = null) {
   const calls = [];
   return { calls, prepare(sql) { return { bind(...args) { return {
+    async first() { calls.push({ sql, args }); return cursor; },
     async run() { calls.push({ sql, args }); return { meta: { changes: 1 } }; },
     async all() { calls.push({ sql, args }); return { results: rows }; },
   }; } }; } };
