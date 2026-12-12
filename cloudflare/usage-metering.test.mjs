@@ -302,3 +302,35 @@ test("API key usage event HTTP enforces both scopes and rejects invalid cursors 
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
 });
+
+
+test("API key usage breakdown groups event types and retains revoked-key metadata without credentials",async()=>{
+ const db=fakeDb({events:[
+  {api_key_id:"key-1",label:"Worker",key_prefix:"a2a_live_abc",status:"revoked",expires_at:180,event_type:"task.completed",event_count:2,units:7,first_event_at:110,last_event_at:150},
+  {api_key_id:"key-1",label:"Worker",key_prefix:"a2a_live_abc",status:"revoked",expires_at:180,event_type:"task.submitted",event_count:1,units:2,first_event_at:120,last_event_at:120},
+ ]});
+ const out=await listApiKeyUsageBreakdown(db,"tenant-1","key-1",{since:100,until:200,now:100});
+ assert.equal(out.apiKey.status,"revoked");
+ assert.deepEqual(out.items.map(x=>[x.eventType,x.eventCount,x.units]),[["task.completed",2,7],["task.submitted",1,2]]);
+ assert.match(db.calls[0].sql,/u\.tenant_id=k\.tenant_id AND u\.api_key_id=k\.id/);
+ assert.match(db.calls[0].sql,/WHERE k\.tenant_id=\? AND k\.id=\?/);
+ assert.deepEqual(db.calls[0].args,[100,200,"tenant-1","key-1"]);
+ assert.doesNotMatch(JSON.stringify(out),/key_hash|secret|credential/i);
+});
+
+test("API key usage breakdown HTTP enforces both scopes and validates before DB",async()=>{
+ const identity={tenantId:"tenant-1",scopes:["keys:read","usage:read"]};
+ const deniedDb=fakeDb();
+ const denied=await handleApiKeyUsageBreakdownRequest(new Request("https://hub/v1/api-keys/key-1/usage/breakdown"),deniedDb,{tenantId:"tenant-1",scopes:["keys:read"]},"key-1");
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const db=fakeDb({events:[{api_key_id:"key-1",label:"Worker",key_prefix:"p",status:"active",expires_at:null,event_type:"task.completed",event_count:1,units:3,first_event_at:150,last_event_at:150}]});
+ const ok=await handleApiKeyUsageBreakdownRequest(new Request("https://hub/v1/api-keys/key-1/usage/breakdown?since=100&until=200"),db,identity,"key-1");
+ assert.equal(ok.status,200);
+ for(const query of ["since=","since=1&since=2","unknown=1","since=abc"]){
+  const invalidDb=fakeDb();
+  const response=await handleApiKeyUsageBreakdownRequest(new Request("https://hub/v1/api-keys/key-1/usage/breakdown?"+query),invalidDb,identity,"key-1");
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
+});
