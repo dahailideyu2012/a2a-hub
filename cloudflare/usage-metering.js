@@ -246,7 +246,15 @@ export async function handleUsageRequest(request, db, identity) {
     return json({ error: "not_found" }, 404);
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
-  if (url.pathname === "/v1/usage/daily") {\n    const allowed = new Set(["since", "until", "eventType"]);\n    const keys = [...url.searchParams.keys()];\n    if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) || [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_usage_parameter" }, 400);\n    const parseInteger = (name) => { const raw = url.searchParams.get(name); if (raw === null) return undefined; if (!/^\\d+$/.test(raw)) throw new TypeError(name + " must be an integer"); const value = Number(raw); if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer"); return value; };\n    try { return json(await getUsageDailySeries(db, identity.tenantId, { since: parseInteger("since"), until: parseInteger("until"), eventType: url.searchParams.get("eventType") || "" })); }\n    catch (error) { if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400); return json({ error: "usage_unavailable" }, 503); }\n  }\n  if (url.pathname === "/v1/usage/events") {
+  if (url.pathname === "/v1/usage/daily") {
+    const allowed = new Set(["since", "until", "eventType"]);
+    const keys = [...url.searchParams.keys()];
+    if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) || [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_usage_parameter" }, 400);
+    const parseInteger = (name) => { const raw = url.searchParams.get(name); if (raw === null) return undefined; if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer"); const value = Number(raw); if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer"); return value; };
+    try { return json(await getUsageDailySeries(db, identity.tenantId, { since: parseInteger("since"), until: parseInteger("until"), eventType: url.searchParams.get("eventType") || "" })); }
+    catch (error) { if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400); return json({ error: "usage_unavailable" }, 503); }
+  }
+  if (url.pathname === "/v1/usage/events") {
     const allowed = new Set(["since", "until", "limit", "after", "eventType"]);
     if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) return json({ error: "invalid_usage_parameter" }, 400);
     const parseInteger = (name) => {
