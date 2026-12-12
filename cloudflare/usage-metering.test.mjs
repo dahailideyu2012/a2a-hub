@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, listAgentUsageBreakdown, handleAgentUsageBreakdownRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -183,4 +183,35 @@ test("Agent usage event HTTP enforces both scopes and rejects invalid cursors be
  const invalid=await handleAgentUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
+});
+
+
+test("Agent usage breakdown groups event types without losing disabled Agent identity",async()=>{
+ const db=fakeDb({events:[
+  {agent_id:"agent-1",external_id:"external-1",display_name:"Worker",protocol:"a2a",status:"disabled",event_type:"task.completed",event_count:2,units:7,first_event_at:110,last_event_at:150},
+  {agent_id:"agent-1",external_id:"external-1",display_name:"Worker",protocol:"a2a",status:"disabled",event_type:"task.submitted",event_count:1,units:2,first_event_at:120,last_event_at:120},
+ ]});
+ const out=await listAgentUsageBreakdown(db,"tenant-1","agent-1",{since:100,until:200,now:100});
+ assert.equal(out.agent.status,"disabled");
+ assert.deepEqual(out.items.map(x=>[x.eventType,x.eventCount,x.units]),[["task.completed",2,7],["task.submitted",1,2]]);
+ assert.match(db.calls[0].sql,/u\.tenant_id=a\.tenant_id AND u\.agent_id=a\.id/);
+ assert.match(db.calls[0].sql,/WHERE a\.tenant_id=\? AND a\.id=\?/);
+ assert.deepEqual(db.calls[0].args,[100,200,"tenant-1","agent-1"]);
+});
+
+test("Agent usage breakdown HTTP enforces both scopes and validates before DB",async()=>{
+ const identity={tenantId:"tenant-1",scopes:["agents:read","usage:read"]};
+ const deniedDb=fakeDb();
+ const denied=await handleAgentUsageBreakdownRequest(new Request("https://hub/v1/agents/agent-1/usage/breakdown"),deniedDb,{tenantId:"tenant-1",scopes:["agents:read"]},"agent-1");
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const db=fakeDb({events:[{agent_id:"agent-1",external_id:"x",display_name:"Worker",protocol:"a2a",status:"active",event_type:"task.completed",event_count:1,units:3,first_event_at:150,last_event_at:150}]});
+ const ok=await handleAgentUsageBreakdownRequest(new Request("https://hub/v1/agents/agent-1/usage/breakdown?since=100&until=200"),db,identity,"agent-1");
+ assert.equal(ok.status,200);
+ for(const query of ["since=","since=1&since=2","unknown=1","since=abc"]){
+  const invalidDb=fakeDb();
+  const response=await handleAgentUsageBreakdownRequest(new Request("https://hub/v1/agents/agent-1/usage/breakdown?"+query),invalidDb,identity,"agent-1");
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
 });
