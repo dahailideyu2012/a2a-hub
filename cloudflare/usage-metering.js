@@ -235,23 +235,36 @@ export async function handleApiKeyUsageRequest(request,db,identity,apiKeyId){
 
 function csvField(value) {
   let text = String(value ?? "");
-  if (text.startsWith("=") || text.startsWith("+") || text.startsWith("-") || text.startsWith("@") || text.startsWith("\\t") || text.startsWith("\\r")) text = "'" + text;
+  if (/^[\s]*[=+\-@]/.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
-export async function exportUsageEventsCsv(db,tenantId,{since,until,limit=5000,now=Math.floor(Date.now()/1000)}={}){
-  validId(tenantId,"tenantId");
-  const start=since??monthStart(now),end=until??now+1;
-  if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(end)||end<=start||end-start>366*86400)throw new RangeError("usage time range is invalid or exceeds 366 days");
-  if(!Number.isInteger(limit)||limit<1||limit>5000)throw new RangeError("export limit must be 1-5000");
-  const result=await db.prepare("SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? ORDER BY occurred_at ASC,id ASC LIMIT ?").bind(tenantId,start,end,limit).all();
-  const lines=["id,event_type,units,agent_id,api_key_id,occurred_at"];
-  for(const row of result.results||[])lines.push([row.id,row.event_type,row.units,row.agent_id,row.api_key_id,row.occurred_at].map(csvField).join(","));
-  return new Response(lines.join("\\r\\n")+"\\r\\n",{status:200,headers:{
-    "content-type":"text/csv; charset=utf-8",
-    "content-disposition":'attachment; filename="usage-events.csv"',
-    "cache-control":"no-store",
-    "x-content-type-options":"nosniff",
+export async function exportUsageEventsCsv(db, tenantId, {
+  since, until, limit = 5000, eventType = "", agentId = "", apiKeyId = "",
+  now = Math.floor(Date.now() / 1000),
+} = {}) {
+  validId(tenantId, "tenantId");
+  const start = since ?? monthStart(now);
+  const end = until ?? now + 1;
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start || end - start > 366 * 86400) {
+    throw new RangeError("usage time range is invalid or exceeds 366 days");
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 5000) throw new RangeError("export limit must be 1-5000");
+  if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  if (agentId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(agentId)) throw new TypeError("agentId is invalid");
+  if (apiKeyId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(apiKeyId)) throw new TypeError("apiKeyId is invalid");
+  const sql = "SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND (?='' OR agent_id=?) AND (?='' OR api_key_id=?) ORDER BY occurred_at ASC,id ASC LIMIT ?";
+  const args = [tenantId, start, end, eventType, eventType, agentId, agentId, apiKeyId, apiKeyId, limit];
+  const result = await db.prepare(sql).bind(...args).all();
+  const lines = ["id,event_type,units,agent_id,api_key_id,occurred_at"];
+  for (const row of result.results || []) {
+    lines.push([row.id, row.event_type, row.units, row.agent_id, row.api_key_id, row.occurred_at].map(csvField).join(","));
+  }
+  return new Response(lines.join("\r\n") + "\r\n", { status: 200, headers: {
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": 'attachment; filename="usage-events.csv"',
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
   }});
 }
 
@@ -263,7 +276,7 @@ export async function handleUsageRequest(request, db, identity) {
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
   if (url.pathname === "/v1/usage/export.csv") {
-    const allowed = new Set(["since", "until", "limit"]);
+    const allowed = new Set(["since", "until", "limit", "eventType", "agentId", "apiKeyId"]);
     if ([...url.searchParams.keys()].some((key) => !allowed.has(key)) ||
         [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
         [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_usage_parameter" }, 400);
@@ -278,6 +291,9 @@ export async function handleUsageRequest(request, db, identity) {
     try {
       return await exportUsageEventsCsv(db, identity.tenantId, {
         since: parse("since"), until: parse("until"), limit: parse("limit"),
+        eventType: url.searchParams.get("eventType") || "",
+        agentId: url.searchParams.get("agentId") || "",
+        apiKeyId: url.searchParams.get("apiKeyId") || "",
       });
     } catch (error) {
       if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
