@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
   const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
+      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("agent_id=?") && sql.includes("AND id=? LIMIT 1")) return agentUsageCursor;
       if (sql.includes("FROM agents a LEFT JOIN usage_events")) return agentUsage;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
@@ -157,5 +158,29 @@ test("Agent usage summary returns 404 for foreign or missing Agents",async()=>{
  const db=fakeDb({agentUsage:null});
  const response=await handleAgentUsageRequest(new Request("https://hub/v1/agents/foreign/usage"),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"foreign");
  assert.equal(response.status,404);
+ assert.equal(db.calls.length,1);
+});
+
+test("Agent usage event history uses tenant-Agent-time-bound stable keyset pagination",async()=>{
+ const db=fakeDb({agentUsageCursor:{id:"event-b",occurred_at:123},events:[
+  {id:"event-c",event_type:"task.completed",units:3,agent_id:"agent-1",api_key_id:"key-1",occurred_at:123},
+  {id:"event-d",event_type:"task.completed",units:2,agent_id:"agent-1",api_key_id:"key-1",occurred_at:124},
+ ]});
+ const out=await listAgentUsageEvents(db,"tenant-1","agent-1",{since:100,until:200,after:"event-b",limit:2,now:100});
+ assert.equal(out.items[0].id,"event-c");
+ assert.equal(out.items[0].agentId,"agent-1");
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? AND id=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","agent-1",100,200,"event-b"]);
+ assert.ok(db.calls[1].sql.includes("occurred_at>? OR (occurred_at=? AND id>?)"));
+ assert.ok(db.calls[1].sql.includes("ORDER BY occurred_at ASC,id ASC"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","agent-1",100,200,123,123,"event-b",3]);
+});
+test("Agent usage event HTTP enforces both scopes and rejects invalid cursors before page access",async()=>{
+ const db=fakeDb({agentUsageCursor:null});
+ const url="https://hub/v1/agents/agent-1/usage/events?after=event-foreign";
+ const denied=await handleAgentUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["agents:read"]},"agent-1");
+ assert.equal(denied.status,403);
+ const invalid=await handleAgentUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
+ assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
 });

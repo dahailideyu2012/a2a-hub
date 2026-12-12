@@ -135,3 +135,10 @@ test("Agent usage summary is routed through the authenticated tenant gateway",as
  assert.equal((await response.json()).error,"agent_not_found");
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM agents a LEFT JOIN usage_events")));
 });
+
+test("Agent usage event history is routed through the authenticated tenant gateway",async()=>{
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/agents/agent-1/usage/events"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND agent_id=?")));
+});
