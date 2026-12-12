@@ -9,7 +9,7 @@ function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnit
     async first() {
       calls.push({ sql, args });
       if (sql.includes("FROM api_keys k LEFT JOIN usage_events")) return apiKeyUsage;
-      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("api_key_id=?")) return apiKeyUsageCursor;
+      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("api_key_id=?") && sql.includes("AND id=? LIMIT 1")) return apiKeyUsageCursor;
       if (sql.includes("SELECT id,occurred_at FROM usage_events")) return cursor;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
