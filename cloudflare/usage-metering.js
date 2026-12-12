@@ -135,22 +135,23 @@ export async function getAgentUsageSummary(db,tenantId,agentId,{since,until,now=
   };
 }
 
-export async function listAgentUsageEvents(db,tenantId,agentId,{since,until,limit=50,after="",now=Math.floor(Date.now()/1000)}={}){
+export async function listAgentUsageEvents(db,tenantId,agentId,{since,until,limit=50,after="",eventType="",now=Math.floor(Date.now()/1000)}={}){
   validId(tenantId,"tenantId");
   validId(agentId,"agentId");
   const start=since??monthStart(now),end=until??now+1;
   if(!Number.isSafeInteger(start)||start<0||!Number.isSafeInteger(end)||end<=start||end-start>366*86400)throw new RangeError("usage time range is invalid or exceeds 366 days");
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
   if(after&&!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))throw new TypeError("cursor is invalid");
+  if(eventType&&!EVENT_TYPES.has(eventType))throw new TypeError("eventType is unsupported");
   let cursor=null;
   if(after){
-    cursor=await db.prepare("SELECT id,occurred_at FROM usage_events WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? AND id=? LIMIT 1").bind(tenantId,agentId,start,end,after).first();
+    cursor=await db.prepare("SELECT id,occurred_at FROM usage_events WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND id=? LIMIT 1").bind(tenantId,agentId,start,end,eventType,eventType,after).first();
     if(!cursor)throw new TypeError("cursor is invalid for this Agent and time window");
   }
   const sql=cursor
-    ?"SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? AND (occurred_at>? OR (occurred_at=? AND id>?)) ORDER BY occurred_at ASC,id ASC LIMIT ?"
-    :"SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? ORDER BY occurred_at ASC,id ASC LIMIT ?";
-  const args=[tenantId,agentId,start,end];
+    ?"SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND (occurred_at>? OR (occurred_at=? AND id>?)) ORDER BY occurred_at ASC,id ASC LIMIT ?"
+    :"SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events WHERE tenant_id=? AND agent_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) ORDER BY occurred_at ASC,id ASC LIMIT ?";
+  const args=[tenantId,agentId,start,end,eventType,eventType];
   if(cursor)args.push(cursor.occurred_at,cursor.occurred_at,cursor.id);
   args.push(limit+1);
   const result=await db.prepare(sql).bind(...args).all();
@@ -168,7 +169,7 @@ export async function handleAgentUsageEventsRequest(request,db,identity,agentId)
   try{id=decodeURIComponent(agentId);validId(id,"agentId");}
   catch{return json({error:"invalid_agent_id"},400);}
   const url=new URL(request.url);
-  const allowed=new Set(["since","until","limit","after"]);
+  const allowed=new Set(["since","until","limit","after","eventType"]);
   const keys=[...url.searchParams.keys()];
   if(keys.some(key=>!allowed.has(key))||[...allowed].some(key=>url.searchParams.getAll(key).length>1)||[...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_usage_parameter"},400);
   const parse=(name)=>{
@@ -180,7 +181,7 @@ export async function handleAgentUsageEventsRequest(request,db,identity,agentId)
     return value;
   };
   try{
-    return json(await listAgentUsageEvents(db,identity.tenantId,id,{since:parse("since"),until:parse("until"),limit:parse("limit"),after:url.searchParams.get("after")||""}));
+    return json(await listAgentUsageEvents(db,identity.tenantId,id,{since:parse("since"),until:parse("until"),limit:parse("limit"),after:url.searchParams.get("after")||"",eventType:url.searchParams.get("eventType")||""}));
   }catch(error){
     if(error instanceof TypeError||error instanceof RangeError)return json({error:"invalid_request",detail:error.message},400);
     return json({error:"usage_unavailable"},503);
