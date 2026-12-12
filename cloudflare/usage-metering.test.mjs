@@ -266,7 +266,7 @@ test("tenant usage event CSV export is tenant-scoped, bounded, ordered and sprea
  assert.match(db.calls[0].sql,/ORDER BY occurred_at DESC,id DESC LIMIT \?/);
  assert.deepEqual(db.calls[0].args,["tenant-1",100,200,"message.accepted","message.accepted",10]);
  await assert.rejects(()=>exportUsageEventsCsv(fakeDb(),"tenant-1",{limit:5001}),/1-5000/);
- await assert.rejects(()=>exportUsageEventsCsv(dbMock(),"tenant-1",{since:100,until:100}),/366 days/);
+ await assert.rejects(()=>exportUsageEventsCsv(fakeDb(),"tenant-1",{since:100,until:100}),/366 days/);
 });
 
 test("tenant usage event CSV HTTP export is scope-first and rejects malformed parameters before DB",async()=>{
