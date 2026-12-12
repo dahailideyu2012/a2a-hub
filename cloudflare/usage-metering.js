@@ -239,6 +239,37 @@ export async function getUsageDailySeries(db, tenantId, { since, until, eventTyp
   };
 }
 
+
+export async function getAgentUsageDailySeries(db, tenantId, agentId, { since, until, eventType = "" } = {}, now = Math.floor(Date.now() / 1000)) {
+  validId(tenantId, "tenantId");
+  validId(agentId, "agentId");
+  const start = since ?? monthStart(now);
+  const end = until ?? now + 1;
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start) throw new RangeError("usage time range is invalid");
+  if (end - start > 366 * 86400) throw new RangeError("usage daily range cannot exceed 366 days");
+  if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  const result = await db.prepare(
+    "SELECT strftime('%Y-%m-%d', u.occurred_at, 'unixepoch') AS day, COUNT(*) AS event_count, COALESCE(SUM(u.units),0) AS units FROM usage_events u INNER JOIN agents a ON a.id=u.agent_id AND a.tenant_id=u.tenant_id WHERE u.tenant_id=? AND u.agent_id=? AND u.occurred_at>=? AND u.occurred_at<? AND (?='' OR u.event_type=?) GROUP BY day ORDER BY day ASC"
+  ).bind(tenantId, agentId, start, end, eventType, eventType).all();
+  return { agentId, period: { since: start, until: end }, days: (result.results || []).map((row) => ({ date: row.day, eventCount: Number(row.event_count || 0), units: Number(row.units || 0) })) };
+}
+
+export async function handleAgentUsageDailyRequest(request, db, identity, agentId) {
+  if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  const scopes = identity.scopes || [];
+  if (!scopes.includes("*") && (!scopes.includes("agents:read") || !scopes.includes("usage:read"))) return json({ error: "insufficient_scope" }, 403);
+  let id;
+  try { id = decodeURIComponent(agentId); validId(id, "agentId"); } catch { return json({ error: "invalid_agent_id" }, 400); }
+  const url = new URL(request.url);
+  const allowed = new Set(["since", "until", "eventType"]);
+  const keys = [...url.searchParams.keys()];
+  if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) || [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_usage_parameter" }, 400);
+  const parse = (name) => { const raw = url.searchParams.get(name); if (raw === null) return undefined; if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer"); const value = Number(raw); if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer"); return value; };
+  try { return json(await getAgentUsageDailySeries(db, identity.tenantId, id, { since: parse("since"), until: parse("until"), eventType: url.searchParams.get("eventType") || "" })); }
+  catch (error) { if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400); return json({ error: "usage_unavailable" }, 503); }
+}
+
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
