@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getApiKeyUsageSummary, handleApiKeyUsageRequest, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], cursor = null } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], cursor = null, apiKeyUsage = null } = {}) {
   const calls = [];
   const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
+      if (sql.includes("FROM api_keys k LEFT JOIN usage_events")) return apiKeyUsage;
       if (sql.includes("SELECT id,occurred_at FROM usage_events")) return cursor;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
@@ -245,4 +246,34 @@ test("usage event first page includes the filtered API key identifier in its saf
   }, 1764547200);
   assert.equal(result.items[0].apiKeyId, "key-1");
   assert.match(db.calls[0].sql, /SELECT id,event_type,units,agent_id,api_key_id,occurred_at FROM usage_events/);
+});
+
+test("API key usage summary is tenant-bound, aggregates revoked-key history and returns no credentials",async()=>{
+ const db=fakeDb({apiKeyUsage:{id:"key-1",label:"Worker",key_prefix:"a2a_live_abc",status:"revoked",expires_at:1764547200,event_count:3,used:27,first_event_at:1764547201,last_event_at:1764547299}});
+ const out=await getApiKeyUsageSummary(db,"tenant-1","key-1",{since:1764547200,until:1764547300,now:1764547200});
+ assert.deepEqual(out,{apiKey:{id:"key-1",label:"Worker",prefix:"a2a_live_abc",status:"revoked",expiresAt:1764547200},period:{since:1764547200,until:1764547300},usage:{eventCount:3,units:27,firstEventAt:1764547201,lastEventAt:1764547299}});
+ assert.match(db.calls[0].sql,/u\.tenant_id=k\.tenant_id AND u\.api_key_id=k\.id/);
+ assert.match(db.calls[0].sql,/WHERE k\.tenant_id=\? AND k\.id=\?/);
+ assert.deepEqual(db.calls[0].args,[1764547200,1764547300,"tenant-1","key-1"]);
+ assert.doesNotMatch(JSON.stringify(out),/key_hash|secret|credential/i);
+});
+test("API key usage summary requires both read scopes and rejects invalid ranges before DB",async()=>{
+ const db=fakeDb();
+ const url="https://hub/v1/api-keys/key-1/usage";
+ const noUsage=await handleApiKeyUsageRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["keys:read"]},"key-1");
+ assert.equal(noUsage.status,403);
+ const noKey=await handleApiKeyUsageRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["usage:read"]},"key-1");
+ assert.equal(noKey.status,403);
+ const invalid=await handleApiKeyUsageRequest(new Request(url+"?since=200&until=100"),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
+ assert.equal(invalid.status,400);
+ assert.equal(db.calls.length,0);
+});
+test("API key usage summary HTTP returns 404 for foreign or missing key and rejects unknown query parameters",async()=>{
+ const db=fakeDb({apiKeyUsage:null});
+ const identity={tenantId:"tenant-1",scopes:["keys:read","usage:read"]};
+ const missing=await handleApiKeyUsageRequest(new Request("https://hub/v1/api-keys/key-foreign/usage"),db,identity,"key-foreign");
+ assert.equal(missing.status,404);
+ const unknown=await handleApiKeyUsageRequest(new Request("https://hub/v1/api-keys/key-1/usage?agentId=agent-1"),db,identity,"key-1");
+ assert.equal(unknown.status,400);
+ assert.equal(db.calls.length,1);
 });
