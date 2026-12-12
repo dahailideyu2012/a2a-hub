@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, exportUsageEventsCsv, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -183,4 +183,77 @@ test("Agent usage event HTTP enforces both scopes and rejects invalid cursors be
  const invalid=await handleAgentUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
+});
+
+test("tenant usage CSV export is bounded, tenant-scoped and spreadsheet-safe",async()=>{
+ const db=fakeDb({events:[{id:"=formula",event_type:"task.completed",units:3,agent_id:"agent-1",api_key_id:null,occurred_at:150}]});
+ const response=await exportUsageEventsCsv(db,"tenant-1",{since:100,until:200,limit:10,now:100});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get("content-type"),/text\/csv/);
+ assert.match(response.headers.get("content-disposition"),/usage-events\.csv/);
+ const body=await response.text();
+ assert.ok(body.startsWith("id,event_type,units,agent_id,api_key_id,occurred_at\r\n"));
+ assert.ok(body.includes("'=formula"));
+ assert.ok(body.endsWith("\r\n"));
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\? AND \(\?='' OR event_type=\?\) AND \(\?='' OR agent_id=\?\) AND \(\?='' OR api_key_id=\?\) ORDER BY occurred_at ASC,id ASC LIMIT \?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200,"","","","","","",10]);
+ await assert.rejects(()=>exportUsageEventsCsv(fakeDb(),"tenant-1",{since:100,until:200,limit:5001}),/1-5000/);
+});
+
+test("tenant usage CSV HTTP export is scope-first and rejects invalid query parameters before DB",async()=>{
+ const identity={tenantId:"tenant-1",scopes:["usage:read"]};
+ const deniedDb=fakeDb();
+ const denied=await handleUsageRequest(new Request("https://hub/v1/usage/export.csv?since=100&until=200"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const db=fakeDb({events:[]});
+ const ok=await handleUsageRequest(new Request("https://hub/v1/usage/export.csv?since=100&until=200&limit=10"),db,identity);
+ assert.equal(ok.status,200);
+ assert.match(ok.headers.get("content-type"),/text\/csv/);
+ for(const query of ["since=","since=1&since=2","unknown=1","limit=5001","since=abc"]){
+  const invalidDb=fakeDb();
+  const response=await handleUsageRequest(new Request("https://hub/v1/usage/export.csv?"+query),invalidDb,identity);
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
+});
+
+
+test("tenant CSV export neutralizes real spreadsheet control prefixes and emits RFC 4180 CRLF", async () => {
+  const db = fakeDb({ events: [
+    { id: "\t=SUM(A1:A2)", event_type: "task.completed", units: 1, agent_id: "agent-1", api_key_id: null, occurred_at: 150 },
+    { id: "  =1+1", event_type: "task.completed", units: 1, agent_id: "agent-1", api_key_id: null, occurred_at: 151 },
+    { id: "\r@cmd", event_type: "task.completed", units: 1, agent_id: "agent-1", api_key_id: null, occurred_at: 152 },
+  ] });
+  const response = await exportUsageEventsCsv(db, "tenant-1", { since: 100, until: 200, now: 100 });
+  const body = await response.text();
+  assert.ok(body.includes("'\t=SUM(A1:A2)"));
+  assert.ok(body.includes("'  =1+1"));
+  assert.ok(body.includes("'\r@cmd"));
+  assert.ok(body.includes("\r\n"));
+  assert.ok(!body.includes("\\r\\n"));
+  assert.equal((body.match(/\r\n/g) || []).length, 4);
+});
+
+test("tenant CSV export applies event type, Agent and API-key filters in tenant-bound SQL", async () => {
+  const db = fakeDb({ events: [] });
+  await exportUsageEventsCsv(db, "tenant-1", {
+    since: 100, until: 200, eventType: "task.completed", agentId: "agent-1", apiKeyId: "key-1", limit: 25, now: 100,
+  });
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\? AND \(\?='' OR event_type=\?\) AND \(\?='' OR agent_id=\?\) AND \(\?='' OR api_key_id=\?\)/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 200, "task.completed", "task.completed", "agent-1", "agent-1", "key-1", "key-1", 25]);
+});
+
+test("tenant CSV export HTTP accepts supported filters and rejects malformed filters before DB", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["usage:read"] };
+  const db = fakeDb({ events: [] });
+  const response = await handleUsageRequest(new Request("https://hub/v1/usage/export.csv?since=100&until=200&eventType=task.completed&agentId=agent-1&apiKeyId=key-1"), db, identity);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[0].args.slice(3, 9), ["task.completed", "task.completed", "agent-1", "agent-1", "key-1", "key-1"]);
+  for (const query of ["eventType=unknown", "agentId=bad%20id", "apiKeyId=bad%20id", "eventType=task.completed&eventType=task.submitted"]) {
+    const invalidDb = fakeDb();
+    const invalid = await handleUsageRequest(new Request("https://hub/v1/usage/export.csv?" + query), invalidDb, identity);
+    assert.equal(invalid.status, 400, query);
+    assert.equal(invalidDb.calls.length, 0, query);
+  }
 });
