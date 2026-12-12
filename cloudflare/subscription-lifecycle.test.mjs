@@ -15,6 +15,10 @@ function mockDb({ prior = null, current = { id: "sub-1", status: "active", cance
           calls.push({ sql, args: this.args });
           return sql.includes("FROM subscription_events") ? prior : current;
         },
+        async all() {
+          calls.push({ sql, args: this.args });
+          return { results: allRows };
+        },
       };
     },
     async batch(statements) {
@@ -121,8 +125,8 @@ test("subscription event history is tenant scoped, bounded, ordered and projects
     fromStatus: "active", toStatus: "active", occurredAt: 200,
   }]);
   assert.equal(result.nextCursor, null);
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\\? AND occurred_at>=\\? AND occurred_at<\\?/);
-  assert.match(db.calls[0].sql, /ORDER BY occurred_at DESC,id DESC LIMIT \\?/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+  assert.match(db.calls[0].sql, /ORDER BY occurred_at DESC,id DESC LIMIT \?/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 300, "", "", 11]);
   assert.doesNotMatch(JSON.stringify(result), /idempotencyKey|idempotency_key/);
 });
@@ -136,9 +140,9 @@ test("subscription event history binds cursor to tenant, time range and subscrip
     since: 100, until: 300, subscriptionId: "sub-1", after: "evt-cursor", limit: 5,
   });
   assert.equal(result.items[0].id, "evt-next");
-  assert.match(db.calls[0].sql, /tenant_id=\\? AND id=\\? AND occurred_at>=\\? AND occurred_at<\\?/);
+  assert.match(db.calls[0].sql, /tenant_id=\? AND id=\? AND occurred_at>=\? AND occurred_at<\?/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "evt-cursor", 100, 300, "sub-1", "sub-1"]);
-  assert.match(db.calls[1].sql, /occurred_at<\\? OR \\(occurred_at=\\? AND id<\\?\\)/);
+  assert.match(db.calls[1].sql, /occurred_at<\? OR \(occurred_at=\? AND id<\?\)/);
   assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 300, "sub-1", "sub-1", 200, 200, "evt-cursor", 6]);
 });
 
@@ -169,5 +173,5 @@ test("subscription event history rejects a cursor outside the current tenant or 
     /cursor is invalid/,
   );
   assert.equal(db.calls.length, 1);
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\\? AND id=\\?/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
 });
