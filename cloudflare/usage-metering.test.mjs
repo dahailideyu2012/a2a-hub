@@ -252,7 +252,7 @@ test("API key usage summary is tenant-bound, aggregates revoked-key history and 
  const db=fakeDb({apiKeyUsage:{id:"key-1",label:"Worker",key_prefix:"a2a_live_abc",status:"revoked",expires_at:1764547200,event_count:3,used:27,first_event_at:1764547201,last_event_at:1764547299}});
  const out=await getApiKeyUsageSummary(db,"tenant-1","key-1",{since:1764547200,until:1764547300,now:1764547200});
  assert.deepEqual(out,{apiKey:{id:"key-1",label:"Worker",prefix:"a2a_live_abc",status:"revoked",expiresAt:1764547200},period:{since:1764547200,until:1764547300},usage:{eventCount:3,units:27,firstEventAt:1764547201,lastEventAt:1764547299}});
- assert.match(db.calls[0].sql,/k\.tenant_id=u\.tenant_id AND u\.api_key_id=k\.id/);
+ assert.match(db.calls[0].sql,/u\.tenant_id=k\.tenant_id AND u\.api_key_id=k\.id/);
  assert.match(db.calls[0].sql,/WHERE k\.tenant_id=\? AND k\.id=\?/);
  assert.deepEqual(db.calls[0].args,[1764547200,1764547300,"tenant-1","key-1"]);
  assert.doesNotMatch(JSON.stringify(out),/key_hash|secret|credential/i);
