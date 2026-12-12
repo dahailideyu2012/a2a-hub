@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, exportUsageEventsCsv, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null, tenantUsageCursor = null } = {}) {
   const calls = [];
   const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
       if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("agent_id=?") && sql.includes("AND id=? LIMIT 1")) return agentUsageCursor;
+      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("AND id=? LIMIT 1")) return tenantUsageCursor;
       if (sql.includes("FROM agents a LEFT JOIN usage_events")) return agentUsage;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
@@ -88,7 +89,8 @@ test("usage event history is tenant-scoped, filtered and cursor-paginated", asyn
   assert.equal(result.items[0].units, 2);
   assert.equal(result.nextCursor, "event-1");
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "", "message.accepted", "message.accepted", 2]);
+  assert.match(db.calls[0].sql, /ORDER BY occurred_at ASC,id ASC LIMIT \?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "message.accepted", "message.accepted", 2]);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 100, until: 100 }), /time range is invalid/);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 1, until: 40000000 }), /366 days/);
 });
@@ -255,5 +257,48 @@ test("tenant CSV export HTTP accepts supported filters and rejects malformed fil
     const invalid = await handleUsageRequest(new Request("https://hub/v1/usage/export.csv?" + query), invalidDb, identity);
     assert.equal(invalid.status, 400, query);
     assert.equal(invalidDb.calls.length, 0, query);
+  }
+});
+
+
+test("tenant usage event history uses chronological tenant/time/filter-bound keyset pagination", async () => {
+  const db = fakeDb({
+    tenantUsageCursor: { id: "event-b", occurred_at: 123 },
+    events: [
+      { id: "event-c", event_type: "message.accepted", units: 3, agent_id: "agent-1", occurred_at: 123 },
+      { id: "event-d", event_type: "message.accepted", units: 2, agent_id: "agent-2", occurred_at: 124 },
+    ],
+  });
+  const out = await listUsageEvents(db, "tenant-1", {
+    since: 100, until: 200, eventType: "message.accepted", after: "event-b", limit: 2,
+  }, 100);
+  assert.deepEqual(out.items.map(x => x.id), ["event-c", "event-d"]);
+  assert.equal(out.nextCursor, null);
+  assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND id=? LIMIT 1"));
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 200, "message.accepted", "message.accepted", "event-b"]);
+  assert.ok(db.calls[1].sql.includes("(occurred_at>? OR (occurred_at=? AND id>?))"));
+  assert.ok(db.calls[1].sql.includes("ORDER BY occurred_at ASC,id ASC LIMIT ?"));
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 200, "message.accepted", "message.accepted", 123, 123, "event-b", 3]);
+});
+
+test("tenant usage cursor rejects foreign, out-of-window and cross-filter cursors before page query", async () => {
+  const db = fakeDb({ tenantUsageCursor: null });
+  await assert.rejects(() => listUsageEvents(db, "tenant-1", {
+    since: 100, until: 200, eventType: "task.completed", after: "event-foreign",
+  }, 100), /cursor is invalid/);
+  assert.equal(db.calls.length, 1);
+  assert.ok(db.calls[0].sql.includes("tenant_id=?"));
+  assert.ok(db.calls[0].sql.includes("occurred_at>=?"));
+  assert.ok(db.calls[0].sql.includes("event_type=?"));
+});
+
+test("tenant usage event HTTP rejects empty and duplicate filters before database access", async () => {
+  for (const query of ["since=", "until=", "limit=", "after=", "eventType=", "since=100&since=101", "eventType=message.accepted&eventType=task.completed"]) {
+    const db = fakeDb();
+    const response = await handleUsageRequest(new Request("https://hub/v1/usage/events?" + query), db, {
+      tenantId: "tenant-1", scopes: ["usage:read"],
+    });
+    assert.equal(response.status, 400, query);
+    assert.equal(db.calls.length, 0, query);
   }
 });
