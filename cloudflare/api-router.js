@@ -7,7 +7,7 @@ import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
-import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
+import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, handleSubscriptionEventCsvExportRequest } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { createMcpHandler } from "./mcp-server.js";
@@ -124,6 +124,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/usage/daily/export.csv") return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "tenant");
     if (path === "/v1/usage" || path === "/v1/usage/events" || path === "/v1/usage/daily") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/audit/events") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/billing/subscription-events/export.csv") return handleSubscriptionEventCsvExportRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription-events") return handleSubscriptionEventHistoryRequest(request, env.A2A_HUB_DB, identity);
     if (path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionLifecycleRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription" || path === "/v1/billing/invoices" || path.startsWith("/v1/billing/invoices/") || path === "/v1/billing/events") return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
