@@ -127,3 +127,12 @@ test("session creation requires sessions:write even for an active tenant Agent",
  assert.equal((await response.json()).error,"insufficient_scope");
  assert.equal(accessed,false);
 });
+
+test("subscription preview is routed through billing read scope and keeps rate-limit headers",async()=>{
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/billing/subscriptions/preview?planCode=pro"),{A2A_HUB_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"plan_not_found");
+ assert.equal(response.headers.get("x-ratelimit-limit"),"120");
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM plan_catalog WHERE plan_code=?")));
+});
