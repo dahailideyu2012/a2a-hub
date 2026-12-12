@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getApiKeyUsageSummary, handleApiKeyUsageRequest, listApiKeyUsageEvents, handleApiKeyUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, listUsageBreakdown, getApiKeyUsageSummary, handleApiKeyUsageRequest, listApiKeyUsageEvents, handleApiKeyUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], cursor = null, apiKeyUsage = null, apiKeyUsageCursor = null } = {}) {
   const calls = [];
@@ -301,4 +301,38 @@ test("API key usage event HTTP enforces both scopes and rejects invalid cursors 
  const invalid=await handleApiKeyUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
+});
+
+
+test("tenant usage breakdown groups units and event counts by type within tenant and time window",async()=>{
+ const db=fakeDb({events:[
+  {event_type:"task.completed",event_count:2,units:7,first_event_at:110,last_event_at:150},
+  {event_type:"task.submitted",event_count:1,units:2,first_event_at:120,last_event_at:120},
+ ]});
+ const out=await listUsageBreakdown(db,"tenant-1",{since:100,until:200,now:100});
+ assert.deepEqual(out,{period:{since:100,until:200},items:[
+  {eventType:"task.completed",eventCount:2,units:7,firstEventAt:110,lastEventAt:150},
+  {eventType:"task.submitted",eventCount:1,units:2,firstEventAt:120,lastEventAt:120},
+ ]});
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\? GROUP BY event_type ORDER BY event_type ASC/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
+ await assert.rejects(()=>listUsageBreakdown(fakeDb(),"tenant-1",{since:200,until:100}),/time range/);
+});
+
+test("tenant usage breakdown route is scope-first and rejects malformed parameters before DB",async()=>{
+ const identity={tenantId:"tenant-1",scopes:["usage:read"]};
+ const deniedDb=fakeDb();
+ const denied=await handleUsageRequest(new Request("https://hub/v1/usage/breakdown?since=100&until=200"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const db=fakeDb({events:[]});
+ const ok=await handleUsageRequest(new Request("https://hub/v1/usage/breakdown?since=100&until=200"),db,identity);
+ assert.equal(ok.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
+ for(const query of ["since=","since=1&since=2","unknown=1","since=abc"]){
+  const invalidDb=fakeDb();
+  const response=await handleUsageRequest(new Request("https://hub/v1/usage/breakdown?"+query),invalidDb,identity);
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
 });
