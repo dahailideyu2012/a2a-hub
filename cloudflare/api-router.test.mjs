@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
-const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write"];
+const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","billing:read"];
 function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,prepare(sql){return {bind(...args){return {
@@ -126,4 +126,13 @@ test("session creation requires sessions:write even for an active tenant Agent",
  assert.equal(response.status,403);
  assert.equal((await response.json()).error,"insufficient_scope");
  assert.equal(accessed,false);
+});
+
+test("subscription preview is routed through billing read scope and keeps rate-limit headers",async()=>{
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/billing/subscriptions/preview?planCode=pro"),{A2A_HUB_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"plan_not_found");
+ assert.equal(response.headers.get("x-ratelimit-limit"),"120");
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM plan_catalog WHERE plan_code=?")));
 });

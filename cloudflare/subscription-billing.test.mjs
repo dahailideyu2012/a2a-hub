@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,previewSubscriptionPlan} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -390,4 +390,34 @@ test("billing provider event provider filter rejects malformed values before DB"
  const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/events?provider=stripe"),db,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(response.status,200);
  assert.deepEqual(db.calls[0].args,["tenant-1","","","stripe","stripe","", "",51]);
+});
+
+test("subscription plan preview is tenant scoped, read only and explicit about unavailable prices",async()=>{
+ const db=dbMock({firstRows:[
+  {plan_code:"pro",included_units:100000},
+  {id:"sub-1",plan_code:"free",status:"active",provider:"stripe",provider_subscription_id:"sub_old",current_period_start:100,current_period_end:200,cancel_at_period_end:0,canceled_at:null,created_at:1,updated_at:2,included_units:1000},
+ ]});
+ const out=await previewSubscriptionPlan(db,"tenant-1","pro");
+ assert.deepEqual(out,{
+  currentSubscription:{id:"sub-1",plan:"free",status:"active",provider:"stripe",providerSubscriptionId:"sub_old",currentPeriodStart:100,currentPeriodEnd:200,cancelAtPeriodEnd:false,canceledAt:null,includedUnits:1000,createdAt:1,updatedAt:2},
+  targetPlan:{code:"pro",includedUnits:100000},
+  effectiveAt:200,effectiveAtKind:"current_period_end",
+  price:{available:false,reason:"plan_price_not_configured",amount:null,currency:null},
+ });
+ assert.match(db.calls[0].sql,/FROM plan_catalog WHERE plan_code=\? AND active=1/);
+ assert.deepEqual(db.calls[0].args,["pro"]);
+ assert.match(db.calls[1].sql,/WHERE s\.tenant_id=\?/);
+ assert.deepEqual(db.calls[1].args,["tenant-1"]);
+ assert.equal(db.calls.some(call=>/^\\s*(INSERT|UPDATE|DELETE)\\b/i.test(call.sql)),false);
+});
+test("subscription preview validates plan and enforces billing read scope before DB",async()=>{
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/preview?planCode=pro"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);assert.equal(deniedDb.calls.length,0);
+ const invalidDb=dbMock();
+ const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/preview?planCode="),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(invalid.status,400);assert.equal(invalidDb.calls.length,0);
+ const missingDb=dbMock({firstRows:[null]});
+ const missing=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/preview?planCode=unknown"),missingDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(missing.status,404);assert.equal(missingDb.calls.length,1);
 });
