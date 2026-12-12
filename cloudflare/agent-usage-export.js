@@ -1,6 +1,10 @@
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
+function monthStart(timestamp) {
+  const date = new Date(timestamp * 1000);
+  return Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000);
+}
 function validId(value, name) {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)) throw new TypeError(name + " is invalid");
   return value;
@@ -26,7 +30,7 @@ export async function exportAgentUsageEventsCsv(db, tenantId, agentId, {
 } = {}) {
   validId(tenantId, "tenantId");
   validId(agentId, "agentId");
-  const start = since ?? Math.floor(now / 86400) * 86400;
+  const start = since ?? monthStart(now);
   const end = until ?? now + 1;
   if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start || end - start > 366 * 86400) {
     throw new RangeError("usage time range is invalid or exceeds 366 days");
