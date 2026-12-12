@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getApiKeyUsageSummary, handleApiKeyUsageRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getApiKeyUsageSummary, handleApiKeyUsageRequest, listApiKeyUsageEvents, handleApiKeyUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], cursor = null, apiKeyUsage = null } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], cursor = null, apiKeyUsage = null, apiKeyUsageCursor = null } = {}) {
   const calls = [];
   const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
-      if (sql.includes("FROM api_keys k LEFT JOIN usage_events")) return apiKeyUsage;
+      if (sql.includes("FROM api_keys k LEFT JOIN usage_events")) return apiKeyUsage;\n      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("api_key_id=?")) return apiKeyUsageCursor;
       if (sql.includes("SELECT id,occurred_at FROM usage_events")) return cursor;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
@@ -275,5 +275,29 @@ test("API key usage summary HTTP returns 404 for foreign or missing key and reje
  assert.equal(missing.status,404);
  const unknown=await handleApiKeyUsageRequest(new Request("https://hub/v1/api-keys/key-1/usage?agentId=agent-1"),db,identity,"key-1");
  assert.equal(unknown.status,400);
+ assert.equal(db.calls.length,1);
+});
+
+test("API key usage event history uses tenant-key-time-bound stable keyset pagination",async()=>{
+ const db=fakeDb({apiKeyUsageCursor:{id:"event-b",occurred_at:123},events:[
+  {id:"event-c",event_type:"task.completed",units:3,agent_id:"agent-1",api_key_id:"key-1",occurred_at:123},
+  {id:"event-d",event_type:"task.completed",units:2,agent_id:"agent-1",api_key_id:"key-1",occurred_at:124},
+ ]});
+ const out=await listApiKeyUsageEvents(db,"tenant-1","key-1",{since:100,until:200,after:"event-b",limit:2,now:100});
+ assert.equal(out.items[0].id,"event-c");
+ assert.equal(out.items[0].apiKeyId,"key-1");
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND api_key_id=? AND occurred_at>=? AND occurred_at<? AND id=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","key-1",100,200,"event-b"]);
+ assert.ok(db.calls[1].sql.includes("occurred_at>? OR (occurred_at=? AND id>?)"));
+ assert.ok(db.calls[1].sql.includes("ORDER BY occurred_at ASC,id ASC"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","key-1",100,200,123,123,"event-b",3]);
+});
+test("API key usage event HTTP enforces both scopes and rejects invalid cursors before page access",async()=>{
+ const db=fakeDb({apiKeyUsageCursor:null});
+ const url="https://hub/v1/api-keys/key-1/usage/events?after=event-foreign";
+ const denied=await handleApiKeyUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["keys:read"]},"key-1");
+ assert.equal(denied.status,403);
+ const invalid=await handleApiKeyUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
+ assert.equal(invalid.status,400);
  assert.equal(db.calls.length,1);
 });
