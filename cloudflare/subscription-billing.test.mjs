@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -352,4 +352,64 @@ test("invoice summary route enforces billing:read before DB and rejects query pa
  const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),okDb,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(ok.status,200);
  assert.deepEqual(await ok.json(),{groups:[]});
+});
+
+
+test("subscription inventory is tenant scoped, filter bound and stably paginated", async () => {
+ const db=dbMock({
+  firstRows:[{id:"sub-cursor",created_at:200}],
+  allRows:[{id:"sub-next",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"provider-sub-2",current_period_start:100,current_period_end:200,cancel_at_period_end:0,canceled_at:null,created_at:150,updated_at:160,included_units:100000}],
+ });
+ const out=await listBillingSubscriptions(db,"tenant-1",{limit:2,after:"sub-cursor",status:"active",planCode:"pro",provider:"stripe",since:100,until:300});
+ assert.equal(out.items[0].id,"sub-next");
+ assert.equal(out.items[0].includedUnits,100000);
+ assert.ok(db.calls[0].sql.includes("s.tenant_id=?"));
+ assert.ok(db.calls[0].sql.includes("s.status=?"));
+ assert.ok(db.calls[0].sql.includes("s.plan_code=?"));
+ assert.ok(db.calls[0].sql.includes("s.provider=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,"sub-cursor"]);
+ assert.ok(db.calls[1].sql.includes("ORDER BY s.created_at DESC,s.id DESC"));
+ assert.deepEqual(db.calls[1].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,200,200,"sub-cursor",3]);
+});
+
+test("subscription inventory validates filters and cursor before page query", async () => {
+ const db=dbMock();
+ await assert.rejects(()=>listBillingSubscriptions(db,"tenant-1",{status:"unknown"}),/status is invalid/);
+ await assert.rejects(()=>listBillingSubscriptions(db,"tenant-1",{since:1,until:40000000}),/366 days/);
+ await assert.rejects(()=>listBillingSubscriptions(db,"tenant-1",{after:"foreign"}),/cursor is invalid/);
+ assert.equal(db.calls.length,1);
+});
+
+test("subscription detail lookup is tenant scoped and excludes webhook payload material", async () => {
+ const db=dbMock({firstRows:[{id:"sub-1",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"ps_1",current_period_start:10,current_period_end:20,cancel_at_period_end:1,canceled_at:null,created_at:1,updated_at:2,included_units:100000}]});
+ const out=await getBillingSubscription(db,"tenant-1","sub-1");
+ assert.equal(out.cancelAtPeriodEnd,true);
+ assert.equal(out.providerSubscriptionId,"ps_1");
+ assert.ok(db.calls[0].sql.includes("WHERE s.tenant_id=? AND s.id=?"));
+ assert.deepEqual(db.calls[0].args,["tenant-1","sub-1"]);
+ assert.doesNotMatch(db.calls[0].sql,/payload|secret|token|key_hash/i);
+});
+
+test("subscription summary aggregates only tenant counts by status and plan", async () => {
+ const db=dbMock({allRows:[{status:"active",plan_code:"pro",subscription_count:2,scheduled_to_cancel_count:1}]});
+ const out=await getBillingSubscriptionSummary(db,"tenant-1");
+ assert.deepEqual(out.groups,[{status:"active",plan:"pro",subscriptionCount:2,scheduledToCancelCount:1}]);
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? GROUP BY status,plan_code"));
+ assert.deepEqual(db.calls[0].args,["tenant-1"]);
+});
+
+test("subscription collection, detail and summary HTTP endpoints enforce billing:read and validate query before DB", async () => {
+ const db=dbMock();
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions?status=active&status=paid"),db,identity);
+ assert.equal(invalid.status,400);
+ const detail=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/sub-1"),db,identity);
+ assert.equal(detail.status,404);
+ assert.equal((await detail.json()).error,"subscription_not_found");
+ const summary=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/summary"),db,identity);
+ assert.equal(summary.status,200);
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
 });
