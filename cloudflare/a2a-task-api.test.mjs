@@ -119,3 +119,30 @@ test("HTTP task submission returns 429 when the tenant monthly allowance is exha
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
 });
+
+
+test("task polling supports bounded updated-time filters and tenant-safe cursor pagination", async () => {
+ const db=dbMock();
+ const out=await listTasks(db,"tenant-1",{contextId:"ctx-1",status:"working",updatedSince:100,updatedUntil:300,after:"task-0",limit:5});
+ assert.equal(out.items.length,1);
+ assert.match(db.calls[0].sql,/tenant_id=\? AND id>\? AND context_id=\? AND status=\? AND updated_at>=\? AND updated_at<\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","task-0","ctx-1","working",100,300,6]);
+ const invalid=dbMock();
+ await assert.rejects(()=>listTasks(invalid,"tenant-1",{updatedSince:300,updatedUntil:100}),/time range is invalid/);
+ await assert.rejects(()=>listTasks(invalid,"tenant-1",{updatedSince:-1}),/non-negative integer/);
+ assert.equal(invalid.calls.length,0);
+});
+
+test("task list HTTP rejects duplicate, unknown and malformed polling filters before DB", async () => {
+ const identity={...identity};
+ for(const query of ["?updatedSince=1&updatedSince=2","?unknown=1","?updatedSince=nope","?updatedSince=300&updatedUntil=100","?limit=101","?after=bad%20cursor"]) {
+  const db=dbMock();
+  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"+query),db,identity);
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
+ const db=dbMock();
+ const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?status=working&updatedSince=100&updatedUntil=300&limit=5&after=task-0"),db,identity);
+ assert.equal(response.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1","task-0","working",100,300,6]);
+});
