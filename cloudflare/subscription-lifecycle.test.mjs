@@ -213,6 +213,12 @@ test("subscription event CSV HTTP route checks scope and rejects malformed param
   assert.equal(denied.status, 403);
   assert.equal(deniedDb.calls.length, 0);
   const identity = { tenantId: "tenant-1", scopes: ["billing:read"] };
+  const positiveDb = mockDb();
+  const positive = await handleSubscriptionEventHistoryRequest(
+    new Request("https://hub/v1/billing/subscription-events/export.csv?limit=10&since=100&until=300"), positiveDb, identity,
+  );
+  assert.equal(positive.status, 200);
+  assert.equal(positiveDb.calls.length, 1);
   for (const query of ["?limit=1&limit=2", "?provider=", "?unknown=1", "?since=nope", "?eventType=bad%20type"]) {
     const db = mockDb();
     const response = await handleSubscriptionEventHistoryRequest(
