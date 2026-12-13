@@ -94,13 +94,13 @@ export async function listSubscriptionEvents(db, tenantId, options = {}) {
   let cursor = null;
   if (after) {
     cursor = await db.prepare(
-      "SELECT id,subscription_id,occurred_at FROM subscription_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?) LIMIT 1",
-    ).bind(tenantId, after, since, until, subscriptionId, subscriptionId).first();
+      "SELECT id,subscription_id,occurred_at FROM subscription_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?) AND (?='' OR event_type=?) LIMIT 1",
+    ).bind(tenantId, after, since, until, subscriptionId, subscriptionId, eventType, eventType).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current subscription filters");
   }
 
-  const filters = "tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?)";
-  const args = [tenantId, since, until, subscriptionId, subscriptionId];
+  const filters = "tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?) AND (?='' OR event_type=?)";
+  const args = [tenantId, since, until, subscriptionId, subscriptionId, eventType, eventType];
   const query = cursor
     ? db.prepare(
       "SELECT id,subscription_id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE " + filters +
@@ -130,7 +130,7 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
     return json({ error: "insufficient_scope" }, 403);
   }
   const url = new URL(request.url);
-  const allowed = new Set(["since", "until", "limit", "after", "subscriptionId"]);
+  const allowed = new Set(["since", "until", "limit", "after", "subscriptionId", "eventType"]);
   const keys = [...url.searchParams.keys()];
   if (keys.some((key) => !allowed.has(key)) ||
       [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
@@ -152,6 +152,7 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
       limit: integer("limit"),
       after: url.searchParams.get("after") || "",
       subscriptionId: url.searchParams.get("subscriptionId") || "",
+      eventType: url.searchParams.get("eventType") || "",
     }));
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) {
