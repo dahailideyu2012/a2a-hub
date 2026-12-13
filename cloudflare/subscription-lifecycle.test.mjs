@@ -187,18 +187,18 @@ test("subscription event CSV export is tenant scoped, bounded, ordered and exclu
     eventType: "subscription.updated", since: 100, until: 300,
   });
   assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type"), /text\\/csv/);
-  assert.match(response.headers.get("content-disposition"), /subscription-events\\.csv/);
+  assert.match(response.headers.get("content-type"), /text\/csv/);
+  assert.match(response.headers.get("content-disposition"), /subscription-events\.csv/);
   assert.equal(response.headers.get("cache-control"), "no-store");
   const body = await response.text();
-  assert.ok(body.startsWith("id,subscription_id,event_type,from_status,to_status,occurred_at\\r\\n"));
-  assert.ok(body.includes('"\\'=subscription.updated"'));
-  assert.ok(body.endsWith("\\r\\n"));
+  assert.ok(body.startsWith("id,subscription_id,event_type,from_status,to_status,occurred_at\r\n"));
+  assert.ok(body.includes(String.raw\`"'=subscription.updated"\`));
+  assert.ok(body.endsWith("\r\n"));
   assert.ok(!body.includes("idempotency_key"));
   assert.ok(!body.includes("private-key"));
-  assert.match(db.calls[0].sql, /e.tenant_id=\\?/);
-  assert.match(db.calls[0].sql, /s.tenant_id=e.tenant_id AND s.id=e.subscription_id AND s.provider=\\?/);
-  assert.match(db.calls[0].sql, /ORDER BY e.occurred_at DESC,e.id DESC LIMIT \\?/);
+  assert.match(db.calls[0].sql, /e\.tenant_id=\?/);
+  assert.match(db.calls[0].sql, /s\.tenant_id=e\.tenant_id AND s\.id=e\.subscription_id AND s\.provider=\?/);
+  assert.match(db.calls[0].sql, /ORDER BY e\.occurred_at DESC,e\.id DESC LIMIT \?/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "sub-1", "stripe", "subscription.updated", 100, 300, 10]);
   await assert.rejects(() => exportSubscriptionEventsCsv(mockDb(), "tenant-1", { limit: 5001 }), /1-5000/);
   await assert.rejects(() => exportSubscriptionEventsCsv(mockDb(), "tenant-1", { since: 100, until: 100 }), /time range is invalid/);
