@@ -119,7 +119,8 @@ export async function listApiKeys(db, tenantId, options = {}) {
   if (createdUntil !== undefined) { filters.push("created_at<?"); filterArgs.push(createdUntil); }
   let cursor = null;
   if (after) {
-    cursor = await db.prepare("SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=? AND " + filters.join(" AND ") + " LIMIT 1")
+    const cursorFilterSql = filters.length ? " AND " + filters.join(" AND ") : "";
+    cursor = await db.prepare("SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=?" + cursorFilterSql + " LIMIT 1")
       .bind(tenantId, after, ...filterArgs).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current API key filters");
   }
