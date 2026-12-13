@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, exportApiKeyUsageEventsCsv, handleApiKeyUsageEventsCsvExportRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -249,4 +249,30 @@ test("API key daily usage route requires both scopes and validates before DB",as
  const invalid=await handleApiKeyUsageDailyRequest(new Request(url+"&unknown=x"),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,0);
+});
+
+
+test("API-key usage CSV export retains revoked-key history with tenant-bound join and safe fields", async () => {
+  const db = fakeDb({ events: [{ id: "e1", event_type: "task.completed", units: 4, agent_id: "agent-1", occurred_at: 1764547201 }] });
+  const response = await exportApiKeyUsageEventsCsv(db, "tenant-1", "key-1", { since: 1764547200, until: 1764547300, eventType: "task.completed" }, 1764547200);
+  const body = await response.text();
+  assert.equal(response.status, 200);
+  assert.ok(body.startsWith("id,event_type,units,agent_id,occurred_at\\r\\n"));
+  assert.ok(body.endsWith("\\r\\n"));
+  assert.match(db.calls[0].sql, /u\\.tenant_id=k\\.tenant_id AND u\\.api_key_id=k\\.id/);
+  assert.match(db.calls[0].sql, /WHERE k\\.tenant_id=\\? AND k\\.id=\\?/);
+  assert.match(db.calls[0].sql, /ORDER BY u\\.occurred_at DESC,u\\.id DESC LIMIT \\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "key-1", 1764547200, 1764547300, "task.completed", "task.completed", 5000]);
+  assert.ok(!body.includes("key_hash"));
+  await assert.rejects(() => exportApiKeyUsageEventsCsv(db, "tenant-1", "key-1", { since: 1, until: 40000000 }), /366 days/);
+});
+
+test("API-key usage CSV HTTP handler requires both scopes and rejects malformed filters before DB", async () => {
+  const db = fakeDb();
+  const url = "https://hub/v1/api-keys/key-1/usage/events/export.csv?limit=0";
+  const denied = await handleApiKeyUsageEventsCsvExportRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["keys:read"] }, "key-1");
+  assert.equal(denied.status, 403);
+  const invalid = await handleApiKeyUsageEventsCsvExportRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["keys:read", "usage:read"] }, "key-1");
+  assert.equal(invalid.status, 400);
+  assert.equal(db.calls.length, 0);
 });
