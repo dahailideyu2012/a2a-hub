@@ -429,4 +429,10 @@ test("billing provider event CSV route enforces scope and rejects malformed filt
   assert.equal(response.status,400,query);
  }
  assert.equal(db.calls.length,0);
+ const positiveDb=dbMock();
+ const positive=await handleBillingReadRequest(new Request("https://hub/v1/billing/events/export.csv?limit=10&since=100&until=200"),positiveDb,identity);
+ assert.equal(positive.status,200);
+ assert.equal(positiveDb.calls.length,1);
+ assert.deepEqual(positiveDb.calls[0].args,["tenant-1",100,200,10]);
+ assert.match(positiveDb.calls[0].sql,/received_at>=\? AND received_at<\?/);
 });
