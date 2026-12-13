@@ -144,10 +144,11 @@ test("Agent usage event history is routed through the authenticated tenant gatew
 });
 
 
+
 test("API-key usage CSV export is routed through the authenticated tenant gateway", async () => {
  const db=dbMock();
  const response=await routeApiRequest(authorized("/v1/api-keys/key-1/usage/events/export.csv"),{A2A_HUB_DB:db});
  assert.equal(response.status,200);
- assert.match(response.headers.get("content-type"),/text\\/csv/);
+ assert.equal(response.headers.get("content-type").includes("text/csv"),true);
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u") && x.sql?.includes("k.tenant_id=? AND k.id=?")));
 });
