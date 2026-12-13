@@ -395,7 +395,25 @@ test("subscription summary aggregates only tenant counts by status and plan", as
  const out=await getBillingSubscriptionSummary(db,"tenant-1");
  assert.deepEqual(out.groups,[{status:"active",plan:"pro",subscriptionCount:2,scheduledToCancelCount:1}]);
  assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? GROUP BY status,plan_code"));
- assert.deepEqual(db.calls[0].args,["tenant-1"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","","",null,null,null,null]);
+});
+
+test("subscription summary binds status, plan, provider and time filters into tenant aggregate", async () => {
+ const db=dbMock({allRows:[{status:"active",plan_code:"pro",subscription_count:3,scheduled_to_cancel_count:1}]});
+ const out=await getBillingSubscriptionSummary(db,"tenant-1",{status:"active",planCode:"pro",provider:"stripe",since:100,until:300});
+ assert.deepEqual(out.groups,[{status:"active",plan:"pro",subscriptionCount:3,scheduledToCancelCount:1}]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
+ assert.match(db.calls[0].sql,/provider=\?/);
+ assert.match(db.calls[0].sql,/created_at>=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300]);
+});
+
+test("subscription summary rejects invalid filters and time ranges before DB", async () => {
+ const db=dbMock();
+ await assert.rejects(()=>getBillingSubscriptionSummary(db,"tenant-1",{status:"unknown"}),/status is invalid/);
+ await assert.rejects(()=>getBillingSubscriptionSummary(db,"tenant-1",{planCode:"bad plan"}),/planCode is invalid/);
+ await assert.rejects(()=>getBillingSubscriptionSummary(db,"tenant-1",{since:1,until:40000000}),/366 days/);
+ assert.equal(db.calls.length,0);
 });
 
 test("subscription collection, detail and summary HTTP endpoints enforce billing:read and validate query before DB", async () => {
@@ -406,8 +424,15 @@ test("subscription collection, detail and summary HTTP endpoints enforce billing
  const detail=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/sub-1"),db,identity);
  assert.equal(detail.status,404);
  assert.equal((await detail.json()).error,"subscription_not_found");
- const summary=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/summary"),db,identity);
+ const summary=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/summary?status=active&planCode=pro&provider=stripe&since=100&until=300"),db,identity);
  assert.equal(summary.status,200);
+ assert.deepEqual(db.calls.at(-1).args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300]);
+ for(const query of ["?status=","?status=active&status=paid","?since=abc","?since=1&until=40000000","?debug=1"]){
+  const invalidDb=dbMock();
+  const invalidSummary=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/summary"+query),invalidDb,identity);
+  assert.equal(invalidSummary.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
  const deniedDb=dbMock();
  const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions"),deniedDb,{tenantId:"tenant-1",scopes:[]});
  assert.equal(denied.status,403);
