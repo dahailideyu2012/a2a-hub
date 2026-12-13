@@ -252,6 +252,7 @@ test("API key daily usage route requires both scopes and validates before DB",as
 });
 
 
+
 test("API-key usage event history binds tenant and key on cursor and page queries with stable chronological pagination", async () => {
   const db = fakeDb({ apiKeyUsageCursor: { id: "event-b", occurred_at: 123 }, events: [
     { id: "event-c", event_type: "task.completed", units: 3, agent_id: "agent-1", occurred_at: 123 },
@@ -260,10 +261,10 @@ test("API-key usage event history binds tenant and key on cursor and page querie
   const out = await listApiKeyUsageEvents(db, "tenant-1", "key-1", { since: 100, until: 200, after: "event-b", eventType: "task.completed", limit: 2, now: 100 });
   assert.equal(out.items[0].id, "event-c");
   assert.equal(out.items[0].agentId, "agent-1");
-  assert.match(db.calls[0].sql, /k\\.tenant_id=\\? AND k\\.id=\\?/);
-  assert.match(db.calls[0].sql, /u\\.api_key_id=k\\.id/);
+  assert.match(db.calls[0].sql, /k\.tenant_id=\? AND k\.id=\?/);
+  assert.match(db.calls[0].sql, /u\.api_key_id=k\.id/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "key-1", 100, 200, "event-b", "task.completed", "task.completed"]);
-  assert.match(db.calls[1].sql, /u\\.occurred_at ASC,u\\.id ASC/);
+  assert.match(db.calls[1].sql, /u\.occurred_at ASC,u\.id ASC/);
   assert.deepEqual(db.calls[1].args, ["tenant-1", "key-1", 100, 200, "task.completed", "task.completed", 123, 123, "event-b", 3]);
 });
 
