@@ -162,7 +162,7 @@ export async function exportSubscriptionEventsCsv(db, tenantId, {
   const rows = [columns.join(","), ...(result.results || []).map((row) =>
     [row.id, row.subscription_id, row.event_type, row.from_status, row.to_status, row.occurred_at].map(csvCell).join(",")
   )];
-  return new Response(rows.join("\\r\\n") + "\\r\\n", {
+  return new Response(rows.join("\r\n") + "\r\n", {
     status: 200,
     headers: {
       "content-type": "text/csv; charset=utf-8",
