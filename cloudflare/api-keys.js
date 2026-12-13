@@ -99,37 +99,42 @@ export async function listApiKeys(db, tenantId, options = {}) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   const limit = options.limit ?? 50;
   const after = options.after ?? "";
+  const status = options.status ?? "";
+  const createdSince = options.createdSince;
+  const createdUntil = options.createdUntil;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
-  if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) {
-    throw new TypeError("cursor is invalid");
+  if (status && !["active", "revoked"].includes(status)) throw new TypeError("status is invalid");
+  for (const [name, value] of [["createdSince", createdSince], ["createdUntil", createdUntil]]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative safe integer");
   }
-
+  if (createdSince !== undefined && createdUntil !== undefined &&
+      (createdUntil <= createdSince || createdUntil - createdSince > 366 * 86400)) {
+    throw new RangeError("API key creation range must be positive and no longer than 366 days");
+  }
+  if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) throw new TypeError("cursor is invalid");
+  const filters = [];
+  const filterArgs = [];
+  if (status) { filters.push("status=?"); filterArgs.push(status); }
+  if (createdSince !== undefined) { filters.push("created_at>=?"); filterArgs.push(createdSince); }
+  if (createdUntil !== undefined) { filters.push("created_at<?"); filterArgs.push(createdUntil); }
   let cursor = null;
   if (after) {
-    cursor = await db.prepare(
-      "SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=? LIMIT 1"
-    ).bind(tenantId, after).first();
-    if (!cursor) throw new TypeError("cursor is invalid");
+    const cursorFilterSql = filters.length ? " AND " + filters.join(" AND ") : "";
+    cursor = await db.prepare("SELECT id,created_at FROM api_keys WHERE tenant_id=? AND id=?" + cursorFilterSql + " LIMIT 1")
+      .bind(tenantId, after, ...filterArgs).first();
+    if (!cursor) throw new TypeError("cursor is invalid for the current API key filters");
   }
-
-  const query = cursor
-    ? db.prepare(
-      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?"
-    ).bind(tenantId, cursor.created_at, cursor.created_at, cursor.id, limit + 1)
-    : db.prepare(
-      "SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? ORDER BY created_at DESC,id DESC LIMIT ?"
-    ).bind(tenantId, limit + 1);
+  const clauses = ["tenant_id=?", ...filters];
+  const args = [tenantId, ...filterArgs];
+  if (cursor) { clauses.push("(created_at<? OR (created_at=? AND id<?))"); args.push(cursor.created_at, cursor.created_at, cursor.id); }
+  args.push(limit + 1);
+  const query = db.prepare("SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE " +
+    clauses.join(" AND ") + " ORDER BY created_at DESC,id DESC LIMIT ?").bind(...args);
   const result = await query.all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => ({
-    id: row.id,
-    label: row.label,
-    prefix: row.key_prefix,
-    scopes: parseScopes(row.scopes_json),
-    status: row.status,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
-    lastUsedAt: row.last_used_at,
+    id: row.id, label: row.label, prefix: row.key_prefix, scopes: parseScopes(row.scopes_json),
+    status: row.status, createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at,
   }));
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
@@ -167,23 +172,28 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after"]);
+      const allowed = new Set(["limit", "after", "status", "createdSince", "createdUntil"]);
       if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) throw new TypeError("unknown API key query parameter");
       for (const key of allowed) {
         const values = url.searchParams.getAll(key);
         if (values.length > 1) throw new TypeError(key + " must not be repeated");
         if (values.length === 1 && values[0] === "") throw new TypeError(key + " must not be empty");
       }
-      const rawLimit = url.searchParams.get("limit");
-      let limit = 50;
-      if (rawLimit !== null) {
-        if (!/^\d+$/.test(rawLimit)) throw new TypeError("limit must be an integer");
-        limit = Number(rawLimit);
-        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
-      }
+      const parseInteger = (name, fallback) => {
+        const raw = url.searchParams.get(name);
+        if (raw === null) return fallback;
+        if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+        const value = Number(raw);
+        if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
+        return value;
+      };
+      const limit = parseInteger("limit", 50);
+      if (limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
       return apiKeyJson(await listApiKeys(db, identity.tenantId, {
-        limit,
-        after: url.searchParams.get("after") ?? "",
+        limit, after: url.searchParams.get("after") ?? "",
+        status: url.searchParams.get("status") ?? "",
+        createdSince: parseInteger("createdSince", undefined),
+        createdUntil: parseInteger("createdUntil", undefined),
       }));
     }
     if (path === "/v1/api-keys" && request.method === "POST") {
