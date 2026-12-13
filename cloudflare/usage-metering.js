@@ -347,6 +347,12 @@ export async function handleUsageRequest(request, db, identity) {
 export { PLAN_LIMITS };
 
 
+function apiKeyUsageCsvCell(value) {
+  let text = String(value ?? "");
+  if (/^[\\t\\r\\n]/.test(text) || /^[\\s]*[=+@-]/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
 export async function exportApiKeyUsageEventsCsv(db, tenantId, apiKeyId, { since, until, eventType = "", limit = 5000 } = {}, now = Math.floor(Date.now() / 1000)) {
   validId(tenantId, "tenantId");
   validId(apiKeyId, "apiKeyId");
@@ -363,7 +369,7 @@ export async function exportApiKeyUsageEventsCsv(db, tenantId, apiKeyId, { since
   const columns = ["id", "event_type", "units", "agent_id", "occurred_at"];
   const rows = [columns.join(","), ...(result.results || []).map((row) => [
     row.id, row.event_type, row.units, row.agent_id, row.occurred_at,
-  ].map(usageCsvCell).join(","))];
+  ].map(apiKeyUsageCsvCell).join(","))];
   return new Response(rows.join("\\r\\n") + "\\r\\n", {
     status: 200,
     headers: {
