@@ -283,9 +283,9 @@ test("invoice history filters bind status, subscription and time window into bot
  assert.ok(db.calls[0].sql.includes("subscription_id=?"));
  assert.ok(db.calls[0].sql.includes("created_at>=?"));
  assert.ok(db.calls[0].sql.includes("created_at<?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","paid","paid","sub-1","sub-1",100,100,300,300]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","paid","paid","sub-1","sub-1","","",100,100,300,300]);
  assert.ok(db.calls[1].sql.includes("ORDER BY created_at DESC,id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1",100,100,300,300,200,200,"inv-cursor",11]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1","","",100,100,300,300,200,200,"inv-cursor",11]);
 });
 
 test("invoice history rejects cursors outside the current filter before page query",async()=>{
@@ -321,7 +321,7 @@ test("invoice history HTTP route accepts status, subscription and numeric time f
   db,{tenantId:"tenant-1",scopes:["billing:read"]},
  );
  assert.equal(response.status,200);
- assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","sub-1","sub-1",100,100,200,200,26]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","sub-1","sub-1","","",100,100,200,200,26]);
 });
 
 test("invoice summary groups tenant-scoped totals by currency and status without cross-currency sums",async()=>{
@@ -412,4 +412,31 @@ test("subscription collection, detail and summary HTTP endpoints enforce billing
  const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions"),deniedDb,{tenantId:"tenant-1",scopes:[]});
  assert.equal(denied.status,403);
  assert.equal(deniedDb.calls.length,0);
+});
+
+ 
+test("invoice provider filter is tenant scoped and fenced into cursor and page SQL",async()=>{
+ const db=dbMock({firstRows:[{id:"i-cursor",created_at:200}],allRows:[{id:"i-next",subscription_id:"sub-1",provider_invoice_id:"in-2",status:"paid",currency:"USD",amount_due:100,amount_paid:100,created_at:150}]});
+ const out=await listBillingInvoices(db,"tenant-1",{limit:2,after:"i-cursor",status:"paid",subscriptionId:"sub-1",provider:"stripe",since:100,until:300});
+ assert.equal(out.items[0].id,"i-next");
+ assert.match(db.calls[0].sql,/tenant_id=\? AND id=\?/);
+ assert.match(db.calls[0].sql,/provider=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","i-cursor","paid","paid","sub-1","sub-1","stripe","stripe",100,100,300,300]);
+ assert.match(db.calls[1].sql,/provider=\?/);
+ assert.match(db.calls[1].sql,/ORDER BY created_at DESC,id DESC/);
+ assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1","stripe","stripe",100,100,300,300,200,200,"i-cursor",3]);
+});
+
+test("invoice provider filter is accepted by HTTP route and unknown/empty values fail before DB",async()=>{
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ const db=dbMock({allRows:[]});
+ const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider=stripe"),db,identity);
+ assert.equal(ok.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","stripe","stripe",null,null,null,null,51]);
+ const emptyDb=dbMock();
+ const empty=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider="),emptyDb,identity);
+ assert.equal(empty.status,400);assert.equal(emptyDb.calls.length,0);
+ const unknownDb=dbMock();
+ const unknown=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider=stripe&debug=1"),unknownDb,identity);
+ assert.equal(unknown.status,400);assert.equal(unknownDb.calls.length,0);
 });
