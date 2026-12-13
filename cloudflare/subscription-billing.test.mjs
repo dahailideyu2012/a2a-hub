@@ -440,3 +440,40 @@ test("invoice provider filter is accepted by HTTP route and unknown/empty values
  const unknown=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider=stripe&debug=1"),unknownDb,identity);
  assert.equal(unknown.status,400);assert.equal(unknownDb.calls.length,0);
 });
+
+
+test("invoice CSV export is tenant-scoped, filter-bound, bounded and emits safe RFC4180 CRLF",async()=>{
+ const db=dbMock({allRows:[{id:"inv-1",subscription_id:"sub-1",invoice_number:"=SUM(1,2)",status:"paid",currency:"USD",amount_due:1250,amount_paid:1250,period_start:100,period_end:200,issued_at:110,paid_at:120,created_at:130}]});
+ const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/export.csv?provider=stripe&status=paid&since=100&until=300"),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get("content-type"),/text\/csv/);
+ assert.equal(response.headers.get("cache-control"),"no-store");
+ const body=await response.text();
+ assert.match(body,/\r\n/);
+ assert.ok(body.includes("'=SUM(1,2)"));
+ assert.equal(body.split("\r\n").length,3);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
+ assert.match(db.calls[0].sql,/provider=\?/);
+ assert.match(db.calls[0].sql,/ORDER BY created_at DESC,id DESC LIMIT \?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","paid","paid","","","stripe","stripe",100,100,300,300,5001]);
+ assert.doesNotMatch(db.calls[0].sql,/payload|signature|key_hash|provider_invoice_id/i);
+});
+
+test("invoice CSV export checks billing scope and rejects malformed filters before DB",async()=>{
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/export.csv"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);assert.equal(deniedDb.calls.length,0);
+ for(const query of ["provider=","status=paid&status=open","since=abc","since=1&until=40000000","unknown=1"]){
+  const db=dbMock();
+  const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/export.csv?"+query),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
+ }
+});
+
+test("invoice CSV export refuses more than 5000 rows",async()=>{
+ const db=dbMock({allRows:Array.from({length:5001},(_,i)=>({id:"i"+i,amount_due:0,amount_paid:0}))});
+ const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/export.csv"),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).detail,"invoice export exceeds the 5000 row limit; narrow the filters");
+ assert.equal(db.calls.length,1);
+});
