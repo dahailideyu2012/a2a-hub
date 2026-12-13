@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scheduleSubscriptionCancellation, handleSubscriptionLifecycleRequest, listSubscriptionEvents, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
+import { scheduleSubscriptionCancellation, handleSubscriptionLifecycleRequest, listSubscriptionEvents, handleSubscriptionEventHistoryRequest, exportSubscriptionEventsCsv } from "./subscription-lifecycle.js";
 
 function mockDb({ prior = null, current = { id: "sub-1", status: "active", cancel_at_period_end: 0 }, allRows = [], results = [{ meta: { changes: 1 } }, { meta: { changes: 1 } }] } = {}) {
   const calls = [];
@@ -174,4 +174,51 @@ test("subscription event history rejects a cursor outside the current tenant or 
   );
   assert.equal(db.calls.length, 1);
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
+});
+
+
+test("subscription event CSV export is tenant scoped, bounded, ordered and excludes idempotency data", async () => {
+  const db = mockDb({ allRows: [{
+    id: "evt-1", subscription_id: "sub-1", event_type: "=subscription.updated",
+    from_status: "active", to_status: "past_due", occurred_at: 200, idempotency_key: "private-key",
+  }] });
+  const response = await exportSubscriptionEventsCsv(db, "tenant-1", {
+    limit: 10, subscriptionId: "sub-1", provider: "stripe",
+    eventType: "subscription.updated", since: 100, until: 300,
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\\/csv/);
+  assert.match(response.headers.get("content-disposition"), /subscription-events\\.csv/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const body = await response.text();
+  assert.ok(body.startsWith("id,subscription_id,event_type,from_status,to_status,occurred_at\\r\\n"));
+  assert.ok(body.includes('"\\'=subscription.updated"'));
+  assert.ok(body.endsWith("\\r\\n"));
+  assert.ok(!body.includes("idempotency_key"));
+  assert.ok(!body.includes("private-key"));
+  assert.match(db.calls[0].sql, /e.tenant_id=\\?/);
+  assert.match(db.calls[0].sql, /s.tenant_id=e.tenant_id AND s.id=e.subscription_id AND s.provider=\\?/);
+  assert.match(db.calls[0].sql, /ORDER BY e.occurred_at DESC,e.id DESC LIMIT \\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "sub-1", "stripe", "subscription.updated", 100, 300, 10]);
+  await assert.rejects(() => exportSubscriptionEventsCsv(mockDb(), "tenant-1", { limit: 5001 }), /1-5000/);
+  await assert.rejects(() => exportSubscriptionEventsCsv(mockDb(), "tenant-1", { since: 100, until: 100 }), /time range is invalid/);
+});
+
+test("subscription event CSV HTTP route checks scope and rejects malformed parameters before DB", async () => {
+  const deniedDb = mockDb();
+  const denied = await handleSubscriptionEventHistoryRequest(
+    new Request("https://hub/v1/billing/subscription-events/export.csv"), deniedDb,
+    { tenantId: "tenant-1", scopes: ["billing:write"] },
+  );
+  assert.equal(denied.status, 403);
+  assert.equal(deniedDb.calls.length, 0);
+  const identity = { tenantId: "tenant-1", scopes: ["billing:read"] };
+  for (const query of ["?limit=1&limit=2", "?provider=", "?unknown=1", "?since=nope", "?eventType=bad%20type"]) {
+    const db = mockDb();
+    const response = await handleSubscriptionEventHistoryRequest(
+      new Request("https://hub/v1/billing/subscription-events/export.csv" + query), db, identity,
+    );
+    assert.equal(response.status, 400, query);
+    assert.equal(db.calls.length, 0, query);
+  }
 });
