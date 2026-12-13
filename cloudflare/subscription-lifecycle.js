@@ -192,7 +192,7 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
     const integer = (key) => {
       const raw = url.searchParams.get(key);
       if (raw === null) return undefined;
-      if (!/^\\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new TypeError(key + " must be a safe integer");
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new TypeError(key + " must be a safe integer");
       return Number(raw);
     };
     try {
