@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, exportAgentUsageEventsCsv, handleAgentUsageEventsCsvExportRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -229,4 +229,30 @@ test("Agent daily usage route requires both scopes and validates before DB",asyn
  const invalid=await handleAgentUsageDailyRequest(new Request(url+"&extra=x"),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,0);
+});
+
+
+
+test("Agent usage CSV export is tenant and Agent scoped with bounded safe projection and real CRLF", async () => {
+  const db = fakeDb({ events: [{ id: "e1", event_type: "task.completed", units: 3, occurred_at: 1764547201 }] });
+  const response = await exportAgentUsageEventsCsv(db, "tenant-1", "agent-1", { since: 1764547200, until: 1764547300, eventType: "task.completed" }, 1764547200);
+  const body = await response.text();
+  assert.equal(response.status, 200);
+  assert.ok(body.startsWith("id,event_type,units,occurred_at\r\n"));
+  assert.ok(body.endsWith("\r\n"));
+  assert.match(db.calls[0].sql, /u\.tenant_id=\? AND u\.agent_id=\?/);
+  assert.match(db.calls[0].sql, /a\.tenant_id=u\.tenant_id/);
+  assert.match(db.calls[0].sql, /ORDER BY u\.occurred_at DESC,u\.id DESC LIMIT \?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "agent-1", 1764547200, 1764547300, "task.completed", "task.completed", 5000]);
+  await assert.rejects(() => exportAgentUsageEventsCsv(db, "tenant-1", "agent-1", { since: 1, until: 40000000 }), /366 days/);
+});
+
+test("Agent usage CSV HTTP handler is scope-first and rejects malformed filters before DB", async () => {
+  const db = fakeDb();
+  const url = "https://hub/v1/agents/agent-1/usage/events/export.csv?since=&since=2";
+  const denied = await handleAgentUsageEventsCsvExportRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["agents:read"] }, "agent-1");
+  assert.equal(denied.status, 403);
+  const invalid = await handleAgentUsageEventsCsvExportRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["agents:read", "usage:read"] }, "agent-1");
+  assert.equal(invalid.status, 400);
+  assert.equal(db.calls.length, 0);
 });
