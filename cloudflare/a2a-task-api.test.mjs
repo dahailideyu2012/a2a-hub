@@ -119,3 +119,64 @@ test("HTTP task submission returns 429 when the tenant monthly allowance is exha
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
 });
+
+
+test("task list applies bounded updated-time filters and binds them to cursor and page queries", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {...row,id:"task-0",updated_at:150};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[row]};},
+ };}};}};
+ const result=await listTasks(db,"tenant-1",{contextId:"ctx-1",status:"working",updatedSince:100,updatedUntil:200,after:"task-0",limit:5});
+ assert.equal(result.items.length,1);
+ assert.equal(calls.length,2);
+ for(const call of calls){
+  assert.match(call.sql,/tenant_id=\?/);
+  assert.match(call.sql,/context_id=\?/);
+  assert.match(call.sql,/status=\?/);
+  assert.match(call.sql,/updated_at>=\?/);
+  assert.match(call.sql,/updated_at<\?/);
+  assert.deepEqual(call.args.slice(0,6),["tenant-1","task-0","ctx-1","working",100,200]);
+ }
+});
+
+test("task list rejects foreign or filter-mismatched cursors before page query", async () => {
+ let pageCalls=0;
+ const db={prepare(sql){return {bind(){return {
+  async first(){return null;},
+  async all(){pageCalls++;return {results:[]};},
+ };}};}};
+ await assert.rejects(()=>listTasks(db,"tenant-1",{after:"foreign",status:"completed"}),/cursor is invalid/);
+ assert.equal(pageCalls,0);
+});
+
+test("task list validates updated-time window and maximum duration", async () => {
+ const db=dbMock();
+ await assert.rejects(()=>listTasks(db,"tenant-1",{updatedSince:200,updatedUntil:100}),/positive/);
+ await assert.rejects(()=>listTasks(db,"tenant-1",{updatedSince:0,updatedUntil:366*86400+1}),/366 days/);
+});
+
+test("HTTP task list rejects duplicate, empty, unknown and malformed parameters before DB", async () => {
+ for (const query of [
+  "limit=1&limit=2","after=","unknown=1","updatedSince=nope",
+  "updatedUntil=1.5","status=unknown","updatedSince=100&updatedUntil=100",
+ ]) {
+  const db=dbMock();
+  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?"+query),db,{tenantId:"tenant-1",scopes:["tasks:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
+});
+
+test("HTTP task list supports positive bounded updated-time query", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async all(){calls.push({sql,args});return {results:[row]};},
+  async first(){calls.push({sql,args});return row;},
+ };}};}};
+ const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?updatedSince=100&updatedUntil=200&limit=10"),db,{tenantId:"tenant-1",scopes:["tasks:read"]});
+ assert.equal(response.status,200);
+ assert.equal(calls.length,1);
+ assert.match(calls[0].sql,/updated_at>=\?/);
+ assert.match(calls[0].sql,/updated_at<\?/);
+});
