@@ -199,3 +199,56 @@ test("API key listing and revocation enforce their scopes before database access
  assert.equal(revoke.status,403);
  assert.equal(db.calls.length,0);
 });
+
+
+test("API key inventory supports status and bounded creation-time filters on cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"cursor-1",created_at:100};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"k2",label:"two",key_prefix:"p",scopes_json:"[]",status:"revoked",created_at:90}]};},
+ };}};}};
+ const result=await listApiKeys(db,"tenant-1",{status:"revoked",createdSince:50,createdUntil:150,after:"cursor-1",limit:5});
+ assert.equal(result.items[0].id,"k2");
+ assert.equal(calls.length,2);
+ assert.deepEqual(calls[0].args,["tenant-1","cursor-1","revoked",50,150]);
+ assert.deepEqual(calls[1].args,["tenant-1","revoked",50,150,100,100,"cursor-1",6]);
+ for(const call of calls){
+  assert.match(call.sql,/tenant_id=\?/);
+  assert.match(call.sql,/status=\?/);
+  assert.match(call.sql,/created_at>=\?/);
+  assert.match(call.sql,/created_at<\?/);
+ }
+ assert.doesNotMatch(calls[1].sql,/key_hash/);
+});
+
+test("API key inventory rejects a cursor outside the active filter before page query", async () => {
+ let pages=0;
+ const db={prepare(){return {bind(){return {
+  async first(){return null;},async all(){pages++;return {results:[]};},
+ };}};}};
+ await assert.rejects(()=>listApiKeys(db,"tenant-1",{status:"active",after:"revoked-key"}),/cursor is invalid/);
+ assert.equal(pages,0);
+});
+
+test("API key inventory validates status and 366-day creation window", async () => {
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{status:"pending"}),/status/);
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{createdSince:200,createdUntil:100}),/positive/);
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{createdSince:0,createdUntil:366*86400+1}),/366 days/);
+});
+
+test("API key inventory HTTP rejects duplicate, empty, unknown and malformed filters before DB", async () => {
+ for(const query of ["status=active&status=revoked","status=","unknown=1","createdSince=nope","createdUntil=1.5","createdSince=200&createdUntil=100"]){
+  const db=fakeDb();
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
+});
+
+test("API key inventory HTTP returns filtered results for valid query", async () => {
+ const db={prepare(sql){return {bind(...args){return {async all(){return {results:[{id:"k1",label:"active",key_prefix:"p",scopes_json:"[]",status:"active",created_at:120}]};}};}};}};
+ const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?status=active&createdSince=100&createdUntil=200&limit=10"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.items[0].status,"active");
+});
