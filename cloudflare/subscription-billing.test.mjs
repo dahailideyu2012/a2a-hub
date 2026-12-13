@@ -427,6 +427,31 @@ test("invoice provider filter is tenant scoped and fenced into cursor and page S
  assert.deepEqual(db.calls[1].args,["tenant-1","paid","paid","sub-1","sub-1","stripe","stripe",100,100,300,300,200,200,"i-cursor",3]);
 });
 
+test("invoice currency filter is tenant-bound in cursor resolution and page SQL",async()=>{
+ const db=dbMock({firstRows:[{id:"inv-cursor",created_at:200}],allRows:[{id:"inv-next",subscription_id:"sub-1",provider_invoice_id:"pi-next",status:"paid",currency:"USD",amount_due:100,amount_paid:100,created_at:150}]});
+ const out=await listBillingInvoices(db,"tenant-1",{limit:2,after:"inv-cursor",currency:"USD"});
+ assert.equal(out.items[0].id,"inv-next");
+ assert.match(db.calls[0].sql,/currency=\\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","inv-cursor","USD","USD","","","","","","",null,null,null,null]);
+ assert.match(db.calls[1].sql,/currency=\\?/);
+ assert.match(db.calls[1].sql,/ORDER BY created_at DESC,id DESC/);
+ assert.deepEqual(db.calls[1].args,["tenant-1","USD","USD","","","","","","",null,null,null,null,200,200,"inv-cursor",3]);
+});
+
+test("invoice currency filter is accepted by HTTP route and rejects malformed currency before DB",async()=>{
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ const db=dbMock({allRows:[]});
+ const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?currency=USD"),db,identity);
+ assert.equal(ok.status,200);
+ assert.deepEqual(db.calls[0].args,["tenant-1","USD","USD","","","","","","",null,null,null,null,51]);
+ for(const query of ["?currency=","?currency=usd","?currency=USDX","?currency=USD&currency=EUR"]){
+  const invalidDb=dbMock();
+  const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices"+query),invalidDb,identity);
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
+});
+
 test("invoice provider filter is accepted by HTTP route and unknown/empty values fail before DB",async()=>{
  const identity={tenantId:"tenant-1",scopes:["billing:read"]};
  const db=dbMock({allRows:[]});
