@@ -185,10 +185,10 @@ test("subscription event history eventType route rejects duplicate, empty and un
   const identity = { tenantId: "tenant-1", scopes: ["billing:read"] };
   const db = mockDb({ allRows: [] });
   const ok = await handleSubscriptionEventHistoryRequest(
-    new Request("https://hub/v1/billing/subscription-events?eventType=subscription.cancellation_scheduled"), db, identity,
+    new Request("https://hub/v1/billing/subscription-events?eventType=subscription.cancellation_scheduled&since=100&until=300"), db, identity,
   );
   assert.equal(ok.status, 200);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", 0, 366 * 86400, "", "", "subscription.cancellation_scheduled", "subscription.cancellation_scheduled", 51]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 300, "", "", "subscription.cancellation_scheduled", "subscription.cancellation_scheduled", 51]);
   for (const query of ["?eventType=", "?eventType=subscription.updated&eventType=subscription.deleted", "?eventType=bad%20type", "?eventType=subscription.updated&extra=1"]) {
     const invalidDb = mockDb();
     const response = await handleSubscriptionEventHistoryRequest(
