@@ -213,6 +213,24 @@ export async function handleBillingReadRequest(request,db,identity){
       if(url.search)return json({error:"invalid_billing_parameter"},400);
       return json(await getBillingSubscriptionSummary(db,identity.tenantId));
     }
+
+    if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions/export.csv"){
+      const allowed=new Set(["status","planCode","provider","since","until"]);
+      const keys=[...url.searchParams.keys()];
+      if(keys.some(k=>!allowed.has(k))||[...allowed].some(k=>url.searchParams.getAll(k).length>1)||[...url.searchParams.entries()].some(([,v])=>v===""))return json({error:"invalid_billing_parameter"},400);
+      const integer=name=>{
+        const raw=url.searchParams.get(name);
+        if(raw===null)return undefined;
+        if(!/^\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+        const value=Number(raw);
+        if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
+        return value;
+      };
+      return await exportBillingSubscriptionsCsv(db,identity.tenantId,{
+        status:url.searchParams.get("status")||"",planCode:url.searchParams.get("planCode")||"",
+        provider:url.searchParams.get("provider")||"",since:integer("since"),until:integer("until"),
+      });
+    }
     const subscriptionDetailMatch=/^\/v1\/billing\/subscriptions\/([^/]+)$/.exec(url.pathname);
     if(subscriptionDetailMatch){
       if(request.method!=="GET")return json({error:"method_not_allowed"},405);
@@ -332,6 +350,39 @@ export async function listBillingSubscriptions(db, tenantId, { limit = 50, after
     includedUnits: Number(row.included_units), createdAt: row.created_at, updatedAt: row.updated_at,
   }));
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
+}
+
+
+function subscriptionCsvField(value){
+  let text=String(value??"");
+  if(/^[\s]*[=+\-@]/.test(text)||/^[\t\r\n]/.test(text))text="'"+text;
+  return '"'+text.replace(/"/g,'""')+'"';
+}
+
+export async function exportBillingSubscriptionsCsv(db,tenantId,{status="",planCode="",provider="",since,until}={}){
+  valid(tenantId,"tenantId");
+  if(status&&!SUBSCRIPTION_STATUSES.has(status))throw new TypeError("status is invalid");
+  if(planCode)valid(planCode,"planCode");
+  if(provider)valid(provider,"provider");
+  if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative integer");
+  if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative integer");
+  if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*86400))throw new RangeError("subscription time range is invalid; maximum range is 366 days");
+  const sql="SELECT s.id,s.plan_code,s.status,s.provider,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=? AND (?='' OR s.status=?) AND (?='' OR s.plan_code=?) AND (?='' OR s.provider=?) AND (? IS NULL OR s.created_at>=?) AND (? IS NULL OR s.created_at<?) ORDER BY s.created_at DESC,s.id DESC LIMIT ?";
+  const args=[tenantId,status,status,planCode,planCode,provider,provider,since??null,since??null,until??null,until??null,5001];
+  const result=await db.prepare(sql).bind(...args).all();
+  const rows=result.results||[];
+  if(rows.length>5000)throw new RangeError("subscription export exceeds the 5000 row limit; narrow the filters");
+  const columns=["id","plan_code","status","provider","current_period_start","current_period_end","cancel_at_period_end","canceled_at","included_units","created_at","updated_at"];
+  const lines=[columns.join(",")];
+  for(const row of rows){
+    lines.push([row.id,row.plan_code,row.status,row.provider,row.current_period_start,row.current_period_end,Number(row.cancel_at_period_end||0),row.canceled_at,Number(row.included_units||0),row.created_at,row.updated_at].map(subscriptionCsvField).join(","));
+  }
+  return new Response(lines.join("\r\n")+"\r\n",{status:200,headers:{
+    "content-type":"text/csv; charset=utf-8",
+    "content-disposition":'attachment; filename="billing-subscriptions.csv"',
+    "cache-control":"no-store",
+    "x-content-type-options":"nosniff",
+  }});
 }
 
 export async function getBillingSubscription(db, tenantId, subscriptionId) {
