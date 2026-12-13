@@ -86,13 +86,22 @@ export async function getTask(db, tenantId, id) {
   return row ? decodeTask(row) : null;
 }
 
-export async function listTasks(db, tenantId, { contextId, status, limit = 50, after = "" } = {}) {
+export async function listTasks(db, tenantId, { contextId, status, limit = 50, after = "", updatedSince, updatedUntil } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
+  if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("cursor is invalid");
+  if (updatedSince !== undefined && (!Number.isSafeInteger(updatedSince) || updatedSince < 0)) throw new TypeError("updatedSince must be a non-negative integer");
+  if (updatedUntil !== undefined && (!Number.isSafeInteger(updatedUntil) || updatedUntil < 0)) throw new TypeError("updatedUntil must be a non-negative integer");
+  if (updatedSince !== undefined && updatedUntil !== undefined &&
+      (updatedUntil <= updatedSince || updatedUntil - updatedSince > 366 * 86400)) {
+    throw new RangeError("updated time range is invalid or exceeds 366 days");
+  }
   const clauses = ["tenant_id=?", "id>?"];
   const args = [required(tenantId, "tenantId"), after];
   if (contextId) { clauses.push("context_id=?"); args.push(required(contextId, "contextId")); }
   if (status) { clauses.push("status=?"); args.push(status); }
+  if (updatedSince !== undefined) { clauses.push("updated_at>=?"); args.push(updatedSince); }
+  if (updatedUntil !== undefined) { clauses.push("updated_at<?"); args.push(updatedUntil); }
   args.push(limit + 1);
   const result = await db.prepare(SELECT_TASK + " WHERE " + clauses.join(" AND ") + " ORDER BY id LIMIT ?").bind(...args).all();
   const rows = result.results || [];
@@ -123,12 +132,24 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     if (path === "/v1/a2a/tasks" && request.method === "GET") {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
-      const rawLimit = url.searchParams.get("limit") || "50";
-      if (!/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      const allowed = new Set(["limit", "after", "contextId", "status", "updatedSince", "updatedUntil"]);
+      const keys = [...url.searchParams.keys()];
+      if (keys.some((key) => !allowed.has(key)) ||
+          [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+          [...url.searchParams.entries()].some(([, value]) => value === "")) {
+        return json({ error: "invalid_task_parameter" }, 400);
+      }
+      const integer = (key, fallback) => {
+        const raw = url.searchParams.get(key);
+        if (raw === null) return fallback;
+        if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new TypeError(key + " must be a safe integer");
+        return Number(raw);
+      };
       return json(await listTasks(db, identity.tenantId, {
         contextId: url.searchParams.get("contextId") || undefined,
         status: url.searchParams.get("status") || undefined,
-        limit: Number(rawLimit), after: url.searchParams.get("after") || "",
+        limit: integer("limit", 50), after: url.searchParams.get("after") || "",
+        updatedSince: integer("updatedSince", undefined), updatedUntil: integer("updatedUntil", undefined),
       }));
     }
     const match = /^\/v1\/a2a\/tasks\/([^/]+)(?:\/(cancel))?$/.exec(path);
