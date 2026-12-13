@@ -126,7 +126,7 @@ export async function listSubscriptionEvents(db, tenantId, options = {}) {
 
 function csvCell(value) {
   let text = String(value ?? "");
-  if (/^[\\t\\r\\n]/.test(text) || /^[\\s]*[=+\\-@]/.test(text)) text = "'" + text;
+  if (/^[\t\r\n]/.test(text) || /^[\s]*[=+\-@]/.test(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
