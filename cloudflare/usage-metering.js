@@ -316,9 +316,10 @@ export async function handleUsageRequest(request, db, identity) {
 export { PLAN_LIMITS };
 
 
+
 function agentUsageCsvCell(value) {
   let text = String(value ?? "");
-  if (/^[\\t\\r\\n]/.test(text) || /^[\\s]*[=+@-]/.test(text)) text = "'" + text;
+  if (/^[\t\r\n]/.test(text) || /^[\s]*[=+@-]/.test(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
@@ -327,19 +328,15 @@ export async function exportAgentUsageEventsCsv(db, tenantId, agentId, { since, 
   validId(agentId, "agentId");
   const start = since ?? monthStart(now);
   const end = until ?? now + 1;
-  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start || end - start > 366 * 86400) {
-    throw new RangeError("usage event range is invalid or exceeds 366 days");
-  }
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start || end - start > 366 * 86400) throw new RangeError("usage event range is invalid or exceeds 366 days");
   if (!Number.isInteger(limit) || limit < 1 || limit > 5000) throw new RangeError("limit is 1-5000");
   if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
   const result = await db.prepare(
     "SELECT u.id,u.event_type,u.units,u.occurred_at FROM usage_events u INNER JOIN agents a ON a.id=u.agent_id AND a.tenant_id=u.tenant_id WHERE u.tenant_id=? AND u.agent_id=? AND u.occurred_at>=? AND u.occurred_at<? AND (?='' OR u.event_type=?) ORDER BY u.occurred_at DESC,u.id DESC LIMIT ?"
   ).bind(tenantId, agentId, start, end, eventType, eventType, limit).all();
   const columns = ["id", "event_type", "units", "occurred_at"];
-  const rows = [columns.join(","), ...(result.results || []).map((row) => [
-    row.id, row.event_type, row.units, row.occurred_at,
-  ].map(agentUsageCsvCell).join(","))];
-  return new Response(rows.join("\\r\\n") + "\\r\\n", {
+  const rows = [columns.join(","), ...(result.results || []).map(row => [row.id, row.event_type, row.units, row.occurred_at].map(agentUsageCsvCell).join(","))];
+  return new Response(rows.join("\r\n") + "\r\n", {
     status: 200,
     headers: {
       "content-type": "text/csv; charset=utf-8",
@@ -361,21 +358,18 @@ export async function handleAgentUsageEventsCsvExportRequest(request, db, identi
   const url = new URL(request.url);
   const allowed = new Set(["since", "until", "eventType", "limit"]);
   const keys = [...url.searchParams.keys()];
-  if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) || [...url.searchParams.entries()].some(([, value]) => value === "")) {
-    return json({ error: "invalid_usage_parameter" }, 400);
-  }
-  const integer = (name) => {
+  if (keys.some(key => !allowed.has(key)) || [...allowed].some(key => url.searchParams.getAll(key).length > 1) || [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_usage_parameter" }, 400);
+  const integer = name => {
     const raw = url.searchParams.get(name);
     if (raw === null) return undefined;
-    if (!/^\\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+    if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
     const value = Number(raw);
     if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
     return value;
   };
   try {
     return await exportAgentUsageEventsCsv(db, identity.tenantId, id, {
-      since: integer("since"), until: integer("until"), limit: integer("limit"),
-      eventType: url.searchParams.get("eventType") || "",
+      since: integer("since"), until: integer("until"), limit: integer("limit"), eventType: url.searchParams.get("eventType") || "",
     });
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
