@@ -142,3 +142,13 @@ test("Agent usage event history is routed through the authenticated tenant gatew
  assert.equal(response.status,200);
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND agent_id=?")));
 });
+
+
+
+
+test("API-key usage event history is routed through the authenticated tenant gateway", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/api-keys/key-1/usage/events"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u") && x.sql?.includes("k.tenant_id=? AND k.id=?")));
+});

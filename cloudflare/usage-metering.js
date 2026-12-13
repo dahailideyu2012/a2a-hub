@@ -345,3 +345,67 @@ export async function handleUsageRequest(request, db, identity) {
   return usage ? json({ usage }) : json({ error: "tenant_not_found" }, 404);
 }
 export { PLAN_LIMITS };
+
+
+
+export async function listApiKeyUsageEvents(db, tenantId, apiKeyId, { since, until, limit = 50, after = "", eventType = "", now = Math.floor(Date.now() / 1000) } = {}) {
+  validId(tenantId, "tenantId");
+  validId(apiKeyId, "apiKeyId");
+  const start = since ?? monthStart(now);
+  const end = until ?? now + 1;
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start || end - start > 366 * 86400) throw new RangeError("usage event range is invalid or exceeds 366 days");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit is 1-100");
+  if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("cursor is invalid");
+  if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+  let cursor = null;
+  if (after) {
+    cursor = await db.prepare(
+      "SELECT u.id,u.occurred_at FROM api_keys k INNER JOIN usage_events u ON u.tenant_id=k.tenant_id AND u.api_key_id=k.id WHERE k.tenant_id=? AND k.id=? AND u.occurred_at>=? AND u.occurred_at<? AND u.id=? AND (?='' OR u.event_type=?) LIMIT 1"
+    ).bind(tenantId, apiKeyId, start, end, after, eventType, eventType).first();
+    if (!cursor) throw new TypeError("cursor is invalid for this API key, time window or event type");
+  }
+  const sql = cursor
+    ? "SELECT u.id,u.event_type,u.units,u.agent_id,u.occurred_at FROM api_keys k INNER JOIN usage_events u ON u.tenant_id=k.tenant_id AND u.api_key_id=k.id WHERE k.tenant_id=? AND k.id=? AND u.occurred_at>=? AND u.occurred_at<? AND (?='' OR u.event_type=?) AND (u.occurred_at>? OR (u.occurred_at=? AND u.id>?)) ORDER BY u.occurred_at ASC,u.id ASC LIMIT ?"
+    : "SELECT u.id,u.event_type,u.units,u.agent_id,u.occurred_at FROM api_keys k INNER JOIN usage_events u ON u.tenant_id=k.tenant_id AND u.api_key_id=k.id WHERE k.tenant_id=? AND k.id=? AND u.occurred_at>=? AND u.occurred_at<? AND (?='' OR u.event_type=?) ORDER BY u.occurred_at ASC,u.id ASC LIMIT ?";
+  const args = [tenantId, apiKeyId, start, end, eventType, eventType];
+  if (cursor) args.push(cursor.occurred_at, cursor.occurred_at, cursor.id);
+  args.push(limit + 1);
+  const result = await db.prepare(sql).bind(...args).all();
+  const rows = result.results || [];
+  const items = rows.slice(0, limit).map(row => ({
+    id: row.id, eventType: row.event_type, units: Number(row.units),
+    agentId: row.agent_id ?? null, occurredAt: Number(row.occurred_at),
+  }));
+  return { items, nextCursor: rows.length > limit ? items.at(-1).id : null, period: { since: start, until: end } };
+}
+
+export async function handleApiKeyUsageEventsRequest(request, db, identity, apiKeyId) {
+  if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  const scopes = identity.scopes || [];
+  if (!scopes.includes("*") && (!scopes.includes("keys:read") || !scopes.includes("usage:read"))) return json({ error: "insufficient_scope" }, 403);
+  let id;
+  try { id = decodeURIComponent(apiKeyId); validId(id, "apiKeyId"); }
+  catch { return json({ error: "invalid_api_key_id" }, 400); }
+  const url = new URL(request.url);
+  const allowed = new Set(["since", "until", "limit", "after", "eventType"]);
+  const keys = [...url.searchParams.keys()];
+  if (keys.some(key => !allowed.has(key)) || [...allowed].some(key => url.searchParams.getAll(key).length > 1) || [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_usage_parameter" }, 400);
+  const integer = name => {
+    const raw = url.searchParams.get(name);
+    if (raw === null) return undefined;
+    if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
+    return value;
+  };
+  try {
+    return json(await listApiKeyUsageEvents(db, identity.tenantId, id, {
+      since: integer("since"), until: integer("until"), limit: integer("limit"),
+      after: url.searchParams.get("after") || "", eventType: url.searchParams.get("eventType") || "",
+    }));
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+    return json({ error: "usage_unavailable" }, 503);
+  }
+}
