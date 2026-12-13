@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, listApiKeyUsageEvents, handleApiKeyUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
 
-function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
+function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null, apiKeyUsageCursor = null } = {}) {
   const calls = [];
   const tenantRow = tenant && { ...tenant, included_units: includedUnits ?? tenant.included_units ?? null };
   return { calls, prepare(sql) { return { bind(...args) { return {
     async first() {
       calls.push({ sql, args });
-      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("agent_id=?") && sql.includes("AND id=? LIMIT 1")) return agentUsageCursor;
+      if (sql.includes("SELECT id,occurred_at FROM usage_events") && sql.includes("agent_id=?") && sql.includes("AND id=? LIMIT 1")) return agentUsageCursor;\n      if (sql.includes("SELECT u.id,u.occurred_at FROM api_keys k") && sql.includes("u.id=?")) return apiKeyUsageCursor;
       if (sql.includes("FROM agents a LEFT JOIN usage_events")) return agentUsage;
       if (sql.includes("SELECT id,units")) return existing;
       if (sql.includes("SELECT id,status FROM tenants")) return tenantRow && { id: "tenant-1", status: tenantRow.status };
@@ -249,4 +249,30 @@ test("API key daily usage route requires both scopes and validates before DB",as
  const invalid=await handleApiKeyUsageDailyRequest(new Request(url+"&unknown=x"),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,0);
+});
+
+
+test("API-key usage event history binds tenant and key on cursor and page queries with stable chronological pagination", async () => {
+  const db = fakeDb({ apiKeyUsageCursor: { id: "event-b", occurred_at: 123 }, events: [
+    { id: "event-c", event_type: "task.completed", units: 3, agent_id: "agent-1", occurred_at: 123 },
+    { id: "event-d", event_type: "task.completed", units: 2, agent_id: "agent-1", occurred_at: 124 },
+  ] });
+  const out = await listApiKeyUsageEvents(db, "tenant-1", "key-1", { since: 100, until: 200, after: "event-b", eventType: "task.completed", limit: 2, now: 100 });
+  assert.equal(out.items[0].id, "event-c");
+  assert.equal(out.items[0].agentId, "agent-1");
+  assert.match(db.calls[0].sql, /k\\.tenant_id=\\? AND k\\.id=\\?/);
+  assert.match(db.calls[0].sql, /u\\.api_key_id=k\\.id/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "key-1", 100, 200, "event-b", "task.completed", "task.completed"]);
+  assert.match(db.calls[1].sql, /u\\.occurred_at ASC,u\\.id ASC/);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "key-1", 100, 200, "task.completed", "task.completed", 123, 123, "event-b", 3]);
+});
+
+test("API-key usage event HTTP handler requires both scopes and rejects invalid cursor before page query", async () => {
+  const db = fakeDb({ apiKeyUsageCursor: null });
+  const url = "https://hub/v1/api-keys/key-1/usage/events?after=foreign-event";
+  const denied = await handleApiKeyUsageEventsRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["keys:read"] }, "key-1");
+  assert.equal(denied.status, 403);
+  const invalid = await handleApiKeyUsageEventsRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["keys:read", "usage:read"] }, "key-1");
+  assert.equal(invalid.status, 400);
+  assert.equal(db.calls.length, 1);
 });
