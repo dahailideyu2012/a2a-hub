@@ -19,24 +19,28 @@ export async function getSubscription(db,tenantId){
   return {id:row.id,plan:row.plan_code,status:row.status,provider:row.provider,providerSubscriptionId:row.provider_subscription_id,currentPeriodStart:row.current_period_start,currentPeriodEnd:row.current_period_end,cancelAtPeriodEnd:Boolean(row.cancel_at_period_end),canceledAt:row.canceled_at,includedUnits:Number(row.included_units),createdAt:row.created_at,updatedAt:row.updated_at};
 }
 
-export async function listBillingInvoices(db,tenantId,{limit=50,after="",status="",subscriptionId="",provider="",since,until}={}) {
+export async function listBillingInvoices(db,tenantId,{limit=50,after="",status="",subscriptionId="",provider="",currency="",since,until}={}) {
   valid(tenantId,"tenantId");
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
   if(after&&(typeof after!=="string"||!ID.test(after)))throw new TypeError("cursor is invalid");
   if(status&&!["draft","open","paid","void","uncollectible"].includes(status))throw new TypeError("status is invalid");
   if(subscriptionId)valid(subscriptionId,"subscriptionId");
   if(provider)valid(provider,"provider");
+  if(currency)safeCurrency(currency);
   if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative integer");
   if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative integer");
   if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*24*60*60))throw new RangeError("invoice time range is invalid; maximum range is 366 days");
 
   const columns="id,subscription_id,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at";
-  const hasFilters=Boolean(status||subscriptionId||provider||since!==undefined||until!==undefined);
+  const hasFilters=Boolean(status||subscriptionId||provider||currency||since!==undefined||until!==undefined);
   let cursor=null;
   if(after){
+    const cursorFilters=["(?='' OR status=?)","(?='' OR subscription_id=?)","(?='' OR provider=?)","(? IS NULL OR created_at>=?)","(? IS NULL OR created_at<?)"];
+    const cursorArgs=[status,status,subscriptionId,subscriptionId,provider,provider,since??null,since??null,until??null,until??null];
+    if(currency){cursorFilters.unshift("(?='' OR currency=?)");cursorArgs.unshift(currency,currency);}
     const cursorQuery=hasFilters
-      ? db.prepare("SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? AND (?='' OR status=?) AND (?='' OR subscription_id=?) AND (?='' OR provider=?) AND (? IS NULL OR created_at>=?) AND (? IS NULL OR created_at<?) LIMIT 1")
-        .bind(tenantId,after,status,status,subscriptionId,subscriptionId,provider,provider,since??null,since??null,until??null,until??null)
+      ? db.prepare("SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? AND "+cursorFilters.join(" AND ")+" LIMIT 1")
+        .bind(tenantId,after,...cursorArgs)
       : db.prepare("SELECT id,created_at FROM billing_invoices WHERE tenant_id=? AND id=? LIMIT 1").bind(tenantId,after);
     cursor=await cursorQuery.first();
     if(!cursor)throw new TypeError("cursor is invalid for the current invoice filters");
@@ -52,6 +56,7 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
   }else{
     const filters=["(?='' OR status=?)","(?='' OR subscription_id=?)","(?='' OR provider=?)","(? IS NULL OR created_at>=?)","(? IS NULL OR created_at<?)"];
     const filterArgs=[status,status,subscriptionId,subscriptionId,provider,provider,since??null,since??null,until??null,until??null];
+    if(currency){filters.unshift("(?='' OR currency=?)");filterArgs.unshift(currency,currency);}
     query=cursor
       ? db.prepare("SELECT "+columns+" FROM billing_invoices WHERE tenant_id=? AND "+filters.join(" AND ")+" AND (created_at<? OR (created_at=? AND id<?)) ORDER BY created_at DESC,id DESC LIMIT ?")
         .bind(tenantId,...filterArgs,cursor.created_at,cursor.created_at,cursor.id,limit+1)
@@ -266,7 +271,7 @@ export async function handleBillingReadRequest(request,db,identity){
       return invoice?json({invoice}):json({error:"invoice_not_found"},404);
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices"){
-      const allowed=new Set(["limit","after","status","subscriptionId","provider","since","until"]);
+      const allowed=new Set(["limit","after","status","subscriptionId","provider","currency","since","until"]);
       const keys=[...url.searchParams.keys()];
       if(keys.some(k=>!allowed.has(k))||keys.some(k=>url.searchParams.getAll(k).length!==1))return json({error:"invalid_billing_parameter"},400);
       if(url.searchParams.has("after")&&url.searchParams.get("after")==="")return json({error:"invalid_billing_parameter"},400);
@@ -285,6 +290,7 @@ export async function handleBillingReadRequest(request,db,identity){
         status:url.searchParams.get("status")||"",
         subscriptionId:url.searchParams.get("subscriptionId")||"",
         provider:url.searchParams.get("provider")||"",
+        currency:url.searchParams.get("currency")||"",
         since:parseInteger("since"),
         until:parseInteger("until"),
       }));
