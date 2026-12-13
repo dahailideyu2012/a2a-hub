@@ -154,7 +154,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
       const parseInteger = (name) => {
         const raw = url.searchParams.get(name);
         if (raw === null) return undefined;
-        if (!/^\\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+        if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
         const value = Number(raw);
         if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
         return value;
