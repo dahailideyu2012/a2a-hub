@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendAuditEvent, listAuditEvents, handleAuditRequest } from "./api-key-audit.js";
+import { appendAuditEvent, listAuditEvents, handleAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
 
 function db(rows = []) {
   const calls = [];
@@ -70,4 +70,43 @@ test("audit HTTP route checks scope before DB and rejects unknown parameters", a
     assert.equal(response.status, 400, query);
   }
   assert.equal(store.calls.length, 0);
+});
+
+
+test("audit CSV export is tenant-scoped, bounded and excludes metadata and credentials", async () => {
+  const store = db([{ id: "evt-1", actor_key_id: "key-1", action: "=api_key.revoked",
+    resource_type: "api_key", resource_id: "key-2", outcome: "success", occurred_at: 123,
+    metadata_json: '{"private":"must-not-export"}' }]);
+  const response = await exportAuditEventsCsv(store, "tenant-1", {
+    limit: 10, since: 1, until: 200, action: "api_key.revoked", resourceType: "api_key",
+    outcome: "success", actorKeyId: "key-1",
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/csv/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const body = await response.text();
+  assert.ok(body.startsWith("id,actor_key_id,action,resource_type,resource_id,outcome,occurred_at\r\n"));
+  assert.ok(body.includes("\"'=api_key.revoked\""));
+  assert.ok(body.endsWith("\r\n"));
+  assert.ok(!body.includes("metadata_json"));
+  assert.ok(!body.includes("must-not-export"));
+  assert.match(store.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at</);
+  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "api_key.revoked", "api_key.revoked",
+    "api_key", "api_key", "success", "success", "key-1", "key-1", 10]);
+  await assert.rejects(() => exportAuditEventsCsv(db(), "tenant-1", { limit: 5001 }), /1-5000/);
+});
+
+test("audit CSV route requires audit:read before DB and rejects invalid filters", async () => {
+  const deniedDb = db();
+  const denied = await handleAuditRequest(new Request("https://hub/v1/audit/events/export.csv"), deniedDb,
+    { tenantId: "tenant-1", scopes: ["billing:read"] });
+  assert.equal(denied.status, 403);
+  assert.equal(deniedDb.calls.length, 0);
+  for (const query of ["?limit=1&limit=2", "?actorKeyId=", "?unknown=1", "?since=nope"]) {
+    const store = db();
+    const response = await handleAuditRequest(new Request("https://hub/v1/audit/events/export.csv" + query), store,
+      { tenantId: "tenant-1", scopes: ["audit:read"] });
+    assert.equal(response.status, 400, query);
+    assert.equal(store.calls.length, 0);
+  }
 });
