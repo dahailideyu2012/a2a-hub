@@ -347,15 +347,14 @@ export async function handleUsageRequest(request, db, identity) {
 export { PLAN_LIMITS };
 
 
+
 export async function listApiKeyUsageEvents(db, tenantId, apiKeyId, { since, until, limit = 50, after = "", eventType = "", now = Math.floor(Date.now() / 1000) } = {}) {
   validId(tenantId, "tenantId");
   validId(apiKeyId, "apiKeyId");
   const start = since ?? monthStart(now);
   const end = until ?? now + 1;
-  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start || end - start > 366 * 86400) {
-    throw new RangeError("usage event range is invalid or exceeds 366 days");
-  }
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start || end - start > 366 * 86400) throw new RangeError("usage event range is invalid or exceeds 366 days");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit is 1-100");
   if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("cursor is invalid");
   if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
   let cursor = null;
@@ -373,7 +372,7 @@ export async function listApiKeyUsageEvents(db, tenantId, apiKeyId, { since, unt
   args.push(limit + 1);
   const result = await db.prepare(sql).bind(...args).all();
   const rows = result.results || [];
-  const items = rows.slice(0, limit).map((row) => ({
+  const items = rows.slice(0, limit).map(row => ({
     id: row.id, eventType: row.event_type, units: Number(row.units),
     agentId: row.agent_id ?? null, occurredAt: Number(row.occurred_at),
   }));
@@ -391,13 +390,11 @@ export async function handleApiKeyUsageEventsRequest(request, db, identity, apiK
   const url = new URL(request.url);
   const allowed = new Set(["since", "until", "limit", "after", "eventType"]);
   const keys = [...url.searchParams.keys()];
-  if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) || [...url.searchParams.entries()].some(([, value]) => value === "")) {
-    return json({ error: "invalid_usage_parameter" }, 400);
-  }
-  const integer = (name) => {
+  if (keys.some(key => !allowed.has(key)) || [...allowed].some(key => url.searchParams.getAll(key).length > 1) || [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_usage_parameter" }, 400);
+  const integer = name => {
     const raw = url.searchParams.get(name);
     if (raw === null) return undefined;
-    if (!/^\\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
+    if (!/^\d+$/.test(raw)) throw new TypeError(name + " must be an integer");
     const value = Number(raw);
     if (!Number.isSafeInteger(value)) throw new TypeError(name + " must be a safe integer");
     return value;
