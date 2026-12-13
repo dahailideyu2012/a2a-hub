@@ -432,7 +432,7 @@ test("invoice provider filter is accepted by HTTP route and unknown/empty values
  const db=dbMock({allRows:[]});
  const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider=stripe"),db,identity);
  assert.equal(ok.status,200);
- assert.deepEqual(db.calls[0].args,["tenant-1","","","stripe","stripe",null,null,null,null,51]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","stripe","stripe",null,null,null,null,51]);
  const emptyDb=dbMock();
  const empty=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider="),emptyDb,identity);
  assert.equal(empty.status,400);assert.equal(emptyDb.calls.length,0);
