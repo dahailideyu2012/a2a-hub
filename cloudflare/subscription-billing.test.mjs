@@ -336,22 +336,25 @@ test("invoice summary groups tenant-scoped totals by currency and status without
  ]);
  assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
  assert.match(db.calls[0].sql,/GROUP BY currency,status ORDER BY currency ASC,status ASC/);
- assert.deepEqual(db.calls[0].args,["tenant-1"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","","",null,null,null,null]);
  assert.doesNotMatch(JSON.stringify(out),/providerInvoiceId|payload|secret|key_hash/i);
 });
-test("invoice summary route enforces billing:read before DB and rejects query parameters",async()=>{
+test("invoice summary route enforces billing:read and binds supported filters",async()=>{
  const deniedDb=dbMock();
  const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),deniedDb,{tenantId:"tenant-1",scopes:[]});
- assert.equal(denied.status,403);
- assert.equal(deniedDb.calls.length,0);
- const invalidDb=dbMock();
- const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary?currency=USD"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
- assert.equal(invalid.status,400);
- assert.equal(invalidDb.calls.length,0);
- const okDb=dbMock({allRows:[]});
- const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary"),okDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(denied.status,403);assert.equal(deniedDb.calls.length,0);
+ const okDb=dbMock({allRows:[{currency:"USD",status:"paid",invoice_count:2,amount_due:200,amount_paid:150}]});
+ const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary?currency=USD&status=paid&provider=stripe&since=100&until=300"),okDb,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(ok.status,200);
- assert.deepEqual(await ok.json(),{groups:[]});
+ assert.deepEqual(await ok.json(),{groups:[{currency:"USD",status:"paid",invoiceCount:2,amountDue:200,amountPaid:150}]});
+ assert.match(okDb.calls[0].sql,/WHERE tenant_id=\?/);
+ assert.match(okDb.calls[0].sql,/provider=\?/);
+ assert.deepEqual(okDb.calls[0].args,["tenant-1","USD","USD","paid","paid","stripe","stripe",100,100,300,300]);
+ for(const query of ["currency=","status=paid&status=open","since=abc","since=1&until=40000000","debug=1"]){
+  const db=dbMock();
+  const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices/summary?"+query),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
+ }
 });
 
 
