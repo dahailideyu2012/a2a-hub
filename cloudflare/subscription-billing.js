@@ -64,6 +64,39 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
   return {items,nextCursor:rows.length>limit?items.at(-1).id:null};
 }
 
+
+function invoiceCsvField(value){
+  let text=String(value??"");
+  if(/^[\s]*[=+\-@]/.test(text)||/^[\t\r\n]/.test(text))text="'"+text;
+  return '"'+text.replace(/"/g,'""')+'"';
+}
+
+export async function exportBillingInvoicesCsv(db,tenantId,{status="",subscriptionId="",provider="",since,until}={}){
+  valid(tenantId,"tenantId");
+  if(status&&![ "draft","open","paid","void","uncollectible" ].includes(status))throw new TypeError("status is invalid");
+  if(subscriptionId)valid(subscriptionId,"subscriptionId");
+  if(provider)valid(provider,"provider");
+  if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative integer");
+  if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative integer");
+  if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*86400))throw new RangeError("invoice time range is invalid; maximum range is 366 days");
+  const sql="SELECT id,subscription_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at FROM billing_invoices WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR subscription_id=?) AND (?='' OR provider=?) AND (? IS NULL OR created_at>=?) AND (? IS NULL OR created_at<?) ORDER BY created_at DESC,id DESC LIMIT ?";
+  const args=[tenantId,status,status,subscriptionId,subscriptionId,provider,provider,since??null,since??null,until??null,until??null,5001];
+  const result=await db.prepare(sql).bind(...args).all();
+  const rows=result.results||[];
+  if(rows.length>5000)throw new RangeError("invoice export exceeds the 5000 row limit; narrow the filters");
+  const columns=["id","subscription_id","invoice_number","status","currency","amount_due","amount_paid","period_start","period_end","issued_at","paid_at","created_at"];
+  const lines=[columns.join(",")];
+  for(const row of rows){
+    lines.push([row.id,row.subscription_id,row.invoice_number,row.status,row.currency,Number(row.amount_due||0),Number(row.amount_paid||0),row.period_start,row.period_end,row.issued_at,row.paid_at,row.created_at].map(invoiceCsvField).join(","));
+  }
+  return new Response(lines.join("\r\n")+"\r\n",{status:200,headers:{
+    "content-type":"text/csv; charset=utf-8",
+    "content-disposition":'attachment; filename="billing-invoices.csv"',
+    "cache-control":"no-store",
+    "x-content-type-options":"nosniff",
+  }});
+}
+
 export async function getBillingInvoiceSummary(db,tenantId){
   valid(tenantId,"tenantId");
   const result=await db.prepare("SELECT currency,status,COUNT(*) AS invoice_count,COALESCE(SUM(amount_due),0) AS amount_due,COALESCE(SUM(amount_paid),0) AS amount_paid FROM billing_invoices WHERE tenant_id=? GROUP BY currency,status ORDER BY currency ASC,status ASC").bind(tenantId).all();
@@ -250,6 +283,26 @@ export async function handleBillingReadRequest(request,db,identity){
       const raw=url.searchParams.get("limit");
       if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
       return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));
+    }
+
+    if(request.method==="GET"&&url.pathname==="/v1/billing/invoices/export.csv"){
+      const allowed=new Set(["status","subscriptionId","provider","since","until"]);
+      const keys=[...url.searchParams.keys()];
+      if(keys.some(k=>!allowed.has(k))||[...allowed].some(k=>url.searchParams.getAll(k).length>1)||[...url.searchParams.entries()].some(([,v])=>v===""))return json({error:"invalid_billing_parameter"},400);
+      const integer=name=>{
+        const raw=url.searchParams.get(name);
+        if(raw===null)return undefined;
+        if(!/^\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+        const value=Number(raw);
+        if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
+        return value;
+      };
+      return await exportBillingInvoicesCsv(db,identity.tenantId,{
+        status:url.searchParams.get("status")||"",
+        subscriptionId:url.searchParams.get("subscriptionId")||"",
+        provider:url.searchParams.get("provider")||"",
+        since:integer("since"),until:integer("until"),
+      });
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices/summary"){
       if(url.search)return json({error:"invalid_billing_parameter"},400);
