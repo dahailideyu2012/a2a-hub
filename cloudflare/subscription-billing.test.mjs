@@ -440,3 +440,29 @@ test("invoice provider filter is accepted by HTTP route and unknown/empty values
  const unknown=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider=stripe&debug=1"),unknownDb,identity);
  assert.equal(unknown.status,400);assert.equal(unknownDb.calls.length,0);
 });
+
+
+test("subscription CSV export is tenant scoped, filtered, bounded and formula neutralized",async()=>{
+ const db=dbMock({allRows:[{id:"sub-1",plan_code:"pro",status:"active",provider:"stripe",current_period_start:100,current_period_end:200,cancel_at_period_end:1,canceled_at:null,created_at:110,updated_at:120,included_units:100000}]});
+ const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/export.csv?status=active&planCode=pro&provider=stripe&since=100&until=300"),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(response.status,200);
+ assert.match(response.headers.get("content-type"),/text\/csv/);
+ const body=await response.text();
+ assert.match(body,/\r\n/);
+ assert.ok(body.includes('"sub-1","pro","active","stripe"'));
+ assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,5001]);
+ assert.match(db.calls[0].sql,/s\.tenant_id=\?/);
+ assert.match(db.calls[0].sql,/ORDER BY s\.created_at DESC,s\.id DESC LIMIT \?/);
+ assert.doesNotMatch(db.calls[0].sql,/provider_subscription_id|secret|token|key_hash/i);
+});
+
+test("subscription CSV export rejects missing scope and malformed filters before DB",async()=>{
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/export.csv"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);assert.equal(deniedDb.calls.length,0);
+ for(const query of ["status=","status=active&status=paid","since=abc","since=1&until=40000000","unknown=1"]){
+  const db=dbMock();
+  const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/export.csv?"+query),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
+ }
+});
