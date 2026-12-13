@@ -84,12 +84,14 @@ export async function listSubscriptionEvents(db, tenantId, options = {}) {
   const since = options.since ?? Math.max(0, until - 366 * 86400);
   const after = options.after ?? "";
   const subscriptionId = options.subscriptionId ?? "";
+  const eventType = options.eventType ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) {
     throw new RangeError("time range is invalid or exceeds 366 days");
   }
   if (after && !ID.test(after)) throw new TypeError("cursor is invalid");
   if (subscriptionId) validId(subscriptionId, "subscriptionId");
+  if (eventType) validId(eventType, "eventType");
 
   let cursor = null;
   if (after) {
