@@ -166,6 +166,39 @@ test("subscription event history route checks scope and rejects malformed parame
   assert.equal(db.calls.length, 0);
 });
 
+test("subscription event history binds eventType to cursor and page SQL", async () => {
+  const db = mockDb({
+    prior: { id: "evt-cursor", subscription_id: "sub-1", occurred_at: 200 },
+    allRows: [{ id: "evt-next", subscription_id: "sub-1", event_type: "subscription.cancellation_scheduled", from_status: "active", to_status: "active", occurred_at: 190 }],
+  });
+  const result = await listSubscriptionEvents(db, "tenant-1", {
+    since: 100, until: 300, subscriptionId: "sub-1", eventType: "subscription.cancellation_scheduled", after: "evt-cursor", limit: 5,
+  });
+  assert.equal(result.items[0].id, "evt-next");
+  assert.match(db.calls[0].sql, /event_type=\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "evt-cursor", 100, 300, "sub-1", "sub-1", "subscription.cancellation_scheduled", "subscription.cancellation_scheduled"]);
+  assert.match(db.calls[1].sql, /event_type=\?/);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 300, "sub-1", "sub-1", "subscription.cancellation_scheduled", "subscription.cancellation_scheduled", 200, 200, "evt-cursor", 6]);
+});
+
+test("subscription event history eventType route rejects duplicate, empty and unknown parameters before DB", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["billing:read"] };
+  const db = mockDb({ allRows: [] });
+  const ok = await handleSubscriptionEventHistoryRequest(
+    new Request("https://hub/v1/billing/subscription-events?eventType=subscription.cancellation_scheduled&since=100&until=300"), db, identity,
+  );
+  assert.equal(ok.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 300, "", "", "subscription.cancellation_scheduled", "subscription.cancellation_scheduled", 51]);
+  for (const query of ["?eventType=", "?eventType=subscription.updated&eventType=subscription.deleted", "?eventType=bad%20type", "?eventType=subscription.updated&extra=1"]) {
+    const invalidDb = mockDb();
+    const response = await handleSubscriptionEventHistoryRequest(
+      new Request("https://hub/v1/billing/subscription-events" + query), invalidDb, identity,
+    );
+    assert.equal(response.status, 400, query);
+    assert.equal(invalidDb.calls.length, 0, query);
+  }
+});
+
 test("subscription event history rejects a cursor outside the current tenant or filters", async () => {
   const db = mockDb({ prior: null });
   await assert.rejects(
