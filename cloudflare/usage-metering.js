@@ -113,13 +113,9 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
     ).bind(tenantId, after, since, until, eventType, eventType).first();
     if (!cursor) throw new TypeError("after cursor is invalid for the current usage filters");
   }
-  const rows = cursor
-    ? await db.prepare(
-      "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) AND id>? ORDER BY id LIMIT ?"
-    ).bind(tenantId, since, until, eventType, eventType, cursor.id, limit + 1).all()
-    : await db.prepare(
-      "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) ORDER BY id LIMIT ?"
-    ).bind(tenantId, since, until, eventType, eventType, limit + 1).all();
+  const rows = await db.prepare(
+    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR event_type=?) ORDER BY id LIMIT ?"
+  ).bind(tenantId, since, until, after, eventType, eventType, limit + 1).all();
   const found = rows.results || [];
   const items = found.slice(0, limit).map((row) => ({
     id: row.id,
