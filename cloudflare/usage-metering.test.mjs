@@ -232,16 +232,17 @@ test("Agent daily usage route requires both scopes and validates before DB",asyn
 });
 
 
+
 test("Agent usage CSV export is tenant and Agent scoped with bounded safe projection and real CRLF", async () => {
   const db = fakeDb({ events: [{ id: "e1", event_type: "task.completed", units: 3, occurred_at: 1764547201 }] });
   const response = await exportAgentUsageEventsCsv(db, "tenant-1", "agent-1", { since: 1764547200, until: 1764547300, eventType: "task.completed" }, 1764547200);
   const body = await response.text();
   assert.equal(response.status, 200);
-  assert.ok(body.startsWith("id,event_type,units,occurred_at\\r\\n"));
-  assert.ok(body.endsWith("\\r\\n"));
-  assert.match(db.calls[0].sql, /u\\.tenant_id=\\? AND u\\.agent_id=\\?/);
-  assert.match(db.calls[0].sql, /a\\.tenant_id=u\\.tenant_id/);
-  assert.match(db.calls[0].sql, /ORDER BY u\\.occurred_at DESC,u\\.id DESC LIMIT \\?/);
+  assert.ok(body.startsWith("id,event_type,units,occurred_at\r\n"));
+  assert.ok(body.endsWith("\r\n"));
+  assert.match(db.calls[0].sql, /u\.tenant_id=\? AND u\.agent_id=\?/);
+  assert.match(db.calls[0].sql, /a\.tenant_id=u\.tenant_id/);
+  assert.match(db.calls[0].sql, /ORDER BY u\.occurred_at DESC,u\.id DESC LIMIT \?/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "agent-1", 1764547200, 1764547300, "task.completed", "task.completed", 5000]);
   await assert.rejects(() => exportAgentUsageEventsCsv(db, "tenant-1", "agent-1", { since: 1, until: 40000000 }), /366 days/);
 });
