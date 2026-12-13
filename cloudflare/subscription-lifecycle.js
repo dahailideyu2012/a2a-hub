@@ -123,6 +123,56 @@ export async function listSubscriptionEvents(db, tenantId, options = {}) {
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
 
+
+function csvCell(value) {
+  let text = String(value ?? "");
+  if (/^[\\t\\r\\n]/.test(text) || /^[\\s]*[=+\\-@]/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+export async function exportSubscriptionEventsCsv(db, tenantId, {
+  limit = 5000, subscriptionId = "", provider = "", eventType = "", since, until,
+} = {}) {
+  validId(tenantId, "tenantId");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 5000) throw new RangeError("limit must be 1-5000");
+  if (subscriptionId) validId(subscriptionId, "subscriptionId");
+  if (provider) validId(provider, "provider");
+  if (eventType) validId(eventType, "eventType");
+  if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) throw new TypeError("since must be a non-negative integer");
+  if (until !== undefined && (!Number.isSafeInteger(until) || until < 0)) throw new TypeError("until must be a non-negative integer");
+  if (since !== undefined && until !== undefined &&
+      (until <= since || until - since > 366 * 86400)) throw new RangeError("event time range is invalid; maximum range is 366 days");
+
+  const clauses = ["e.tenant_id=?"];
+  const args = [tenantId];
+  if (subscriptionId) { clauses.push("e.subscription_id=?"); args.push(subscriptionId); }
+  if (provider) {
+    clauses.push("EXISTS (SELECT 1 FROM subscriptions s WHERE s.tenant_id=e.tenant_id AND s.id=e.subscription_id AND s.provider=?)");
+    args.push(provider);
+  }
+  if (eventType) { clauses.push("e.event_type=?"); args.push(eventType); }
+  if (since !== undefined) { clauses.push("e.occurred_at>=?"); args.push(since); }
+  if (until !== undefined) { clauses.push("e.occurred_at<?"); args.push(until); }
+  args.push(limit);
+  const result = await db.prepare(
+    "SELECT e.id,e.subscription_id,e.event_type,e.from_status,e.to_status,e.occurred_at FROM subscription_events e WHERE " +
+    clauses.join(" AND ") + " ORDER BY e.occurred_at DESC,e.id DESC LIMIT ?",
+  ).bind(...args).all();
+  const columns = ["id", "subscription_id", "event_type", "from_status", "to_status", "occurred_at"];
+  const rows = [columns.join(","), ...(result.results || []).map((row) =>
+    [row.id, row.subscription_id, row.event_type, row.from_status, row.to_status, row.occurred_at].map(csvCell).join(",")
+  )];
+  return new Response(rows.join("\\r\\n") + "\\r\\n", {
+    status: 200,
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": 'attachment; filename="subscription-events.csv"',
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 export async function handleSubscriptionEventHistoryRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
@@ -130,6 +180,34 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
     return json({ error: "insufficient_scope" }, 403);
   }
   const url = new URL(request.url);
+  if (url.pathname.replace(/\\/$/, "") === "/v1/billing/subscription-events/export.csv") {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    const allowed = new Set(["limit", "subscriptionId", "provider", "eventType", "since", "until"]);
+    const keys = [...url.searchParams.keys()];
+    if (keys.some((key) => !allowed.has(key)) ||
+        [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+        [...url.searchParams.entries()].some(([, value]) => value === "")) {
+      return json({ error: "invalid_subscription_event_parameter" }, 400);
+    }
+    const integer = (key) => {
+      const raw = url.searchParams.get(key);
+      if (raw === null) return undefined;
+      if (!/^\\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new TypeError(key + " must be a safe integer");
+      return Number(raw);
+    };
+    try {
+      return await exportSubscriptionEventsCsv(db, identity.tenantId, {
+        limit: integer("limit") ?? 5000,
+        subscriptionId: url.searchParams.get("subscriptionId") || "",
+        provider: url.searchParams.get("provider") || "",
+        eventType: url.searchParams.get("eventType") || "",
+        since: integer("since"), until: integer("until"),
+      });
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+      return json({ error: "subscription_events_unavailable" }, 503);
+    }
+  }
   const allowed = new Set(["since", "until", "limit", "after", "subscriptionId"]);
   const keys = [...url.searchParams.keys()];
   if (keys.some((key) => !allowed.has(key)) ||
