@@ -250,3 +250,50 @@ test("API key daily usage route requires both scopes and validates before DB",as
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,0);
 });
+
+
+test("tenant usage event cursor is resolved inside the same time and eventType filters", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"u1",occurred_at:150};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[]};},
+ };}};}};
+ const result=await listUsageEvents(db,"tenant-1",{since:100,until:200,eventType:"task.submitted",after:"u1",limit:10},180);
+ assert.equal(result.items.length,0);
+ assert.equal(calls.length,2);
+ assert.match(calls[0].sql,/tenant_id=\? AND id=\? AND occurred_at>=\? AND occurred_at<\?/);
+ assert.match(calls[0].sql,/event_type=\?/);
+ assert.deepEqual(calls[0].args,["tenant-1","u1",100,200,"task.submitted","task.submitted"]);
+ assert.match(calls[1].sql,/tenant_id=\?/);
+ assert.match(calls[1].sql,/occurred_at>=\?/);
+ assert.match(calls[1].sql,/occurred_at<\?/);
+ assert.match(calls[1].sql,/event_type=\?/);
+ assert.match(calls[1].sql,/id>\?/);
+ assert.deepEqual(calls[1].args,["tenant-1",100,200,"u1","task.submitted","task.submitted",11]);
+});
+
+test("tenant usage event rejects a cursor outside the selected filter before page SQL", async () => {
+ let pageCalls=0;
+ const db={prepare(){return {bind(){return {async first(){return null;},async all(){pageCalls++;return {results:[]};}};}};}};
+ await assert.rejects(()=>listUsageEvents(db,"tenant-1",{since:100,until:200,eventType:"task.completed",after:"foreign"},180),/current usage filters/);
+ assert.equal(pageCalls,0);
+});
+
+test("usage event HTTP rejects duplicate and empty query values before DB access", async () => {
+ for(const query of ["limit=1&limit=2","after=","since=","eventType=","since=1&until=2&unknown=3"]){
+  const calls=[];
+  const db={prepare(){return {bind(){return {async first(){calls.push("first");return null;},async all(){calls.push("all");return {results:[]};}};}};}};
+  const response=await handleUsageRequest(new Request("https://hub/v1/usage/events?"+query),db,{tenantId:"tenant-1",scopes:["usage:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(calls.length,0,query);
+ }
+});
+
+test("usage event HTTP accepts valid filter query", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:[]};}};}};}};
+ const response=await handleUsageRequest(new Request("https://hub/v1/usage/events?since=100&until=200&eventType=task.submitted&limit=10"),db,{tenantId:"tenant-1",scopes:["usage:read"]});
+ assert.equal(response.status,200);
+ assert.equal(calls.length,1);
+ assert.match(calls[0].sql,/event_type=\?/);
+});
