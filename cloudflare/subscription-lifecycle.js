@@ -84,23 +84,28 @@ export async function listSubscriptionEvents(db, tenantId, options = {}) {
   const since = options.since ?? Math.max(0, until - 366 * 86400);
   const after = options.after ?? "";
   const subscriptionId = options.subscriptionId ?? "";
+  const provider = options.provider ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) {
     throw new RangeError("time range is invalid or exceeds 366 days");
   }
   if (after && !ID.test(after)) throw new TypeError("cursor is invalid");
   if (subscriptionId) validId(subscriptionId, "subscriptionId");
+  if (provider) validId(provider, "provider");
 
   let cursor = null;
   if (after) {
+    const providerClause = provider ? " AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.tenant_id=subscription_events.tenant_id AND s.id=subscription_events.subscription_id AND s.provider=?)" : "";
+    const providerArgs = provider ? [provider] : [];
     cursor = await db.prepare(
-      "SELECT id,subscription_id,occurred_at FROM subscription_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?) LIMIT 1",
-    ).bind(tenantId, after, since, until, subscriptionId, subscriptionId).first();
+      "SELECT id,subscription_id,occurred_at FROM subscription_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?)" + providerClause + " LIMIT 1",
+    ).bind(tenantId, after, since, until, subscriptionId, subscriptionId, ...providerArgs).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current subscription filters");
   }
 
-  const filters = "tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?)";
-  const args = [tenantId, since, until, subscriptionId, subscriptionId];
+  const providerClause = provider ? " AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.tenant_id=subscription_events.tenant_id AND s.id=subscription_events.subscription_id AND s.provider=?)" : "";
+  const filters = "tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?)" + providerClause;
+  const args = [tenantId, since, until, subscriptionId, subscriptionId, ...(provider ? [provider] : [])];
   const query = cursor
     ? db.prepare(
       "SELECT id,subscription_id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE " + filters +
@@ -130,7 +135,7 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
     return json({ error: "insufficient_scope" }, 403);
   }
   const url = new URL(request.url);
-  const allowed = new Set(["since", "until", "limit", "after", "subscriptionId"]);
+  const allowed = new Set(["since", "until", "limit", "after", "subscriptionId", "provider"]);
   const keys = [...url.searchParams.keys()];
   if (keys.some((key) => !allowed.has(key)) ||
       [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
@@ -152,6 +157,7 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
       limit: integer("limit"),
       after: url.searchParams.get("after") || "",
       subscriptionId: url.searchParams.get("subscriptionId") || "",
+      provider: url.searchParams.get("provider") || "",
     }));
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) {
