@@ -180,7 +180,7 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
     return json({ error: "insufficient_scope" }, 403);
   }
   const url = new URL(request.url);
-  if (url.pathname.replace(/\\/$/, "") === "/v1/billing/subscription-events/export.csv") {
+  if (url.pathname.replace(/\/$/, "") === "/v1/billing/subscription-events/export.csv") {
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
     const allowed = new Set(["limit", "subscriptionId", "provider", "eventType", "since", "until"]);
     const keys = [...url.searchParams.keys()];
