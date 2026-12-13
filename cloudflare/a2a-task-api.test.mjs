@@ -134,7 +134,6 @@ test("task polling supports bounded updated-time filters and tenant-safe cursor 
 });
 
 test("task list HTTP rejects duplicate, unknown and malformed polling filters before DB", async () => {
- const identity={...identity};
  for(const query of ["?updatedSince=1&updatedSince=2","?unknown=1","?updatedSince=nope","?updatedSince=300&updatedUntil=100","?limit=101","?after=bad%20cursor"]) {
   const db=dbMock();
   const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"+query),db,identity);
