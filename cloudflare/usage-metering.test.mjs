@@ -269,7 +269,7 @@ test("tenant usage event cursor is resolved inside the same time and eventType f
  assert.match(calls[1].sql,/occurred_at<\?/);
  assert.match(calls[1].sql,/event_type=\?/);
  assert.match(calls[1].sql,/id>\?/);
- assert.deepEqual(calls[1].args,["tenant-1",100,200,"task.submitted","task.submitted","u1",11]);
+ assert.deepEqual(calls[1].args,["tenant-1",100,200,"u1","task.submitted","task.submitted",11]);
 });
 
 test("tenant usage event rejects a cursor outside the selected filter before page SQL", async () => {
