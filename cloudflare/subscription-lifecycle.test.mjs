@@ -192,7 +192,7 @@ test("subscription event CSV export is tenant scoped, bounded, ordered and exclu
   assert.equal(response.headers.get("cache-control"), "no-store");
   const body = await response.text();
   assert.ok(body.startsWith("id,subscription_id,event_type,from_status,to_status,occurred_at\r\n"));
-  assert.ok(body.includes(String.raw\`"'=subscription.updated"\`));
+  assert.ok(body.includes("\"'=subscription.updated\""));
   assert.ok(body.endsWith("\r\n"));
   assert.ok(!body.includes("idempotency_key"));
   assert.ok(!body.includes("private-key"));
