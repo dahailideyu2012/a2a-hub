@@ -67,7 +67,7 @@ export async function listBillingInvoices(db,tenantId,{limit=50,after="",status=
 
 function invoiceCsvField(value){
   let text=String(value??"");
-  if(/^[\\s]*[=+\\-@]/.test(text)||/^[\\t\\r\\n]/.test(text))text="'"+text;
+  if(/^[\s]*[=+\-@]/.test(text)||/^[\t\r\n]/.test(text))text="'"+text;
   return '"'+text.replace(/"/g,'""')+'"';
 }
 
@@ -89,7 +89,7 @@ export async function exportBillingInvoicesCsv(db,tenantId,{status="",subscripti
   for(const row of rows){
     lines.push([row.id,row.subscription_id,row.invoice_number,row.status,row.currency,Number(row.amount_due||0),Number(row.amount_paid||0),row.period_start,row.period_end,row.issued_at,row.paid_at,row.created_at].map(invoiceCsvField).join(","));
   }
-  return new Response(lines.join("\\r\\n")+"\\r\\n",{status:200,headers:{
+  return new Response(lines.join("\r\n")+"\r\n",{status:200,headers:{
     "content-type":"text/csv; charset=utf-8",
     "content-disposition":'attachment; filename="billing-invoices.csv"',
     "cache-control":"no-store",
@@ -292,7 +292,7 @@ export async function handleBillingReadRequest(request,db,identity){
       const integer=name=>{
         const raw=url.searchParams.get(name);
         if(raw===null)return undefined;
-        if(!/^\\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+        if(!/^\d+$/.test(raw))throw new TypeError(name+" must be an integer");
         const value=Number(raw);
         if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
         return value;
