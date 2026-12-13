@@ -171,3 +171,30 @@ test("Agent inventory HTTP validates protocol filters before database access", a
   assert.equal(response.status, 200);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", "", 51]);
 });
+
+
+test("capability discovery validates cursor and returns stable tenant-scoped pages", async () => {
+  const db = mockDb({ rows: [dbRow, { ...dbRow, id: "agent-2" }] });
+  const result = await discoverAgents(db, "tenant-1", "code-review", { limit: 1, after: "agent-0" });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.nextCursor, "agent-1");
+  assert.match(db.calls[0].sql, /tenant_id=\? AND status='active'/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 2]);
+  const invalid = mockDb();
+  await assert.rejects(() => discoverAgents(invalid, "tenant-1", "code-review", { after: "bad cursor" }), /cursor is invalid/);
+  assert.equal(invalid.calls.length, 0);
+});
+
+test("capability discovery HTTP validates all filters before DB and passes pagination", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  for (const query of ["?capability=code-review&limit=1&limit=2", "?capability=", "?capability=code-review&unknown=1", "?capability=code-review&after=bad%20cursor", "?capability=code-review&limit=101"]) {
+    const invalidDb = mockDb();
+    const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover" + query), invalidDb, identity);
+    assert.equal(response.status, 400, query);
+    assert.equal(invalidDb.calls.length, 0, query);
+  }
+  const db = mockDb({ rows: [dbRow] });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&limit=7&after=agent-0"), db, identity);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 8]);
+});
