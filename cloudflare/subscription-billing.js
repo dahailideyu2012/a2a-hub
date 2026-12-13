@@ -208,6 +208,38 @@ export async function handleBillingReadRequest(request,db,identity){
   if(!(identity.scopes||[]).some(s=>s==="*"||s==="billing:read"))return json({error:"insufficient_scope"},403);
   const url=new URL(request.url);
   try{
+    if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions/summary"){
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      return json(await getBillingSubscriptionSummary(db,identity.tenantId));
+    }
+    const subscriptionDetailMatch=/^\/v1\/billing\/subscriptions\/([^/]+)$/.exec(url.pathname);
+    if(subscriptionDetailMatch){
+      if(request.method!=="GET")return json({error:"method_not_allowed"},405);
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      let subscriptionId;
+      try{subscriptionId=decodeURIComponent(subscriptionDetailMatch[1]);valid(subscriptionId,"subscriptionId");}
+      catch{return json({error:"invalid_subscription_id"},400);}
+      const subscription=await getBillingSubscription(db,identity.tenantId,subscriptionId);
+      return subscription?json({subscription}):json({error:"subscription_not_found"},404);
+    }
+    if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions"){
+      const allowed=new Set(["limit","after","status","planCode","provider","since","until"]);
+      const keys=[...url.searchParams.keys()];
+      if(keys.some(key=>!allowed.has(key))||[...allowed].some(key=>url.searchParams.getAll(key).length>1)||[...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_billing_parameter"},400);
+      const integer=name=>{
+        const raw=url.searchParams.get(name);
+        if(raw===null)return undefined;
+        if(!/^\d+$/.test(raw))throw new TypeError(name+" must be an integer");
+        const value=Number(raw);
+        if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
+        return value;
+      };
+      return json(await listBillingSubscriptions(db,identity.tenantId,{
+        limit:integer("limit")??50,after:url.searchParams.get("after")||"",
+        status:url.searchParams.get("status")||"",planCode:url.searchParams.get("planCode")||"",
+        provider:url.searchParams.get("provider")||"",since:integer("since"),until:integer("until"),
+      }));
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
     if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
       const allowed=new Set(["limit","after","status","type"]);
@@ -261,4 +293,69 @@ export async function handleBillingReadRequest(request,db,identity){
     if(error.code==="invoice_conflict")return json({error:"invoice_conflict"},409);
     return json({error:"billing_unavailable"},503);
   }
+}
+
+
+export async function listBillingSubscriptions(db, tenantId, { limit = 50, after = "", status = "", planCode = "", provider = "", since, until } = {}) {
+  valid(tenantId, "tenantId");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
+  if (after) valid(after, "cursor");
+  if (status && !SUBSCRIPTION_STATUSES.has(status)) throw new TypeError("status is invalid");
+  if (planCode) valid(planCode, "planCode");
+  if (provider) valid(provider, "provider");
+  if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) throw new TypeError("since must be a non-negative integer");
+  if (until !== undefined && (!Number.isSafeInteger(until) || until < 0)) throw new TypeError("until must be a non-negative integer");
+  if (since !== undefined && until !== undefined && (until <= since || until - since > 366 * 86400)) throw new RangeError("subscription time range is invalid or exceeds 366 days");
+  const filters = "s.tenant_id=? AND (?='' OR s.status=?) AND (?='' OR s.plan_code=?) AND (?='' OR s.provider=?) AND (? IS NULL OR s.created_at>=?) AND (? IS NULL OR s.created_at<?)";
+  const filterArgs = [tenantId, status, status, planCode, planCode, provider, provider, since ?? null, since ?? null, until ?? null, until ?? null];
+  let cursor = null;
+  if (after) {
+    cursor = await db.prepare("SELECT s.id,s.created_at FROM subscriptions s WHERE " + filters + " AND s.id=? LIMIT 1")
+      .bind(...filterArgs, after).first();
+    if (!cursor) throw new TypeError("cursor is invalid for the current subscription filters");
+  }
+  const sql = "SELECT s.id,s.plan_code,s.status,s.provider,s.provider_subscription_id,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE " + filters +
+    (cursor ? " AND (s.created_at<? OR (s.created_at=? AND s.id<?))" : "") +
+    " ORDER BY s.created_at DESC,s.id DESC LIMIT ?";
+  const args = cursor
+    ? [...filterArgs, cursor.created_at, cursor.created_at, cursor.id, limit + 1]
+    : [...filterArgs, limit + 1];
+  const result = await db.prepare(sql).bind(...args).all();
+  const rows = result.results || [];
+  const items = rows.slice(0, limit).map(row => ({
+    id: row.id, plan: row.plan_code, status: row.status, provider: row.provider,
+    providerSubscriptionId: row.provider_subscription_id,
+    currentPeriodStart: row.current_period_start, currentPeriodEnd: row.current_period_end,
+    cancelAtPeriodEnd: Boolean(row.cancel_at_period_end), canceledAt: row.canceled_at,
+    includedUnits: Number(row.included_units), createdAt: row.created_at, updatedAt: row.updated_at,
+  }));
+  return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
+}
+
+export async function getBillingSubscription(db, tenantId, subscriptionId) {
+  valid(tenantId, "tenantId");
+  valid(subscriptionId, "subscriptionId");
+  const row = await db.prepare("SELECT s.id,s.plan_code,s.status,s.provider,s.provider_subscription_id,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=? AND s.id=? LIMIT 1")
+    .bind(tenantId, subscriptionId).first();
+  if (!row) return null;
+  return {
+    id: row.id, plan: row.plan_code, status: row.status, provider: row.provider,
+    providerSubscriptionId: row.provider_subscription_id,
+    currentPeriodStart: row.current_period_start, currentPeriodEnd: row.current_period_end,
+    cancelAtPeriodEnd: Boolean(row.cancel_at_period_end), canceledAt: row.canceled_at,
+    includedUnits: Number(row.included_units), createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+export async function getBillingSubscriptionSummary(db, tenantId) {
+  valid(tenantId, "tenantId");
+  const result = await db.prepare("SELECT status,plan_code,COUNT(*) AS subscription_count,SUM(CASE WHEN cancel_at_period_end=1 THEN 1 ELSE 0 END) AS scheduled_to_cancel_count FROM subscriptions WHERE tenant_id=? GROUP BY status,plan_code ORDER BY status ASC,plan_code ASC")
+    .bind(tenantId).all();
+  return {
+    groups: (result.results || []).map(row => ({
+      status: row.status, plan: row.plan_code,
+      subscriptionCount: Number(row.subscription_count || 0),
+      scheduledToCancelCount: Number(row.scheduled_to_cancel_count || 0),
+    })),
+  };
 }
