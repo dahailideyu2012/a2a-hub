@@ -297,7 +297,7 @@ export async function handleBillingReadRequest(request,db,identity){
         if(!Number.isSafeInteger(value))throw new TypeError(name+" must be a safe integer");
         return value;
       };
-      return exportBillingInvoicesCsv(db,identity.tenantId,{
+      return await exportBillingInvoicesCsv(db,identity.tenantId,{
         status:url.searchParams.get("status")||"",
         subscriptionId:url.searchParams.get("subscriptionId")||"",
         provider:url.searchParams.get("provider")||"",
