@@ -57,7 +57,7 @@ test("listing is tenant-filtered and cursor bounded", async () => {
   const result = await listAgents(db, "tenant-1", { limit: 2 });
   assert.equal(result.items.length, 2);
   assert.equal(result.nextCursor, "agent-2");
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR protocol=\?\) AND id>\?/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR protocol=\?\) AND \(\?='' OR created_at>=\?\) AND \(\?='' OR created_at<\?\) AND id>\?/);
   assert.equal(db.calls[0].args[0], "tenant-1");
 });
 
@@ -129,8 +129,8 @@ test("Agent inventory filters by lifecycle status within the tenant", async () =
   const db = mockDb({ rows: [{ ...dbRow, status: "disabled" }] });
   const result = await listAgents(db, "tenant-1", { status: "disabled", limit: 5 });
   assert.equal(result.items[0].status, "disabled");
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR protocol=\?\) AND id>\?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", "disabled", "disabled", "", "", "", 6]);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR protocol=\?\) AND \(\?='' OR created_at>=\?\) AND \(\?='' OR created_at<\?\) AND id>\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "disabled", "disabled", "", "", "", "", "", "", "", 6]);
   await assert.rejects(() => listAgents(db, "tenant-1", { status: "unknown" }), /status is invalid/);
 });
 
@@ -144,7 +144,7 @@ test("Agent inventory HTTP rejects unknown, duplicate and empty filters before D
   assert.equal(db.calls.length, 0);
   const response = await handleAgentRequest(new Request("https://hub/v1/agents?status=active"), db, identity);
   assert.equal(response.status, 200);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "", "", "", 51]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "", "", "", "", "", "", "", 51]);
 });
 
 
@@ -152,10 +152,43 @@ test("Agent inventory filters by protocol with tenant and lifecycle predicates i
   const db = mockDb({ rows: [{ ...dbRow, protocol: "mcp" }] });
   const result = await listAgents(db, "tenant-1", { status: "active", protocol: "mcp", limit: 4 });
   assert.equal(result.items[0].protocol, "mcp");
-  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR protocol=\?\) AND id>\?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "mcp", "mcp", "", 5]);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND \(\?='' OR status=\?\) AND \(\?='' OR protocol=\?\) AND \(\?='' OR created_at>=\?\) AND \(\?='' OR created_at<\?\) AND id>\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "mcp", "mcp", "", "", "", "", "", 5]);
   const invalidDb = mockDb();
   await assert.rejects(() => listAgents(invalidDb, "tenant-1", { protocol: "bad protocol" }), /protocol is invalid/);
+  assert.equal(invalidDb.calls.length, 0);
+});
+
+test("Agent inventory time filters are tenant-bound and cursor-fenced", async () => {
+  const db = mockDb({ row: { id: "agent-1" }, rows: [{ ...dbRow, id: "agent-2", created_at: 150 }] });
+  const result = await listAgents(db, "tenant-1", { status: "active", protocol: "a2a", createdSince: 100, createdUntil: 200, after: "agent-1", limit: 5 });
+  assert.equal(result.items[0].id, "agent-2");
+  assert.equal(db.calls.length, 2);
+  assert.match(db.calls[0].sql, /tenant_id=\? AND \(\?='' OR status=\?\).*created_at>=\?.*created_at<\?.*id=\?/);
+  assert.match(db.calls[1].sql, /tenant_id=\? AND \(\?='' OR status=\?\).*created_at>=\?.*created_at<\?.*id>\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", 100, 100, 200, 200, "agent-1"]);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "active", "active", "a2a", "a2a", 100, 100, 200, 200, "agent-1", 6]);
+});
+
+test("Agent inventory time filters reject invalid windows before DB", async () => {
+  const db = mockDb();
+  for (const options of [{ createdSince: -1 }, { createdSince: 1.5 }, { createdUntil: Number.MAX_SAFE_INTEGER + 1 }, { createdSince: 200, createdUntil: 100 }, { createdSince: 1, createdUntil: 1 + 367 * 86400 }]) {
+    await assert.rejects(() => listAgents(db, "tenant-1", options));
+  }
+  assert.equal(db.calls.length, 0);
+});
+
+test("Agent inventory HTTP accepts bounded creation time filters and rejects malformed values before DB", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents?createdSince=100&createdUntil=200"), db, identity);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "", "", "", "", 100, 100, 200, 200, "", 51]);
+  const invalidDb = mockDb();
+  for (const query of ["?createdSince=x", "?createdSince=200&createdUntil=100", "?createdSince=1&createdSince=2", "?createdSince="]) {
+    const invalid = await handleAgentRequest(new Request("https://hub/v1/agents" + query), invalidDb, identity);
+    assert.equal(invalid.status, 400, query);
+  }
   assert.equal(invalidDb.calls.length, 0);
 });
 
@@ -169,5 +202,5 @@ test("Agent inventory HTTP validates protocol filters before database access", a
   assert.equal(db.calls.length, 0);
   const response = await handleAgentRequest(new Request("https://hub/v1/agents?status=active&protocol=a2a"), db, identity);
   assert.equal(response.status, 200);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", "", 51]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", "", "", "", "", "", 51]);
 });
