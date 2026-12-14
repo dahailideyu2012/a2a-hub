@@ -303,13 +303,14 @@ test("API key last-used time filters are tenant-scoped and bound to cursor and p
 
 test("API key last-used filters are accepted by HTTP and reject malformed ranges before DB", async () => {
  const identity={tenantId:"tenant-1",scopes:["keys:read"]};
- const db=dbMock({allRows:[]});
+ const makeDb=()=>({calls:[],prepare(sql){return {bind(...args){return {async all(){db.calls.push({sql,args});return {results:[]};}};}};}});
+ const db={calls:[],prepare(sql){return {bind(...args){return {async all(){db.calls.push({sql,args});return {results:[]};}};}};}};
  const ok=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?lastUsedSince=100&lastUsedUntil=200"),db,identity);
  assert.equal(ok.status,200);
  assert.ok(db.calls[0].sql.includes("last_used_at>=?"));
  assert.ok(db.calls[0].sql.includes("last_used_at<?"));
  for(const query of ["lastUsedSince=nope","lastUsedUntil=-1","lastUsedSince=200&lastUsedUntil=100","lastUsedSince=1&lastUsedSince=2","lastUsedSince="]){
-  const invalidDb=dbMock();
+  const invalidDb={calls:[],prepare(sql){return {bind(...args){return {async all(){invalidDb.calls.push({sql,args});return {results:[]};}};}};}};
   const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),invalidDb,identity);
   assert.equal(response.status,400,query);
   assert.equal(invalidDb.calls.length,0,query);
