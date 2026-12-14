@@ -395,7 +395,7 @@ test("subscription summary aggregates only tenant counts by status and plan", as
  const out=await getBillingSubscriptionSummary(db,"tenant-1");
  assert.deepEqual(out.groups,[{status:"active",plan:"pro",subscriptionCount:2,scheduledToCancelCount:1}]);
  assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR plan_code=?) AND (?='' OR provider=?) AND (? IS NULL OR cancel_at_period_end=?) GROUP BY status,plan_code"));
- assert.deepEqual(db.calls[0].args,["tenant-1"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","","","","","",null,null]);
 });
 
 test("subscription collection, detail and summary HTTP endpoints enforce billing:read and validate query before DB", async () => {
