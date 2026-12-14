@@ -205,3 +205,47 @@ test("task list HTTP accepts targetAgentId and rejects empty or duplicate values
   assert.equal(invalid.status,400);assert.equal(invalidDb.calls.length,0);
  }
 });
+
+
+test("task detail returns a stable ETag and supports conditional polling with 304", async () => {
+ const firstDb=dbMock();
+ const first=await handleA2ATaskRequest(
+  new Request("https://hub/v1/a2a/tasks/task-1"),
+  firstDb,
+  {tenantId:"tenant-1",scopes:["tasks:read"]},
+ );
+ assert.equal(first.status,200);
+ const etag=first.headers.get("etag");
+ assert.equal(etag,'"task-task-1:submitted:10:"');
+ assert.equal((await first.json()).task.id,"task-1");
+ assert.equal(firstDb.calls.length,1);
+
+ const secondDb=dbMock();
+ const second=await handleA2ATaskRequest(
+  new Request("https://hub/v1/a2a/tasks/task-1",{headers:{"if-none-match":etag}}),
+  secondDb,
+  {tenantId:"tenant-1",scopes:["tasks:read"]},
+ );
+ assert.equal(second.status,304);
+ assert.equal(second.headers.get("etag"),etag);
+ assert.equal(await second.text(),"");
+ assert.equal(secondDb.calls.length,1);
+});
+
+test("task detail conditional polling supports weak and list validators without bypassing tenant scope", async () => {
+ const weakDb=dbMock();
+ const weak=await handleA2ATaskRequest(
+  new Request("https://hub/v1/a2a/tasks/task-1",{headers:{"if-none-match":'W/"task-task-1:submitted:10:", "other"'}}),
+  weakDb,
+  {tenantId:"tenant-1",scopes:["tasks:read"]},
+ );
+ assert.equal(weak.status,304);
+ const deniedDb=dbMock();
+ const denied=await handleA2ATaskRequest(
+  new Request("https://hub/v1/a2a/tasks/task-1",{headers:{"if-none-match":"*"}}),
+  deniedDb,
+  {tenantId:"tenant-1",scopes:[]},
+ );
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+});
