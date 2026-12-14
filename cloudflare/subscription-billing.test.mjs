@@ -12,7 +12,7 @@ test("subscription snapshot is always tenant scoped and projects entitlement uni
  const out=await getSubscription(db,"tenant-1");
  assert.equal(out.includedUnits,100000);
  assert.match(db.calls[0].sql,/WHERE s\.tenant_id=\?/);
- assert.deepEqual(db.calls[0].args,["tenant-1","","","","","","",null,null]);
+ assert.deepEqual(db.calls[0].args,["tenant-1"]);
 });
 test("provider events require verified signature and digest before any DB write",async()=>{
  const db=dbMock();
