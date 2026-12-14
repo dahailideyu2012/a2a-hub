@@ -102,6 +102,8 @@ export async function listApiKeys(db, tenantId, options = {}) {
   const status = options.status ?? "";
   const createdSince = options.createdSince;
   const createdUntil = options.createdUntil;
+  const expiresSince = options.expiresSince;
+  const expiresUntil = options.expiresUntil;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (status && !["active", "revoked"].includes(status)) throw new TypeError("status is invalid");
   for (const [name, value] of [["createdSince", createdSince], ["createdUntil", createdUntil]]) {
@@ -111,12 +113,21 @@ export async function listApiKeys(db, tenantId, options = {}) {
       (createdUntil <= createdSince || createdUntil - createdSince > 366 * 86400)) {
     throw new RangeError("API key creation range must be positive and no longer than 366 days");
   }
+  for (const [name, value] of [["expiresSince", expiresSince], ["expiresUntil", expiresUntil]]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative safe integer");
+  }
+  if (expiresSince !== undefined && expiresUntil !== undefined &&
+      (expiresUntil <= expiresSince || expiresUntil - expiresSince > 366 * 86400)) {
+    throw new RangeError("API key expiry range must be positive and no longer than 366 days");
+  }
   if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) throw new TypeError("cursor is invalid");
   const filters = [];
   const filterArgs = [];
   if (status) { filters.push("status=?"); filterArgs.push(status); }
   if (createdSince !== undefined) { filters.push("created_at>=?"); filterArgs.push(createdSince); }
   if (createdUntil !== undefined) { filters.push("created_at<?"); filterArgs.push(createdUntil); }
+  if (expiresSince !== undefined) { filters.push("expires_at>=?"); filterArgs.push(expiresSince); }
+  if (expiresUntil !== undefined) { filters.push("expires_at<?"); filterArgs.push(expiresUntil); }
   let cursor = null;
   if (after) {
     const cursorFilterSql = filters.length ? " AND " + filters.join(" AND ") : "";
@@ -172,7 +183,7 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after", "status", "createdSince", "createdUntil"]);
+      const allowed = new Set(["limit", "after", "status", "createdSince", "createdUntil", "expiresSince", "expiresUntil"]);
       if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) throw new TypeError("unknown API key query parameter");
       for (const key of allowed) {
         const values = url.searchParams.getAll(key);
@@ -194,6 +205,8 @@ export async function handleApiKeyRequest(request, db, identity) {
         status: url.searchParams.get("status") ?? "",
         createdSince: parseInteger("createdSince", undefined),
         createdUntil: parseInteger("createdUntil", undefined),
+        expiresSince: parseInteger("expiresSince", undefined),
+        expiresUntil: parseInteger("expiresUntil", undefined),
       }));
     }
     if (path === "/v1/api-keys" && request.method === "POST") {
