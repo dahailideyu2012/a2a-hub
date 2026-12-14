@@ -50,8 +50,8 @@ test("audit history filters by action, resource type, outcome and actor within t
   assert.match(store.calls[0].sql, /resource_type=\?/);
   assert.match(store.calls[0].sql, /outcome=\?/);
   assert.match(store.calls[0].sql, /actor_key_id=\?/);
-  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "", "api_key.revoked", "api_key.revoked",
-    "api_key", "api_key", "success", "success", "key-1", "key-1", 6]);
+  assert.deepEqual(store.calls[0].args, ["tenant-1", 1, 200, "api_key.revoked", "api_key.revoked",
+    "api_key", "api_key", "success", "success", "key-1", "key-1", "", 6]);
   await assert.rejects(() => listAuditEvents(store, "tenant-1", { since: 1, until: 200, outcome: "unknown" }), /outcome is invalid/);
   await assert.rejects(() => listAuditEvents(store, "tenant-1", { since: 1, until: 200, actorKeyId: "bad id" }), /actorKeyId is invalid/);
 });
@@ -109,4 +109,34 @@ test("audit CSV route requires audit:read before DB and rejects invalid filters"
     assert.equal(response.status, 400, query);
     assert.equal(store.calls.length, 0);
   }
+});
+
+test("audit event cursor is resolved inside the same tenant and active filters", async () => {
+  const calls = [];
+  const store = { prepare(sql) { return { bind(...args) { return {
+    async first() { calls.push({ sql, args }); return { id: "audit-cursor" }; },
+    async all() { calls.push({ sql, args }); return { results: [{ id: "audit-next", actor_key_id: "key-1", action: "api_key.revoked", resource_type: "api_key", resource_id: "key-2", outcome: "success", metadata_json: "{}", occurred_at: 200 }] }; },
+  }; } }; } };
+  const result = await listAuditEvents(store, "tenant-1", {
+    since: 100, until: 300, after: "audit-cursor", action: "api_key.revoked",
+    resourceType: "api_key", outcome: "success", actorKeyId: "key-1", limit: 5,
+  });
+  assert.equal(result.items[0].id, "audit-next");
+  assert.match(calls[0].sql, /tenant_id=\?.*action=\?.*resource_type=\?.*outcome=\?.*actor_key_id=\?.*id=\?/);
+  assert.deepEqual(calls[0].args, ["tenant-1", 100, 300, "api_key.revoked", "api_key.revoked", "api_key", "api_key", "success", "success", "key-1", "key-1", "audit-cursor"]);
+  assert.match(calls[1].sql, /tenant_id=\?.*action=\?.*resource_type=\?.*outcome=\?.*actor_key_id=\?.*id>\?/);
+  assert.deepEqual(calls[1].args, ["tenant-1", 100, 300, "api_key.revoked", "api_key.revoked", "api_key", "api_key", "success", "success", "key-1", "key-1", "audit-cursor", 6]);
+});
+
+test("audit event cursor outside the current filters is rejected before page query", async () => {
+  const calls = [];
+  const store = { prepare(sql) { return { bind(...args) { return {
+    async first() { calls.push({ sql, args }); return null; },
+    async all() { calls.push({ sql, args }); return { results: [] }; },
+  }; } }; } };
+  await assert.rejects(() => listAuditEvents(store, "tenant-1", {
+    since: 100, until: 300, after: "foreign-audit", action: "api_key.revoked",
+  }), /cursor is invalid/);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /action=\?/);
 });

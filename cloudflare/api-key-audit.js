@@ -57,9 +57,18 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   if (resourceType && !RESOURCE.test(resourceType)) throw new TypeError("resourceType is invalid");
   if (outcome && !OUTCOMES.has(outcome)) throw new TypeError("outcome is invalid");
   if (actorKeyId && !ID.test(actorKeyId)) throw new TypeError("actorKeyId is invalid");
+  const filters = "tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?)";
+  const filterArgs = [tenantId, since, until, action, action, resourceType, resourceType, outcome, outcome, actorKeyId, actorKeyId];
+  let cursor = null;
+  if (after) {
+    cursor = await db.prepare(
+      "SELECT id FROM audit_events WHERE " + filters + " AND id=? LIMIT 1"
+    ).bind(...filterArgs, after).first();
+    if (!cursor) throw new TypeError("cursor is invalid for the current audit filters");
+  }
   const result = await db.prepare(
-    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND id>? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?) ORDER BY id ASC LIMIT ?"
-  ).bind(tenantId, since, until, after, action, action, resourceType, resourceType, outcome, outcome, actorKeyId, actorKeyId, limit + 1).all();
+    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE " + filters + " AND id>? ORDER BY id ASC LIMIT ?"
+  ).bind(...filterArgs, cursor?.id ?? after, limit + 1).all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => {
     let metadata = {};
@@ -70,7 +79,6 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   });
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
-
 
 function auditCsvCell(value) {
   let text = String(value ?? "");
