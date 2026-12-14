@@ -367,9 +367,9 @@ test("subscription inventory is tenant scoped, filter bound and stably paginated
  assert.ok(db.calls[0].sql.includes("s.status=?"));
  assert.ok(db.calls[0].sql.includes("s.plan_code=?"));
  assert.ok(db.calls[0].sql.includes("s.provider=?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,"sub-cursor"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,null,null,"sub-cursor"]);
  assert.ok(db.calls[1].sql.includes("ORDER BY s.created_at DESC,s.id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,200,200,"sub-cursor",3]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,null,null,200,200,"sub-cursor",3]);
 });
 
 test("subscription inventory validates filters and cursor before page query", async () => {
