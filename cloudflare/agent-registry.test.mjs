@@ -159,6 +159,39 @@ test("Agent inventory filters by protocol with tenant and lifecycle predicates i
   assert.equal(invalidDb.calls.length, 0);
 });
 
+test("Agent inventory time filters are tenant-bound and cursor-fenced", async () => {
+  const db = mockDb({ row: { id: "agent-1" }, rows: [{ ...dbRow, id: "agent-2", created_at: 150 }] });
+  const result = await listAgents(db, "tenant-1", { status: "active", protocol: "a2a", createdSince: 100, createdUntil: 200, after: "agent-1", limit: 5 });
+  assert.equal(result.items[0].id, "agent-2");
+  assert.equal(db.calls.length, 2);
+  assert.match(db.calls[0].sql, /tenant_id=\? AND \(\?='' OR status=\?\).*created_at>=\?.*created_at<\?.*id=\?/);
+  assert.match(db.calls[1].sql, /tenant_id=\? AND \(\?='' OR status=\?\).*created_at>=\?.*created_at<\?.*id>\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", 100, 100, 200, 200, "agent-1"]);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "active", "active", "a2a", "a2a", 100, 100, 200, 200, "agent-1", 6]);
+});
+
+test("Agent inventory time filters reject invalid windows before DB", async () => {
+  const db = mockDb();
+  for (const options of [{ createdSince: -1 }, { createdSince: 1.5 }, { createdUntil: Number.MAX_SAFE_INTEGER + 1 }, { createdSince: 200, createdUntil: 100 }, { createdSince: 1, createdUntil: 1 + 367 * 86400 }]) {
+    await assert.rejects(() => listAgents(db, "tenant-1", options));
+  }
+  assert.equal(db.calls.length, 0);
+});
+
+test("Agent inventory HTTP accepts bounded creation time filters and rejects malformed values before DB", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents?createdSince=100&createdUntil=200"), db, identity);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "", "", "", "", 100, 100, 200, 200, "", 51]);
+  const invalidDb = mockDb();
+  for (const query of ["?createdSince=x", "?createdSince=200&createdUntil=100", "?createdSince=1&createdSince=2", "?createdSince="]) {
+    const invalid = await handleAgentRequest(new Request("https://hub/v1/agents" + query), invalidDb, identity);
+    assert.equal(invalid.status, 400, query);
+  }
+  assert.equal(invalidDb.calls.length, 0);
+});
+
 test("Agent inventory HTTP validates protocol filters before database access", async () => {
   const db = mockDb({ rows: [dbRow] });
   const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
