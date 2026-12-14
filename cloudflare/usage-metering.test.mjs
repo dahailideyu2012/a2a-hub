@@ -264,6 +264,21 @@ test("Agent usage event type filter binds cursor and page SQL identically",async
  assert.deepEqual(db.calls[1].args,["tenant-1","agent-1",100,200,"task.completed","task.completed",123,123,"event-b",3]);
 });
 
+test("Agent usage event HTTP accepts valid numeric filters and event type",async()=>{
+ const db=fakeDb();
+ const response=await handleAgentUsageEventsRequest(
+  new Request("https://hub/v1/agents/agent-1/usage/events?limit=10&since=100&until=200&eventType=task.completed"),
+  db,
+  {tenantId:"tenant-1",scopes:["agents:read","usage:read"]},
+  "agent-1"
+ );
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{items:[],nextCursor:null,period:{since:100,until:200}});
+ assert.equal(db.calls.length,1);
+ assert.match(db.calls[0].sql,/tenant_id=\? AND agent_id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","agent-1",100,200,"task.completed","task.completed",11]);
+});
+
 test("Agent usage event type rejects unsupported values and validates before DB",async()=>{
  const db=fakeDb();
  await assert.rejects(()=>listAgentUsageEvents(db,"tenant-1","agent-1",{eventType:"unknown"}),/eventType is unsupported/);
