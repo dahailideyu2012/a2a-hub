@@ -394,7 +394,7 @@ test("subscription summary aggregates only tenant counts by status and plan", as
  const db=dbMock({allRows:[{status:"active",plan_code:"pro",subscription_count:2,scheduled_to_cancel_count:1}]});
  const out=await getBillingSubscriptionSummary(db,"tenant-1");
  assert.deepEqual(out.groups,[{status:"active",plan:"pro",subscriptionCount:2,scheduledToCancelCount:1}]);
- assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? GROUP BY status,plan_code"));
+ assert.ok(db.calls[0].sql.includes("WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR plan_code=?) AND (?='' OR provider=?) AND (? IS NULL OR cancel_at_period_end=?) GROUP BY status,plan_code"));
  assert.deepEqual(db.calls[0].args,["tenant-1"]);
 });
 
