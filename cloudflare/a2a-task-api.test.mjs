@@ -180,3 +180,28 @@ test("HTTP task list supports positive bounded updated-time query", async () => 
  assert.match(calls[0].sql,/updated_at>=\?/);
  assert.match(calls[0].sql,/updated_at<\?/);
 });
+
+
+test("task list fences target Agent filter into cursor and page queries", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return row;},
+  async all(){calls.push({kind:"all",sql,args});return {results:[row]};},
+ };}};}};
+ const result=await listTasks(db,"tenant-1",{targetAgentId:"agent-2",after:"task-0",limit:5});
+ assert.equal(result.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/target_agent_id=\?/);assert.ok(call.args.includes("agent-2"));}
+});
+
+test("task list HTTP accepts targetAgentId and rejects empty or duplicate values before DB", async () => {
+ const db=dbMock();
+ const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?targetAgentId=agent-2"),db,{tenantId:"tenant-1",scopes:["tasks:read"]});
+ assert.equal(response.status,200);
+ const query=db.calls.find(x=>x.sql?.includes("FROM a2a_tasks"));
+ assert.ok(query);assert.match(query.sql,/target_agent_id=\?/);assert.ok(query.args.includes("agent-2"));
+ for(const queryString of ["targetAgentId=","targetAgentId=a&targetAgentId=b"]){
+  const invalidDb=dbMock();
+  const invalid=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?"+queryString),invalidDb,{tenantId:"tenant-1",scopes:["tasks:read"]});
+  assert.equal(invalid.status,400);assert.equal(invalidDb.calls.length,0);
+ }
+});
