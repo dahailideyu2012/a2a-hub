@@ -289,12 +289,16 @@ test("API key last-used time filters are tenant-scoped and bound to cursor and p
  const out=await listApiKeys(db,"tenant-1",{after:"key-cursor",lastUsedSince:100,lastUsedUntil:300});
  assert.equal(out.items[0].id,"key-next");
  assert.equal(calls.length,2);
+ const cursorCall=calls.find(call=>call.kind==="first");
+ const pageCall=calls.find(call=>call.kind==="all");
  for(const call of calls){
-  assert.match(call.sql,/tenant_id=\?/);
-  assert.match(call.sql,/last_used_at>=\?/);
-  assert.match(call.sql,/last_used_at<\?/);
-  assert.deepEqual(call.args.slice(0,6),["tenant-1","key-cursor",100,300,100,300]);
+  assert.match(call.sql,/tenant_id=\\?/);
+  assert.match(call.sql,/last_used_at>=\\?/);
+  assert.match(call.sql,/last_used_at<\\?/);
  }
+ assert.deepEqual(cursorCall.args,["tenant-1","key-cursor",100,300]);
+ assert.deepEqual(pageCall.args.slice(0,3),["tenant-1",100,300]);
+ assert.deepEqual(pageCall.args.slice(3,6),[200,200,"key-cursor"]);
 });
 
 test("API key last-used filters are accepted by HTTP and reject malformed ranges before DB", async () => {
