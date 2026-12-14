@@ -210,8 +210,20 @@ export async function handleBillingReadRequest(request,db,identity){
   const url=new URL(request.url);
   try{
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions/summary"){
-      if(url.search)return json({error:"invalid_billing_parameter"},400);
-      return json(await getBillingSubscriptionSummary(db,identity.tenantId));
+      const allowed=new Set(["status","planCode","provider","cancelAtPeriodEnd"]);
+      const keys=[...url.searchParams.keys()];
+      if(keys.some(key=>!allowed.has(key))||[...allowed].some(key=>url.searchParams.getAll(key).length>1)||[...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_billing_parameter"},400);
+      const status=url.searchParams.get("status")||"";
+      const planCode=url.searchParams.get("planCode")||"";
+      const provider=url.searchParams.get("provider")||"";
+      const cancelRaw=url.searchParams.get("cancelAtPeriodEnd");
+      if(status&&!SUBSCRIPTION_STATUSES.has(status))throw new TypeError("status is invalid");
+      if(planCode)valid(planCode,"planCode");
+      if(provider)valid(provider,"provider");
+      if(cancelRaw!==null&&cancelRaw!=="true"&&cancelRaw!=="false")throw new TypeError("cancelAtPeriodEnd must be true or false");
+      return json(await getBillingSubscriptionSummary(db,identity.tenantId,{
+        status,planCode,provider,cancelAtPeriodEnd:cancelRaw===null?undefined:cancelRaw==="true",
+      }));
     }
     const subscriptionDetailMatch=/^\/v1\/billing\/subscriptions\/([^/]+)$/.exec(url.pathname);
     if(subscriptionDetailMatch){
@@ -354,10 +366,15 @@ export async function getBillingSubscription(db, tenantId, subscriptionId) {
   };
 }
 
-export async function getBillingSubscriptionSummary(db, tenantId) {
+export async function getBillingSubscriptionSummary(db, tenantId, { status = "", planCode = "", provider = "", cancelAtPeriodEnd } = {}) {
   valid(tenantId, "tenantId");
-  const result = await db.prepare("SELECT status,plan_code,COUNT(*) AS subscription_count,SUM(CASE WHEN cancel_at_period_end=1 THEN 1 ELSE 0 END) AS scheduled_to_cancel_count FROM subscriptions WHERE tenant_id=? GROUP BY status,plan_code ORDER BY status ASC,plan_code ASC")
-    .bind(tenantId).all();
+  if (status && !SUBSCRIPTION_STATUSES.has(status)) throw new TypeError("status is invalid");
+  if (planCode) valid(planCode, "planCode");
+  if (provider) valid(provider, "provider");
+  if (cancelAtPeriodEnd !== undefined && typeof cancelAtPeriodEnd !== "boolean") throw new TypeError("cancelAtPeriodEnd must be a boolean");
+  const cancelFilter = cancelAtPeriodEnd === undefined ? null : Number(cancelAtPeriodEnd);
+  const result = await db.prepare("SELECT status,plan_code,COUNT(*) AS subscription_count,SUM(CASE WHEN cancel_at_period_end=1 THEN 1 ELSE 0 END) AS scheduled_to_cancel_count FROM subscriptions WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR plan_code=?) AND (?='' OR provider=?) AND (? IS NULL OR cancel_at_period_end=?) GROUP BY status,plan_code ORDER BY status ASC,plan_code ASC")
+    .bind(tenantId, status, status, planCode, planCode, provider, provider, cancelFilter, cancelFilter).all();
   return {
     groups: (result.results || []).map(row => ({
       status: row.status, plan: row.plan_code,
