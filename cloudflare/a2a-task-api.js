@@ -86,7 +86,7 @@ export async function getTask(db, tenantId, id) {
   return row ? decodeTask(row) : null;
 }
 
-export async function listTasks(db, tenantId, { contextId, status, limit = 50, after = "", updatedSince, updatedUntil } = {}) {
+export async function listTasks(db, tenantId, { contextId, targetAgentId, status, limit = 50, after = "", updatedSince, updatedUntil } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
   if (updatedSince !== undefined && (!Number.isSafeInteger(updatedSince) || updatedSince < 0)) throw new TypeError("updatedSince must be a non-negative safe integer");
@@ -97,12 +97,14 @@ export async function listTasks(db, tenantId, { contextId, status, limit = 50, a
   }
   const tenant = required(tenantId, "tenantId");
   const context = contextId === undefined ? undefined : required(contextId, "contextId");
+  const targetAgent = targetAgentId === undefined ? undefined : required(targetAgentId, "targetAgentId");
   const cursorId = after === "" ? "" : required(after, "after", 128);
   let cursor = null;
   if (cursorId) {
     const cursorClauses = ["tenant_id=?", "id=?"];
     const cursorArgs = [tenant, cursorId];
     if (context !== undefined) { cursorClauses.push("context_id=?"); cursorArgs.push(context); }
+    if (targetAgent !== undefined) { cursorClauses.push("target_agent_id=?"); cursorArgs.push(targetAgent); }
     if (status) { cursorClauses.push("status=?"); cursorArgs.push(status); }
     if (updatedSince !== undefined) { cursorClauses.push("updated_at>=?"); cursorArgs.push(updatedSince); }
     if (updatedUntil !== undefined) { cursorClauses.push("updated_at<?"); cursorArgs.push(updatedUntil); }
@@ -112,6 +114,7 @@ export async function listTasks(db, tenantId, { contextId, status, limit = 50, a
   const clauses = ["tenant_id=?", "id>?"];
   const args = [tenant, cursorId];
   if (context !== undefined) { clauses.push("context_id=?"); args.push(context); }
+  if (targetAgent !== undefined) { clauses.push("target_agent_id=?"); args.push(targetAgent); }
   if (status) { clauses.push("status=?"); args.push(status); }
   if (updatedSince !== undefined) { clauses.push("updated_at>=?"); args.push(updatedSince); }
   if (updatedUntil !== undefined) { clauses.push("updated_at<?"); args.push(updatedUntil); }
@@ -145,7 +148,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     if (path === "/v1/a2a/tasks" && request.method === "GET") {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["contextId", "status", "limit", "after", "updatedSince", "updatedUntil"]);
+      const allowed = new Set(["contextId", "targetAgentId", "status", "limit", "after", "updatedSince", "updatedUntil"]);
       const entries = [...url.searchParams.entries()];
       if (entries.some(([key, value]) => !allowed.has(key) || value === "") ||
           [...allowed].some((key) => url.searchParams.getAll(key).length > 1)) {
@@ -162,6 +165,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
       try {
         return json(await listTasks(db, identity.tenantId, {
           contextId: url.searchParams.get("contextId") ?? undefined,
+          targetAgentId: url.searchParams.get("targetAgentId") ?? undefined,
           status: url.searchParams.get("status") ?? undefined,
           limit: parseInteger("limit") ?? 50,
           after: url.searchParams.get("after") ?? "",
