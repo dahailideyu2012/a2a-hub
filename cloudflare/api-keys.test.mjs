@@ -278,3 +278,36 @@ test("API key expiry filters validate ranges and reject malformed HTTP parameter
   assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
  }
 });
+
+
+test("API key last-used time filters are tenant-scoped and bound to cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"key-cursor",created_at:200};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"key-next",label:"automation",key_prefix:"a2a_live_123",scopes_json:"[]",status:"active",created_at:150,expires_at:null,last_used_at:150}]};},
+ };}};}};
+ const out=await listApiKeys(db,"tenant-1",{after:"key-cursor",lastUsedSince:100,lastUsedUntil:300});
+ assert.equal(out.items[0].id,"key-next");
+ assert.equal(calls.length,2);
+ for(const call of calls){
+  assert.match(call.sql,/tenant_id=\?/);
+  assert.match(call.sql,/last_used_at>=\?/);
+  assert.match(call.sql,/last_used_at<\?/);
+  assert.deepEqual(call.args.slice(0,6),["tenant-1","key-cursor",100,300,100,300]);
+ }
+});
+
+test("API key last-used filters are accepted by HTTP and reject malformed ranges before DB", async () => {
+ const identity={tenantId:"tenant-1",scopes:["keys:read"]};
+ const db=dbMock({allRows:[]});
+ const ok=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?lastUsedSince=100&lastUsedUntil=200"),db,identity);
+ assert.equal(ok.status,200);
+ assert.ok(db.calls[0].sql.includes("last_used_at>=?"));
+ assert.ok(db.calls[0].sql.includes("last_used_at<?"));
+ for(const query of ["lastUsedSince=nope","lastUsedUntil=-1","lastUsedSince=200&lastUsedUntil=100","lastUsedSince=1&lastUsedSince=2","lastUsedSince="]){
+  const invalidDb=dbMock();
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),invalidDb,identity);
+  assert.equal(response.status,400,query);
+  assert.equal(invalidDb.calls.length,0,query);
+ }
+});
