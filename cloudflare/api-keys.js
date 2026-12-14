@@ -104,6 +104,8 @@ export async function listApiKeys(db, tenantId, options = {}) {
   const createdUntil = options.createdUntil;
   const expiresSince = options.expiresSince;
   const expiresUntil = options.expiresUntil;
+  const lastUsedSince = options.lastUsedSince;
+  const lastUsedUntil = options.lastUsedUntil;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (status && !["active", "revoked"].includes(status)) throw new TypeError("status is invalid");
   for (const [name, value] of [["createdSince", createdSince], ["createdUntil", createdUntil]]) {
@@ -120,6 +122,13 @@ export async function listApiKeys(db, tenantId, options = {}) {
       (expiresUntil <= expiresSince || expiresUntil - expiresSince > 366 * 86400)) {
     throw new RangeError("API key expiry range must be positive and no longer than 366 days");
   }
+  for (const [name, value] of [["lastUsedSince", lastUsedSince], ["lastUsedUntil", lastUsedUntil]]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative safe integer");
+  }
+  if (lastUsedSince !== undefined && lastUsedUntil !== undefined &&
+      (lastUsedUntil <= lastUsedSince || lastUsedUntil - lastUsedSince > 366 * 86400)) {
+    throw new RangeError("API key last-used range must be positive and no longer than 366 days");
+  }
   if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) throw new TypeError("cursor is invalid");
   const filters = [];
   const filterArgs = [];
@@ -128,6 +137,8 @@ export async function listApiKeys(db, tenantId, options = {}) {
   if (createdUntil !== undefined) { filters.push("created_at<?"); filterArgs.push(createdUntil); }
   if (expiresSince !== undefined) { filters.push("expires_at>=?"); filterArgs.push(expiresSince); }
   if (expiresUntil !== undefined) { filters.push("expires_at<?"); filterArgs.push(expiresUntil); }
+  if (lastUsedSince !== undefined) { filters.push("last_used_at>=?"); filterArgs.push(lastUsedSince); }
+  if (lastUsedUntil !== undefined) { filters.push("last_used_at<?"); filterArgs.push(lastUsedUntil); }
   let cursor = null;
   if (after) {
     const cursorFilterSql = filters.length ? " AND " + filters.join(" AND ") : "";
@@ -183,7 +194,7 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after", "status", "createdSince", "createdUntil", "expiresSince", "expiresUntil"]);
+      const allowed = new Set(["limit", "after", "status", "createdSince", "createdUntil", "expiresSince", "expiresUntil", "lastUsedSince", "lastUsedUntil"]);
       if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) throw new TypeError("unknown API key query parameter");
       for (const key of allowed) {
         const values = url.searchParams.getAll(key);
@@ -207,6 +218,8 @@ export async function handleApiKeyRequest(request, db, identity) {
         createdUntil: parseInteger("createdUntil", undefined),
         expiresSince: parseInteger("expiresSince", undefined),
         expiresUntil: parseInteger("expiresUntil", undefined),
+        lastUsedSince: parseInteger("lastUsedSince", undefined),
+        lastUsedUntil: parseInteger("lastUsedUntil", undefined),
       }));
     }
     if (path === "/v1/api-keys" && request.method === "POST") {
