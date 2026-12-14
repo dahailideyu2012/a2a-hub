@@ -6,6 +6,19 @@ const TERMINAL = new Set(["completed", "failed", "canceled"]);
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
+function taskEntityTag(task) {
+  const revision = [task.id, task.status, task.updatedAt, task.completedAt ?? ""].map(encodeURIComponent).join(":");
+  return "\"task-" + revision + "\"";
+}
+function taskReadResponse(request, task) {
+  const etag = taskEntityTag(task);
+  const candidates = (request.headers.get("if-none-match") || "").split(",").map(value => value.trim()).filter(Boolean);
+  const matches = candidates.some(value => value === "*" || (value.startsWith("W/") ? value.slice(2) : value) === etag);
+  if (matches) return new Response(null, { status: 304, headers: { etag, "cache-control": "no-store" } });
+  return new Response(JSON.stringify({ task }), { status: 200, headers: {
+    etag, "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
+  }});
+}
 function required(value, name, max = 128) {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new TypeError(name + " is invalid");
   return value.trim();
@@ -181,7 +194,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
     if (match && request.method === "GET" && !match[2]) {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
       const task = await getTask(db, identity.tenantId, decodeURIComponent(match[1]));
-      return task ? json({ task }) : json({ error: "task_not_found" }, 404);
+      return task ? taskReadResponse(request, task) : json({ error: "task_not_found" }, 404);
     }
     if (match && request.method === "POST" && match[2] === "cancel") {
       if (!has("tasks:cancel")) return json({ error: "insufficient_scope" }, 403);
