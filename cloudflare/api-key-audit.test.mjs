@@ -110,3 +110,27 @@ test("audit CSV route requires audit:read before DB and rejects invalid filters"
     assert.equal(store.calls.length, 0);
   }
 });
+
+test("audit event cursor is resolved inside the same tenant and active filters", async () => {
+  const db = fakeDb({
+    cursor: { id: "audit-cursor" },
+    auditEvents: [{ id: "audit-next", actor_key_id: "key-1", action: "api_key.revoked", resource_type: "api_key", resource_id: "key-2", outcome: "success", metadata_json: "{}", occurred_at: 200 }],
+  });
+  const result = await listAuditEvents(db, "tenant-1", {
+    since: 100, until: 300, after: "audit-cursor", action: "api_key.revoked",
+    resourceType: "api_key", outcome: "success", actorKeyId: "key-1", limit: 5,
+  });
+  assert.equal(result.items[0].id, "audit-next");
+  assert.match(db.calls[0].sql, /tenant_id=\?.*action=\?.*resource_type=\?.*outcome=\?.*actor_key_id=\?.*id=\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 300, "api_key.revoked", "api_key.revoked", "api_key", "api_key", "success", "success", "key-1", "key-1", "audit-cursor"]);
+  assert.match(db.calls[1].sql, /tenant_id=\?.*action=\?.*resource_type=\?.*outcome=\?.*actor_key_id=\?.*id>\?/);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 300, "api_key.revoked", "api_key.revoked", "api_key", "api_key", "success", "success", "key-1", "key-1", "audit-cursor", 6]);
+});
+
+test("audit event cursor outside the current filters is rejected before page query", async () => {
+  const db = fakeDb({ cursor: null });
+  await assert.rejects(() => listAuditEvents(db, "tenant-1", {
+    since: 100, until: 300, after: "foreign-audit", action: "api_key.revoked",
+  }), /cursor is invalid/);
+  assert.equal(db.calls.length, 1);
+});
