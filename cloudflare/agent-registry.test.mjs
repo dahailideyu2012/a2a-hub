@@ -96,6 +96,39 @@ test("HTTP handler exposes capability discovery under read scope", async () => {
   assert.equal((await response.json()).items.length, 1);
 });
 
+test("capability discovery HTTP validates and forwards limit and cursor", async () => {
+  const db = mockDb({ row: { id: "agent-1" }, rows: [{ ...dbRow, id: "agent-2" }] });
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&limit=7&after=agent-1"), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(response.status, 200);
+  assert.equal(db.calls.length, 2);
+  assert.match(db.calls[0].sql, /status='active'.*id=\\? LIMIT 1/);
+  assert.match(db.calls[1].sql, /status='active'.*id>\\? ORDER BY id LIMIT \\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-1"]);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "code-review", "code-review", "agent-1", 8]);
+});
+
+test("capability discovery HTTP rejects duplicate, empty, unknown and malformed pagination before DB", async () => {
+  const db = mockDb();
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  for (const query of ["?capability=code-review&limit=", "?capability=code-review&limit=101", "?capability=code-review&limit=1&limit=2", "?capability=code-review&after=bad%20cursor", "?capability=code-review&extra=x", "?capability=code-review&capability=other"]) {
+    const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover" + query), db, identity);
+    assert.equal(response.status, 400, query);
+  }
+  assert.equal(db.calls.length, 0);
+  const denied = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review"), db, { tenantId: "tenant-1", scopes: [] });
+  assert.equal(denied.status, 403);
+  assert.equal(db.calls.length, 0);
+});
+
+test("capability discovery rejects a cursor outside the tenant capability set before page query", async () => {
+  const db = mockDb({ row: null });
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { after: "agent-1" }), /cursor is invalid/);
+  assert.equal(db.calls.length, 1);
+  assert.match(db.calls[0].sql, /tenant_id=\\? AND status='active'.*id=\\?/);
+});
+
 test("HTTP handler lists tenant agents and rejects invalid limits", async () => {
   const db = mockDb({ rows: [dbRow] });
   const response = await handleAgentRequest(new Request("https://hub/v1/agents?limit=20"), db, {
