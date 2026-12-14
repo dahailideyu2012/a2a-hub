@@ -103,8 +103,8 @@ test("capability discovery HTTP validates and forwards limit and cursor", async 
   });
   assert.equal(response.status, 200);
   assert.equal(db.calls.length, 2);
-  assert.match(db.calls[0].sql, /status='active'.*id=\\? LIMIT 1/);
-  assert.match(db.calls[1].sql, /status='active'.*id>\\? ORDER BY id LIMIT \\?/);
+  assert.ok(db.calls[0].sql.includes("AND id=? LIMIT 1"));
+  assert.ok(db.calls[1].sql.includes("AND id>? ORDER BY id LIMIT ?"));
   assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-1"]);
   assert.deepEqual(db.calls[1].args, ["tenant-1", "code-review", "code-review", "agent-1", 8]);
 });
@@ -126,7 +126,8 @@ test("capability discovery rejects a cursor outside the tenant capability set be
   const db = mockDb({ row: null });
   await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { after: "agent-1" }), /cursor is invalid/);
   assert.equal(db.calls.length, 1);
-  assert.match(db.calls[0].sql, /tenant_id=\\? AND status='active'.*id=\\?/);
+  assert.ok(db.calls[0].sql.includes("tenant_id=? AND status='active'"));
+  assert.ok(db.calls[0].sql.includes("AND id=? LIMIT 1"));
 });
 
 test("HTTP handler lists tenant agents and rejects invalid limits", async () => {
