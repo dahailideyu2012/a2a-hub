@@ -367,9 +367,9 @@ test("subscription inventory is tenant scoped, filter bound and stably paginated
  assert.ok(db.calls[0].sql.includes("s.status=?"));
  assert.ok(db.calls[0].sql.includes("s.plan_code=?"));
  assert.ok(db.calls[0].sql.includes("s.provider=?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,"sub-cursor"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,null,null,"sub-cursor"]);
  assert.ok(db.calls[1].sql.includes("ORDER BY s.created_at DESC,s.id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,200,200,"sub-cursor",3]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,null,null,200,200,"sub-cursor",3]);
 });
 
 test("subscription inventory validates filters and cursor before page query", async () => {
@@ -439,4 +439,27 @@ test("invoice provider filter is accepted by HTTP route and unknown/empty values
  const unknownDb=dbMock();
  const unknown=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider=stripe&debug=1"),unknownDb,identity);
  assert.equal(unknown.status,400);assert.equal(unknownDb.calls.length,0);
+});
+
+
+test("subscription inventory fences cancelAtPeriodEnd into cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"sub-cursor",created_at:90};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"sub-1",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"ps-1",current_period_start:1,current_period_end:2,cancel_at_period_end:1,canceled_at:null,created_at:100,updated_at:120,included_units:100000}]};},
+ };}};}};
+ const result=await listBillingSubscriptions(db,"tenant-1",{cancelAtPeriodEnd:true,after:"sub-cursor"});
+ assert.equal(result.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/cancel_at_period_end=\?/);assert.ok(call.args.includes(1));}
+});
+
+test("subscription cancellation filter HTTP accepts booleans and rejects invalid values before DB", async () => {
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ const db=dbMock({allRows:[]});
+ const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions?cancelAtPeriodEnd=true"),db,identity);
+ assert.equal(ok.status,200);assert.ok(db.calls[0].sql.includes("cancel_at_period_end=?"));assert.ok(db.calls[0].args.includes(1));
+ for(const query of ["cancelAtPeriodEnd=yes","cancelAtPeriodEnd=","cancelAtPeriodEnd=true&cancelAtPeriodEnd=false"]){
+  const invalidDb=dbMock();const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions?"+query),invalidDb,identity);
+  assert.equal(response.status,400,query);assert.equal(invalidDb.calls.length,0,query);
+ }
 });
