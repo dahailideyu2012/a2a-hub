@@ -252,3 +252,24 @@ test("API key inventory HTTP returns filtered results for valid query", async ()
  const body=await response.json();
  assert.equal(body.items[0].status,"active");
 });
+
+
+test("API key expiry filters are tenant and cursor fenced in both queries", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"k0",created_at:100};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"k1",label:"expiring",key_prefix:"p",scopes_json:"[]",status:"active",created_at:120,expires_at:180}]};},
+ };}};}};
+ const result=await listApiKeys(db,"tenant-1",{expiresSince:150,expiresUntil:200,after:"k0"});
+ assert.equal(result.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/tenant_id=\?/);assert.match(call.sql,/expires_at>=\?/);assert.match(call.sql,/expires_at<\?/);assert.deepEqual(call.args.slice(0,4),["tenant-1","k0",150,200]);}
+});
+
+test("API key expiry filters validate ranges and reject malformed HTTP parameters before DB", async () => {
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{expiresSince:200,expiresUntil:100}),/positive/);
+ await assert.rejects(()=>listApiKeys(fakeDb(),"tenant-1",{expiresSince:0,expiresUntil:366*86400+1}),/366 days/);
+ for(const query of ["expiresSince=nope","expiresUntil=1.5","expiresSince=200&expiresUntil=100","expiresSince="]){
+  const db=fakeDb();const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+  assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
+ }
+});
