@@ -250,3 +250,33 @@ test("API key daily usage route requires both scopes and validates before DB",as
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,0);
 });
+
+test("Agent usage event type filter binds cursor and page SQL identically",async()=>{
+ const db=fakeDb({agentUsageCursor:{id:"event-b",occurred_at:123},events:[
+  {id:"event-c",event_type:"task.completed",units:3,agent_id:"agent-1",api_key_id:"key-1",occurred_at:123},
+ ]});
+ const out=await listAgentUsageEvents(db,"tenant-1","agent-1",{since:100,until:200,after:"event-b",limit:2,eventType:"task.completed",now:100});
+ assert.equal(out.items[0].eventType,"task.completed");
+ assert.match(db.calls[0].sql,/event_type=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","agent-1",100,200,"task.completed","task.completed","event-b"]);
+ assert.match(db.calls[1].sql,/event_type=\?/);
+ assert.match(db.calls[1].sql,/occurred_at>\? OR \(occurred_at=\? AND id>\?\)/);
+ assert.deepEqual(db.calls[1].args,["tenant-1","agent-1",100,200,"task.completed","task.completed",123,123,"event-b",3]);
+});
+
+test("Agent usage event type rejects unsupported values and validates before DB",async()=>{
+ const db=fakeDb();
+ await assert.rejects(()=>listAgentUsageEvents(db,"tenant-1","agent-1",{eventType:"unknown"}),/eventType is unsupported/);
+ const denied=await handleAgentUsageEventsRequest(new Request("https://hub/v1/agents/agent-1/usage/events?eventType=unknown"),db,{tenantId:"tenant-1",scopes:["agents:read"]},"agent-1");
+ assert.equal(denied.status,403);
+ const invalid=await handleAgentUsageEventsRequest(new Request("https://hub/v1/agents/agent-1/usage/events?eventType=unknown"),db,{tenantId:"tenant-1",scopes:["agents:read","usage:read"]},"agent-1");
+ assert.equal(invalid.status,400);
+ assert.equal(db.calls.length,0);
+});
+
+test("Agent usage event type rejects cursors outside the selected event type",async()=>{
+ const db=fakeDb({agentUsageCursor:null});
+ await assert.rejects(()=>listAgentUsageEvents(db,"tenant-1","agent-1",{since:100,until:200,after:"event-b",eventType:"task.completed"}),/cursor is invalid/);
+ assert.equal(db.calls.length,1);
+ assert.match(db.calls[0].sql,/event_type=\?/);
+});
