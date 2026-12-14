@@ -262,7 +262,12 @@ test("API key expiry filters are tenant and cursor fenced in both queries", asyn
  };}};}};
  const result=await listApiKeys(db,"tenant-1",{expiresSince:150,expiresUntil:200,after:"k0"});
  assert.equal(result.items.length,1);assert.equal(calls.length,2);
- for(const call of calls){assert.match(call.sql,/tenant_id=\?/);assert.match(call.sql,/expires_at>=\?/);assert.match(call.sql,/expires_at<\?/);assert.deepEqual(call.args.slice(0,4),["tenant-1","k0",150,200]);}
+ const cursorCall=calls.find(call=>call.kind==="first");
+ const pageCall=calls.find(call=>call.kind==="all");
+ assert.match(cursorCall.sql,/tenant_id=\?/);assert.match(cursorCall.sql,/expires_at>=\?/);assert.match(cursorCall.sql,/expires_at<\?/);
+ assert.deepEqual(cursorCall.args.slice(0,4),["tenant-1","k0",150,200]);
+ assert.match(pageCall.sql,/tenant_id=\?/);assert.match(pageCall.sql,/expires_at>=\?/);assert.match(pageCall.sql,/expires_at<\?/);
+ assert.deepEqual(pageCall.args.slice(0,3),["tenant-1",150,200]);
 });
 
 test("API key expiry filters validate ranges and reject malformed HTTP parameters before DB", async () => {
