@@ -295,3 +295,43 @@ test("Agent usage event type rejects cursors outside the selected event type",as
  assert.equal(db.calls.length,1);
  assert.match(db.calls[0].sql,/event_type=\?/);
 });
+
+
+test("tenant usage event Agent and API-key filters are tenant-bound and cursor-fenced", async () => {
+  const calls = [];
+  const db = { prepare(sql) { return { bind(...args) { return {
+    async first() { calls.push({ kind: "first", sql, args }); return { id: "event-cursor" }; },
+    async all() { calls.push({ kind: "all", sql, args }); return { results: [{ id: "event-next", event_type: "task.completed", units: 3, agent_id: "agent-1", api_key_id: "key-1", occurred_at: 150 }] }; },
+  }; } }; } };
+  const out = await listUsageEvents(db, "tenant-1", { since: 100, until: 200, after: "event-cursor", eventType: "task.completed", agentId: "agent-1", apiKeyId: "key-1", limit: 5 }, 100);
+  assert.equal(out.items[0].agentId, "agent-1");
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].sql.includes("tenant_id=?"));
+  assert.ok(calls[0].sql.includes("agent_id=?"));
+  assert.ok(calls[0].sql.includes("api_key_id=?"));
+  assert.ok(calls[0].sql.includes("id=?"));
+  assert.ok(calls[1].sql.includes("agent_id=?"));
+  assert.ok(calls[1].sql.includes("api_key_id=?"));
+  assert.ok(calls[1].sql.includes("id>?"));
+  assert.deepEqual(calls[0].args, ["tenant-1", 100, 200, "task.completed", "task.completed", "agent-1", "key-1", "event-cursor"]);
+  assert.deepEqual(calls[1].args, ["tenant-1", 100, 200, "event-cursor", "task.completed", "task.completed", "agent-1", "key-1", 6]);
+});
+
+test("tenant usage event Agent and API-key filters validate before DB and are exposed over HTTP", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["usage:read"] };
+  const db = fakeDb({ events: [{ id: "event-1", event_type: "task.completed", units: 1, agent_id: "agent-1", occurred_at: 150 }] });
+  const ok = await handleUsageRequest(new Request("https://hub/v1/usage/events?since=100&until=200&agentId=agent-1&apiKeyId=key-1"), db, identity);
+  assert.equal(ok.status, 200);
+  assert.ok(db.calls[0].sql.includes("agent_id=?"));
+  assert.ok(db.calls[0].sql.includes("api_key_id=?"));
+  for (const query of ["?agentId=", "?agentId=bad%20id", "?apiKeyId=a&apiKeyId=b", "?agentId=agent-1&unknown=1"]) {
+    const invalidDb = fakeDb();
+    const response = await handleUsageRequest(new Request("https://hub/v1/usage/events" + query), invalidDb, identity);
+    assert.equal(response.status, 400, query);
+    assert.equal(invalidDb.calls.length, 0);
+  }
+  const deniedDb = fakeDb();
+  const denied = await handleUsageRequest(new Request("https://hub/v1/usage/events?agentId=agent-1"), deniedDb, { tenantId: "tenant-1", scopes: [] });
+  assert.equal(denied.status, 403);
+  assert.equal(deniedDb.calls.length, 0);
+});
