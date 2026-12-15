@@ -43,3 +43,35 @@ test("rotation route returns replacement credential only once after success",asy
  assert.match(body.key.key,/^a2a_live_/);
  assert.equal(body.key.previousKeyRevoked,true);
 });
+
+test("rotation grace period expires the previous key after a bounded overlap", async () => {
+ const db=dbMock();
+ const out=await rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",actorKeyId:"key-actor",graceSeconds:3600},123);
+ assert.equal(out.previousKeyRevoked,false);
+ assert.equal(out.previousKeyGraceSeconds,3600);
+ assert.match(db.calls[1].sql,/SET expires_at=CASE WHEN expires_at IS NULL OR expires_at>\?/);
+ assert.deepEqual(db.calls[1].args,[3723,3723,"tenant-1","key-old","tenant-1",out.id]);
+ assert.match(db.calls[2].sql,/api_key\.rotated/);
+ assert.equal(db.calls[2].args.some(value=>String(value).includes("graceSeconds")),true);
+});
+
+test("rotation rejects grace periods above seven days before writing", async () => {
+ const db=dbMock();
+ await assert.rejects(()=>rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",graceSeconds:604801},123),/between 0 and 604800/);
+ assert.equal(db.calls.length,0);
+});
+
+test("rotation HTTP accepts an explicit grace period and rejects unknown body fields", async () => {
+ const db=dbMock();
+ const response=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{
+  method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({graceSeconds:600}),
+ }),db,{tenantId:"tenant-1",keyId:"actor",scopes:["keys:write"]},"key-1");
+ assert.equal(response.status,201);
+ assert.equal((await response.json()).key.previousKeyGraceSeconds,600);
+ const invalidDb=dbMock();
+ const invalid=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{
+  method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({unexpected:true}),
+ }),invalidDb,{tenantId:"tenant-1",scopes:["keys:write"]},"key-1");
+ assert.equal(invalid.status,400);
+ assert.equal(invalidDb.calls.length,0);
+});
