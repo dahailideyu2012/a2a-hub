@@ -88,7 +88,8 @@ test("usage event history is tenant-scoped, filtered and cursor-paginated", asyn
   assert.equal(result.items[0].units, 2);
   assert.equal(result.nextCursor, "event-1");
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "", "message.accepted", "message.accepted", 2]);
+  assert.match(db.calls[0].sql, /ORDER BY occurred_at ASC,id ASC LIMIT \?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 1764547200, 1764547300, "message.accepted", "message.accepted", 2]);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 100, until: 100 }), /time range is invalid/);
   await assert.rejects(() => listUsageEvents(db, "tenant-1", { since: 1, until: 40000000 }), /366 days/);
 });
@@ -334,4 +335,38 @@ test("tenant usage event Agent and API-key filters validate before DB and are ex
   const denied = await handleUsageRequest(new Request("https://hub/v1/usage/events?agentId=agent-1"), deniedDb, { tenantId: "tenant-1", scopes: [] });
   assert.equal(denied.status, 403);
   assert.equal(deniedDb.calls.length, 0);
+});
+
+test("tenant usage event pagination uses tenant/filter-bound chronological composite cursor", async () => {
+ const calls=[];
+ const rows=[
+  {id:"event-c",event_type:"task.completed",units:3,agent_id:"agent-1",occurred_at:123},
+  {id:"event-d",event_type:"task.completed",units:2,agent_id:"agent-1",occurred_at:123},
+ ];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({sql,args});return {id:"event-b",occurred_at:123};},
+  async all(){calls.push({sql,args});return {results:rows};},
+ };}};}};
+ const out=await listUsageEvents(db,"tenant-1",{
+  since:100,until:200,after:"event-b",limit:2,eventType:"task.completed",agentId:"agent-1",apiKeyId:"key-1",
+ },100);
+ assert.deepEqual(out.items.map(item=>item.id),["event-c","event-d"]);
+ assert.equal(out.items[0].occurredAt,123);
+ assert.match(calls[0].sql,/tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+ assert.match(calls[0].sql,/agent_id=\? AND api_key_id=\? AND id=\?/);
+ assert.deepEqual(calls[0].args,["tenant-1",100,200,"task.completed","task.completed","agent-1","key-1","event-b"]);
+ assert.match(calls[1].sql,/occurred_at>\? OR \(occurred_at=\? AND id>\?\)/);
+ assert.match(calls[1].sql,/ORDER BY occurred_at ASC,id ASC LIMIT \?/);
+ assert.deepEqual(calls[1].args,["tenant-1",100,200,"task.completed","task.completed","agent-1","key-1",123,123,"event-b",3]);
+});
+
+test("tenant usage event pagination rejects a cursor outside the active tenant and filters before page query", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({sql,args});return null;},
+  async all(){calls.push({sql,args});return {results:[]};},
+ };}};}};
+ await assert.rejects(()=>listUsageEvents(db,"tenant-1",{since:100,until:200,after:"foreign",agentId:"agent-1"},100),/current usage event filters/);
+ assert.equal(calls.length,1);
+ assert.match(calls[0].sql,/tenant_id=\? AND occurred_at>=\? AND occurred_at<\? AND \(\?='' OR event_type=\?\) AND agent_id=\? AND id=\?/);
 });
