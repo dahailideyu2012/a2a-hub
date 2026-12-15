@@ -160,3 +160,11 @@ test("subscription inventory endpoint is routed through the authenticated billin
  assert.deepEqual(await response.json(),{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscriptions s JOIN plan_catalog p") && x.sql?.includes("s.tenant_id=?")));
 });
+
+test("tenant monthly usage forecast is routed through the authenticated tenant gateway", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/usage/forecast"),{A2A_HUB_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"tenant_not_found");
+ assert.ok(db.calls.some(x=>x.sql?.includes("SUM(u.units)") && x.sql?.includes("WHERE t.id=?")));
+});

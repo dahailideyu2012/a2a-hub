@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, getUsageForecast, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -334,4 +334,42 @@ test("tenant usage event Agent and API-key filters validate before DB and are ex
   const denied = await handleUsageRequest(new Request("https://hub/v1/usage/events?agentId=agent-1"), deniedDb, { tenantId: "tenant-1", scopes: [] });
   assert.equal(denied.status, 403);
   assert.equal(deniedDb.calls.length, 0);
+});
+
+test("monthly usage forecast projects units and overage from elapsed UTC month", async () => {
+  const now = Math.floor(Date.UTC(2026, 11, 16, 12, 0, 0) / 1000);
+  const db = fakeDb({ used: 500, includedUnits: 800 });
+  const result = await getUsageForecast(db, "tenant-1", now);
+  assert.equal(result.used, 500);
+  assert.equal(result.limit, 800);
+  assert.equal(result.forecast.totalDays, 31);
+  assert.ok(result.forecast.averageDailyUnits > 0);
+  assert.ok(result.forecast.projectedUnits > 500);
+  assert.equal(result.forecast.projectedOverage, Math.max(0, result.forecast.projectedUnits - 800));
+  assert.equal(result.forecast.projectedAtOrAboveLimit, result.forecast.projectedUnits >= 800);
+});
+
+test("usage forecast route is tenant-scoped and rejects query parameters", async () => {
+  const db = fakeDb({ used: 100 });
+  const denied = await handleUsageRequest(new Request("https://hub/v1/usage/forecast"), db, {
+    tenantId: "tenant-1", scopes: [],
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(db.calls.length, 0);
+  const invalid = await handleUsageRequest(new Request("https://hub/v1/usage/forecast?tenantId=tenant-2"), db, {
+    tenantId: "tenant-1", scopes: ["usage:read"],
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(db.calls.length, 0);
+  const allowed = await handleUsageRequest(new Request("https://hub/v1/usage/forecast"), db, {
+    tenantId: "tenant-1", scopes: ["usage:read"],
+  });
+  assert.equal(allowed.status, 200);
+  assert.equal((await allowed.json()).usage.forecast.projectedUnits > 0, true);
+});
+
+test("usage forecast validates timestamp before database access", async () => {
+  const db = fakeDb();
+  await assert.rejects(() => getUsageForecast(db, "tenant-1", Number.MAX_SAFE_INTEGER + 1), /safe integer/);
+  assert.equal(db.calls.length, 0);
 });
