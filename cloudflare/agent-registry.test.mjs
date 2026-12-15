@@ -239,7 +239,7 @@ test("Agent inventory update-time filters reject invalid windows and HTTP parame
 });
 
 test("Agent capability discovery filters protocol and fences cursor lookup", async () => {
-  const db = mockDb({ rows: [dbRow] });
+  const db = mockDb({ row: dbRow, rows: [dbRow] });
   const result = await discoverAgents(db, "tenant-1", "code-review", { protocol: "a2a", after: "agent-0", limit: 5 });
   assert.equal(result.items.length, 1);
   assert.match(db.calls[0].sql, /SELECT id FROM agents WHERE tenant_id=\? AND status='active'/);
