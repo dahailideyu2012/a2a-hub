@@ -494,3 +494,25 @@ test("subscription summary HTTP filters validate before DB and retain billing sc
  assert.equal(denied.status,403);
  assert.equal(deniedDb.calls.length,0);
 });
+
+
+test("subscription period-end filters are tenant-scoped and fenced into cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"sub-cursor",created_at:90};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"sub-next",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"ps-next",current_period_start:1,current_period_end:160,cancel_at_period_end:0,canceled_at:null,created_at:100,updated_at:120,included_units:100000}]};},
+ };}};}};
+ const out=await listBillingSubscriptions(db,"tenant-1",{after:"sub-cursor",periodEndsSince:100,periodEndsUntil:200});
+ assert.equal(out.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/s\.tenant_id=\?/);assert.match(call.sql,/s\.current_period_end>=\?/);assert.match(call.sql,/s\.current_period_end<\?/);}
+ assert.deepEqual(calls[0].args,["tenant-1","","","", "", "", "",null,null,null,null,null,null,100,100,200,200,"sub-cursor"]);
+ assert.deepEqual(calls[1].args,["tenant-1","","","", "", "", "",null,null,null,null,null,null,100,100,200,200,51]);
+});
+
+test("subscription period-end HTTP filters reject malformed windows before DB", async () => {
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ for(const query of ["periodEndsSince=nope","periodEndsUntil=-1","periodEndsSince=200&periodEndsUntil=100","periodEndsSince=1&periodEndsSince=2","periodEndsSince="]){
+  const db=dbMock();const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions?"+query),db,identity);
+  assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
+ }
+});
