@@ -367,9 +367,9 @@ test("subscription inventory is tenant scoped, filter bound and stably paginated
  assert.ok(db.calls[0].sql.includes("s.status=?"));
  assert.ok(db.calls[0].sql.includes("s.plan_code=?"));
  assert.ok(db.calls[0].sql.includes("s.provider=?"));
- assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,null,null,"sub-cursor"]);
+ assert.deepEqual(db.calls[0].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,null,null,null,null,null,null,"sub-cursor"]);
  assert.ok(db.calls[1].sql.includes("ORDER BY s.created_at DESC,s.id DESC"));
- assert.deepEqual(db.calls[1].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,null,null,200,200,"sub-cursor",3]);
+ assert.deepEqual(db.calls[1].args,["tenant-1","active","active","pro","pro","stripe","stripe",100,100,300,300,null,null,null,null,null,null,200,200,"sub-cursor",3]);
 });
 
 test("subscription inventory validates filters and cursor before page query", async () => {
@@ -506,7 +506,7 @@ test("subscription period-end filters are tenant-scoped and fenced into cursor a
  assert.equal(out.items.length,1);assert.equal(calls.length,2);
  for(const call of calls){assert.match(call.sql,/s\.tenant_id=\?/);assert.match(call.sql,/s\.current_period_end>=\?/);assert.match(call.sql,/s\.current_period_end<\?/);}
  assert.deepEqual(calls[0].args,["tenant-1","","","", "", "", "",null,null,null,null,null,null,100,100,200,200,"sub-cursor"]);
- assert.deepEqual(calls[1].args,["tenant-1","","","", "", "", "",null,null,null,null,null,null,100,100,200,200,51]);
+ assert.deepEqual(calls[1].args,["tenant-1","","","", "", "", "",null,null,null,null,null,null,100,100,200,200,90,90,"sub-cursor",51]);
 });
 
 test("subscription period-end HTTP filters reject malformed windows before DB", async () => {
