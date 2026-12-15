@@ -538,3 +538,28 @@ test("subscription cancellation-time HTTP filters reject invalid ranges before D
   assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
  }
 });
+
+
+test("subscription update-time filters are tenant-scoped and fenced into cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"sub-cursor",created_at:90};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"sub-next",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"ps-next",current_period_start:1,current_period_end:160,cancel_at_period_end:0,canceled_at:null,created_at:100,updated_at:150,included_units:100000}]};},
+ };}};}};
+ const out=await listBillingSubscriptions(db,"tenant-1",{after:"sub-cursor",updatedSince:100,updatedUntil:200});
+ assert.equal(out.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/s\\.tenant_id=\\?/);assert.match(call.sql,/s\\.updated_at>=\\?/);assert.match(call.sql,/s\\.updated_at<\\?/);}
+ assert.deepEqual(calls[0].args.slice(-5),[100,100,200,200,"sub-cursor"]);
+ assert.deepEqual(calls[1].args.slice(-8),[100,100,200,200,90,90,"sub-cursor",51]);
+});
+
+test("subscription update-time HTTP filters reject malformed ranges before DB", async () => {
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ const db=dbMock({allRows:[]});
+ const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions?updatedSince=100&updatedUntil=200"),db,identity);
+ assert.equal(ok.status,200);assert.ok(db.calls[0].sql.includes("s.updated_at>=?"));assert.ok(db.calls[0].sql.includes("s.updated_at<?"));
+ for(const query of ["updatedSince=nope","updatedUntil=-1","updatedSince=200&updatedUntil=100","updatedSince=1&updatedSince=2","updatedSince="]){
+  const invalid=dbMock();const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions?"+query),invalid,identity);
+  assert.equal(response.status,400,query);assert.equal(invalid.calls.length,0,query);
+ }
+});
