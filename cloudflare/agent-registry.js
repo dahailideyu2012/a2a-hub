@@ -172,7 +172,7 @@ export async function handleAgentRequest(request, db, identity) {
       if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
           [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_agent_discovery_parameter" }, 400);
       const rawLimit = url.searchParams.get("limit") || "50";
-      if (!/^\\d+$/.test(rawLimit) || !Number.isSafeInteger(Number(rawLimit))) return json({ error: "invalid_limit" }, 400);
+      if (!/^\d+$/.test(rawLimit) || !Number.isSafeInteger(Number(rawLimit))) return json({ error: "invalid_limit" }, 400);
       const result = await discoverAgents(db, tenantId, url.searchParams.get("capability") || "", {
         limit: Number(rawLimit), after: url.searchParams.get("after") || "", protocol: url.searchParams.get("protocol") || "",
       });
