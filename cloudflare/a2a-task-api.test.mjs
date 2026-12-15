@@ -272,3 +272,29 @@ test("task completion-time filters reject invalid windows and malformed HTTP par
   assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
  }
 });
+
+
+test("task initiator filter is tenant-scoped and fenced into cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {...row,id:"task-cursor",initiator_agent_id:"agent-a"};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{...row,id:"task-next",initiator_agent_id:"agent-a"}]};},
+ };}};}};
+ const out=await listTasks(db,"tenant-1",{after:"task-cursor",initiatorAgentId:"agent-a",limit:5});
+ assert.equal(out.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/tenant_id=\?/);assert.match(call.sql,/initiator_agent_id=\?/);}
+ assert.deepEqual(calls[0].args,["tenant-1","task-cursor","agent-a"]);
+ assert.deepEqual(calls[1].args,["tenant-1","task-cursor","agent-a",6]);
+});
+
+test("task initiator filter is exposed by HTTP and rejects empty or duplicate values before DB", async () => {
+ const identity={tenantId:"tenant-1",scopes:["tasks:read"]};
+ const db=dbMock();
+ const ok=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?initiatorAgentId=agent-a"),db,identity);
+ assert.equal(ok.status,200);
+ assert.ok(db.calls[0].sql.includes("initiator_agent_id=?"));
+ for(const query of ["initiatorAgentId=","initiatorAgentId=a&initiatorAgentId=b","unknown=1"]){
+  const invalid=dbMock();const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?"+query),invalid,identity);
+  assert.equal(response.status,400,query);assert.equal(invalid.calls.length,0,query);
+ }
+});
