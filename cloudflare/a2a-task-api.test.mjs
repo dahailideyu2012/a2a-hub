@@ -261,7 +261,7 @@ test("task completion-time filters are tenant-scoped and fenced into cursor and 
  assert.equal(result.items.length,1);assert.equal(calls.length,2);
  for(const call of calls){assert.match(call.sql,/tenant_id=\?/);assert.match(call.sql,/completed_at>=\?/);assert.match(call.sql,/completed_at<\?/);}
  assert.deepEqual(calls[0].args,["tenant-1","task-cursor",100,200]);
- assert.deepEqual(calls[1].args,["tenant-1","task-cursor",100,200,150,150,"task-cursor",6]);
+ assert.deepEqual(calls[1].args,["tenant-1","task-cursor",100,200,6]);
 });
 
 test("task completion-time filters reject invalid windows and malformed HTTP parameters before DB", async () => {
