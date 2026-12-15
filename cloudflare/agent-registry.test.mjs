@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerAgent, listAgents, discoverAgents, heartbeatAgent, disableAgent, handleAgentRequest } from "./agent-registry.js";
+import { registerAgent, listAgents, discoverAgents, heartbeatAgent, disableAgent, enableAgent, handleAgentRequest } from "./agent-registry.js";
 
 function mockDb({ row = null, rows = [], changes = 1 } = {}) {
   const calls = [];
@@ -236,4 +236,28 @@ test("Agent inventory update-time filters reject invalid windows and HTTP parame
     assert.equal(response.status, 400, query);
     assert.equal(invalidDb.calls.length, 0);
   }
+});
+
+test("Agent reactivation is explicit, tenant-scoped and returns to pending", async () => {
+  const db = mockDb({ changes: 1 });
+  assert.equal(await enableAgent(db, "tenant-1", "agent-1", 30), true);
+  assert.match(db.calls[0].sql, /SET status='pending'/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id=\? AND status='disabled'/);
+  assert.match(db.calls[0].sql, /tenants WHERE id=\? AND status='active'/);
+  assert.deepEqual(db.calls[0].args, [30, "tenant-1", "agent-1", "tenant-1"]);
+});
+
+test("Agent reactivation HTTP route requires write scope before DB access", async () => {
+  const db = mockDb({ changes: 1 });
+  const denied = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/enable", { method: "POST" }), db, {
+    tenantId: "tenant-1", scopes: ["agents:read"],
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(db.calls.length, 0);
+  const allowed = await handleAgentRequest(new Request("https://hub/v1/agents/agent-1/enable", { method: "POST" }), db, {
+    tenantId: "tenant-1", scopes: ["agents:write"],
+  });
+  assert.equal(allowed.status, 200);
+  assert.equal((await allowed.json()).status, "pending");
+  assert.equal(db.calls.length, 1);
 });
