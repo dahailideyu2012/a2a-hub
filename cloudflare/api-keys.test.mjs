@@ -380,7 +380,7 @@ test("API-key exact prefix filter is tenant-scoped and fenced into cursor and pa
  const out=await listApiKeys(db,"tenant-1",{after:"key-cursor",prefix});
  assert.equal(out.items[0].prefix,prefix);assert.equal(calls.length,2);
  const cursor=calls.find(call=>call.kind==="first"),page=calls.find(call=>call.kind==="all");
- for(const call of calls){assert.match(call.sql,/tenant_id=\\?/);assert.match(call.sql,/key_prefix=\\?/);}
+ for(const call of calls){assert.ok(call.sql.includes("tenant_id=?"));assert.ok(call.sql.includes("key_prefix=?"));}
  assert.deepEqual(cursor.args,["tenant-1","key-cursor",prefix]);
  assert.deepEqual(page.args.slice(0,2),["tenant-1",prefix]);
 });
