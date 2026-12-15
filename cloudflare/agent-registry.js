@@ -75,7 +75,7 @@ export async function getAgent(db, tenantId, agentId) {
   return row ? presentAgent(row) : null;
 }
 
-export async function listAgents(db, tenantId, { limit = 50, after = "", status = "", protocol = "", createdSince, createdUntil } = {}) {
+export async function listAgents(db, tenantId, { limit = 50, after = "", status = "", protocol = "", createdSince, createdUntil, updatedSince, updatedUntil } = {}) {
   if (typeof tenantId !== "string" || !ID_RE.test(tenantId)) throw new TypeError("tenantId is invalid");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !["pending", "active", "unavailable", "disabled"].includes(status)) throw new TypeError("status is invalid");
@@ -88,17 +88,27 @@ export async function listAgents(db, tenantId, { limit = 50, after = "", status 
     if (createdUntil <= createdSince) throw new TypeError("createdUntil must be greater than createdSince");
     if (createdUntil - createdSince > 366 * 86400) throw new RangeError("created time range cannot exceed 366 days");
   }
+  for (const [name, value] of [["updatedSince", updatedSince], ["updatedUntil", updatedUntil]]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative safe integer");
+  }
+  if (updatedSince !== undefined && updatedUntil !== undefined &&
+      (updatedUntil <= updatedSince || updatedUntil - updatedSince > 366 * 86400)) {
+    throw new RangeError("updated time range must be positive and no longer than 366 days");
+  }
   const since = createdSince ?? "";
   const until = createdUntil ?? "";
+  const filters = ["tenant_id=?", "(?='' OR status=?)", "(?='' OR protocol=?)", "(?='' OR created_at>=?)", "(?='' OR created_at<?)"];
   const filterArgs = [tenantId, status, status, protocol, protocol, since, since, until, until];
+  if (updatedSince !== undefined) { filters.push("updated_at>=?"); filterArgs.push(updatedSince); }
+  if (updatedUntil !== undefined) { filters.push("updated_at<?"); filterArgs.push(updatedUntil); }
   if (after) {
     const cursor = await db.prepare(
-      "SELECT id FROM agents WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR protocol=?) AND (?='' OR created_at>=?) AND (?='' OR created_at<?) AND id=? LIMIT 1"
+      "SELECT id FROM agents WHERE " + filters.join(" AND ") + " AND id=? LIMIT 1"
     ).bind(...filterArgs, after).first();
     if (!cursor) throw new TypeError("cursor is invalid");
   }
   const rows = await db.prepare(
-    "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND (?='' OR status=?) AND (?='' OR protocol=?) AND (?='' OR created_at>=?) AND (?='' OR created_at<?) AND id>? ORDER BY id LIMIT ?"
+    "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE " + filters.join(" AND ") + " AND id>? ORDER BY id LIMIT ?"
   ).bind(...filterArgs, after, limit + 1).all();
   const items = (rows.results || []).slice(0, limit).map(presentAgent);
   return { items, nextCursor: (rows.results || []).length > limit ? items.at(-1).id : null };
@@ -147,7 +157,7 @@ export async function handleAgentRequest(request, db, identity) {
     }
     if (path === "/v1/agents" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after", "status", "protocol", "createdSince", "createdUntil"]);
+      const allowed = new Set(["limit", "after", "status", "protocol", "createdSince", "createdUntil", "updatedSince", "updatedUntil"]);
       const keys = [...url.searchParams.keys()];
       if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
           [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_agent_parameter" }, 400);
@@ -164,6 +174,7 @@ export async function handleAgentRequest(request, db, identity) {
       const result = await listAgents(db, tenantId, {
         limit: Number(limitRaw), after: url.searchParams.get("after") || "", status: url.searchParams.get("status") || "", protocol: url.searchParams.get("protocol") || "",
         createdSince: parseInteger("createdSince"), createdUntil: parseInteger("createdUntil"),
+        updatedSince: parseInteger("updatedSince"), updatedUntil: parseInteger("updatedUntil"),
       });
       return json(result);
     }
