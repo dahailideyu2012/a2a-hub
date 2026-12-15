@@ -308,7 +308,7 @@ test("task creation-time filters are tenant-scoped and fenced into cursor and pa
  };}};}};
  const out=await listTasks(db,"tenant-1",{after:"task-cursor",createdSince:100,createdUntil:200,limit:5});
  assert.equal(out.items.length,1);assert.equal(calls.length,2);
- for(const call of calls){assert.match(call.sql,/tenant_id=\\?/);assert.match(call.sql,/created_at>=\\?/);assert.match(call.sql,/created_at<\\?/);}
+ for(const call of calls){assert.ok(call.sql.includes("tenant_id=?"));assert.ok(call.sql.includes("created_at>=?"));assert.ok(call.sql.includes("created_at<?"));}
  assert.deepEqual(calls[0].args,["tenant-1","task-cursor",100,200]);
  assert.deepEqual(calls[1].args,["tenant-1","task-cursor",100,200,6]);
 });
@@ -319,7 +319,7 @@ test("task creation-time HTTP filters accept valid bounds and reject malformed i
  const ok=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?createdSince=100&createdUntil=200"),db,identity);
  assert.equal(ok.status,200);
  const query=db.calls.find(call=>call.sql?.includes("FROM a2a_tasks"));
- assert.ok(query);assert.match(query.sql,/created_at>=\\?/);assert.match(query.sql,/created_at<\\?/);
+ assert.ok(query);assert.ok(query.sql.includes("created_at>=?"));assert.ok(query.sql.includes("created_at<?"));
  for(const queryString of ["createdSince=nope","createdUntil=-1","createdSince=200&createdUntil=100","createdSince=1&createdSince=2","createdSince="]){
   const invalid=dbMock();
   const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?"+queryString),invalid,identity);
