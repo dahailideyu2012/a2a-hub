@@ -99,7 +99,7 @@ export async function getTask(db, tenantId, id) {
   return row ? decodeTask(row) : null;
 }
 
-export async function listTasks(db, tenantId, { contextId, targetAgentId, status, limit = 50, after = "", updatedSince, updatedUntil } = {}) {
+export async function listTasks(db, tenantId, { contextId, targetAgentId, status, limit = 50, after = "", updatedSince, updatedUntil, completedSince, completedUntil } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
   if (updatedSince !== undefined && (!Number.isSafeInteger(updatedSince) || updatedSince < 0)) throw new TypeError("updatedSince must be a non-negative safe integer");
@@ -107,6 +107,13 @@ export async function listTasks(db, tenantId, { contextId, targetAgentId, status
   if (updatedSince !== undefined && updatedUntil !== undefined &&
       (updatedUntil <= updatedSince || updatedUntil - updatedSince > 366 * 86400)) {
     throw new RangeError("updated task range must be positive and no longer than 366 days");
+  }
+  for (const [name, value] of [["completedSince", completedSince], ["completedUntil", completedUntil]]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative safe integer");
+  }
+  if (completedSince !== undefined && completedUntil !== undefined &&
+      (completedUntil <= completedSince || completedUntil - completedSince > 366 * 86400)) {
+    throw new RangeError("completed task range must be positive and no longer than 366 days");
   }
   const tenant = required(tenantId, "tenantId");
   const context = contextId === undefined ? undefined : required(contextId, "contextId");
@@ -121,6 +128,8 @@ export async function listTasks(db, tenantId, { contextId, targetAgentId, status
     if (status) { cursorClauses.push("status=?"); cursorArgs.push(status); }
     if (updatedSince !== undefined) { cursorClauses.push("updated_at>=?"); cursorArgs.push(updatedSince); }
     if (updatedUntil !== undefined) { cursorClauses.push("updated_at<?"); cursorArgs.push(updatedUntil); }
+    if (completedSince !== undefined) { cursorClauses.push("completed_at>=?"); cursorArgs.push(completedSince); }
+    if (completedUntil !== undefined) { cursorClauses.push("completed_at<?"); cursorArgs.push(completedUntil); }
     cursor = await db.prepare(SELECT_TASK + " WHERE " + cursorClauses.join(" AND ") + " LIMIT 1").bind(...cursorArgs).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current task filters");
   }
@@ -131,6 +140,8 @@ export async function listTasks(db, tenantId, { contextId, targetAgentId, status
   if (status) { clauses.push("status=?"); args.push(status); }
   if (updatedSince !== undefined) { clauses.push("updated_at>=?"); args.push(updatedSince); }
   if (updatedUntil !== undefined) { clauses.push("updated_at<?"); args.push(updatedUntil); }
+  if (completedSince !== undefined) { clauses.push("completed_at>=?"); args.push(completedSince); }
+  if (completedUntil !== undefined) { clauses.push("completed_at<?"); args.push(completedUntil); }
   args.push(limit + 1);
   const result = await db.prepare(SELECT_TASK + " WHERE " + clauses.join(" AND ") + " ORDER BY id LIMIT ?").bind(...args).all();
   const rows = result.results || [];
@@ -161,7 +172,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     if (path === "/v1/a2a/tasks" && request.method === "GET") {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["contextId", "targetAgentId", "status", "limit", "after", "updatedSince", "updatedUntil"]);
+      const allowed = new Set(["contextId", "targetAgentId", "status", "limit", "after", "updatedSince", "updatedUntil", "completedSince", "completedUntil"]);
       const entries = [...url.searchParams.entries()];
       if (entries.some(([key, value]) => !allowed.has(key) || value === "") ||
           [...allowed].some((key) => url.searchParams.getAll(key).length > 1)) {
@@ -184,6 +195,8 @@ export async function handleA2ATaskRequest(request, db, identity) {
           after: url.searchParams.get("after") ?? "",
           updatedSince: parseInteger("updatedSince"),
           updatedUntil: parseInteger("updatedUntil"),
+          completedSince: parseInteger("completedSince"),
+          completedUntil: parseInteger("completedUntil"),
         }));
       } catch (error) {
         if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_query", detail: error.message }, 400);
