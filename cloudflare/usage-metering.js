@@ -108,20 +108,25 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (after && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after)) throw new TypeError("after cursor is invalid");
   if (eventType && !EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
-  if (agentId) validId(agentId, "agentId");
-  if (apiKeyId) validId(apiKeyId, "apiKeyId");
-  const filters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "(?='' OR event_type=?)"];
-  const filterArgs = [tenantId, since, until, eventType, eventType];
-  if (agentId) { filters.push("agent_id=?"); filterArgs.push(agentId); }
-  if (apiKeyId) { filters.push("api_key_id=?"); filterArgs.push(apiKeyId); }
+  const validFilterId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
+  if (agentId && !validFilterId(agentId)) throw new TypeError("agentId is invalid");
+  if (apiKeyId && !validFilterId(apiKeyId)) throw new TypeError("apiKeyId is invalid");
+  const cursorFilters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "(?='' OR event_type=?)"];
+  const cursorArgs = [tenantId, since, until, eventType, eventType];
+  if (agentId) { cursorFilters.push("agent_id=?"); cursorArgs.push(agentId); }
+  if (apiKeyId) { cursorFilters.push("api_key_id=?"); cursorArgs.push(apiKeyId); }
   if (after) {
-    const cursor = await db.prepare("SELECT id FROM usage_events WHERE " + filters.join(" AND ") + " AND id=? LIMIT 1")
-      .bind(...filterArgs, after).first();
+    const cursor = await db.prepare("SELECT id FROM usage_events WHERE " + cursorFilters.join(" AND ") + " AND id=? LIMIT 1")
+      .bind(...cursorArgs, after).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current usage event filters");
   }
+  const pageFilters = [...cursorFilters, "id>?"];
+  const pageArgs = [tenantId, since, until, after, eventType, eventType];
+  if (agentId) pageArgs.push(agentId);
+  if (apiKeyId) pageArgs.push(apiKeyId);
   const rows = await db.prepare(
-    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE " + filters.join(" AND ") + " AND id>? ORDER BY id LIMIT ?"
-  ).bind(...filterArgs, after, limit + 1).all();
+    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE " + pageFilters.join(" AND ") + " ORDER BY id LIMIT ?"
+  ).bind(...pageArgs, limit + 1).all();
   const found = rows.results || [];
   const items = found.slice(0, limit).map((row) => ({
     id: row.id,
