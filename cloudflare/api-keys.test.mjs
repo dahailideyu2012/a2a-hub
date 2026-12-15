@@ -342,3 +342,28 @@ test("API-key scope filter validates before DB and is exposed through HTTP", asy
   assert.equal(response.status,400,query);assert.equal(invalid.calls.length,0,query);
  }
 });
+
+
+test("API-key label filter is tenant-scoped and fenced into cursor and page queries", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"key-cursor",created_at:200};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"key-next",label:"worker-prod",key_prefix:"a2a_live_123",scopes_json:"[]",status:"active",created_at:150}]};},
+ };}};}};
+ const out=await listApiKeys(db,"tenant-1",{after:"key-cursor",label:"worker-prod"});
+ assert.equal(out.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/tenant_id=\?/);assert.match(call.sql,/label=\?/);}
+ assert.deepEqual(calls[0].args,["tenant-1","key-cursor","worker-prod"]);
+ assert.deepEqual(calls[1].args.slice(0,3),["tenant-1","worker-prod","key-cursor"]);
+});
+
+test("API-key label filter accepts exact label and rejects malformed values before DB", async () => {
+ const identity={tenantId:"tenant-1",scopes:["keys:read"]};const db={calls:[],prepare(sql){return {bind(...args){return {async all(){db.calls.push({sql,args});return {results:[]};}};}};}};
+ const ok=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?label=worker-prod"),db,identity);
+ assert.equal(ok.status,200);assert.ok(db.calls[0].sql.includes("label=?"));
+ for(const query of ["label=","label=worker&label=other","unknown=1"]){
+  const invalid={calls:[],prepare(sql){return {bind(...args){return {async all(){invalid.calls.push({sql,args});return {results:[]};}};}};}};
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),invalid,identity);
+  assert.equal(response.status,400,query);assert.equal(invalid.calls.length,0,query);
+ }
+});
