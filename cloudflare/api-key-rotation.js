@@ -68,7 +68,7 @@ export async function handleApiKeyRotationRequest(request, db, identity, keyId) 
     });
     return json({ key: result }, 201);
   } catch (error) {
-    if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+    if (error instanceof SyntaxError || error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.code === "api_key_not_rotatable") return json({ error: "api_key_not_found_or_expired" }, 404);
     return json({ error: "api_key_rotation_unavailable" }, 503);
   }
