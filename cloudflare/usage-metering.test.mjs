@@ -314,7 +314,7 @@ test("tenant usage event Agent and API-key filters are tenant-bound and cursor-f
   assert.ok(calls[1].sql.includes("api_key_id=?"));
   assert.ok(calls[1].sql.includes("id>?"));
   assert.deepEqual(calls[0].args, ["tenant-1", 100, 200, "task.completed", "task.completed", "agent-1", "key-1", "event-cursor"]);
-  assert.deepEqual(calls[1].args, ["tenant-1", 100, 200, "task.completed", "task.completed", "agent-1", "key-1", "event-cursor", 6]);
+  assert.deepEqual(calls[1].args, ["tenant-1", 100, 200, "event-cursor", "task.completed", "task.completed", "agent-1", "key-1", 6]);
 });
 
 test("tenant usage event Agent and API-key filters validate before DB and are exposed over HTTP", async () => {
