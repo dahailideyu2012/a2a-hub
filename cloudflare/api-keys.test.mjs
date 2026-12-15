@@ -315,3 +315,30 @@ test("API key last-used filters are accepted by HTTP and reject malformed ranges
   assert.equal(invalidDb.calls.length,0,query);
  }
 });
+
+
+test("API-key exact scope filter is tenant-scoped and fenced into cursor and page queries", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"key-cursor",created_at:200};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"key-next",label:"worker",key_prefix:"a2a_live_123",scopes_json:"[]",status:"active",created_at:150}]};},
+ };}};}};
+ const out=await listApiKeys(db,"tenant-1",{after:"key-cursor",scope:"tasks:read"});
+ assert.equal(out.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/tenant_id=\?/);assert.match(call.sql,/json_each\(api_keys\.scopes_json\)/);assert.ok(call.args.includes("tasks:read"));}
+ assert.deepEqual(calls[0].args,["tenant-1","key-cursor","tasks:read"]);
+ assert.deepEqual(calls[1].args.slice(0,2),["tenant-1","tasks:read"]);
+});
+
+test("API-key scope filter validates before DB and is exposed through HTTP", async () => {
+ const identity={tenantId:"tenant-1",scopes:["keys:read"]};
+ const calls=[];
+ const db={calls,prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:[]};}};}};}};
+ const ok=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?scope=tasks:read"),db,identity);
+ assert.equal(ok.status,200);assert.match(calls[0].sql,/json_each/);assert.ok(calls[0].args.includes("tasks:read"));
+ for(const query of ["scope=","scope=BAD","scope=tasks:read&scope=keys:read","unknown=1"]){
+  const invalid={calls:[],prepare(sql){return {bind(...args){return {async all(){invalid.calls.push({sql,args});return {results:[]};}};}};}};
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),invalid,identity);
+  assert.equal(response.status,400,query);assert.equal(invalid.calls.length,0,query);
+ }
+});
