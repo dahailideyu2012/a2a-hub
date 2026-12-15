@@ -55,6 +55,7 @@ export async function handleApiKeyRotationRequest(request, db, identity, keyId) 
   try {
     let body = {};
     const rawBody = await request.text();
+    if (rawBody.length > 4096) return json({ error: "request_too_large" }, 413);
     if (rawBody) {
       body = JSON.parse(rawBody);
       if (!body || typeof body !== "object" || Array.isArray(body) ||
@@ -64,7 +65,7 @@ export async function handleApiKeyRotationRequest(request, db, identity, keyId) 
     }
     const result = await rotateApiKey(db, {
       tenantId: identity.tenantId, keyId, actorKeyId: identity.keyId ?? null,
-      graceSeconds: body.graceSeconds ?? 0,
+      graceSeconds: body.graceSeconds === undefined ? 0 : body.graceSeconds,
     });
     return json({ key: result }, 201);
   } catch (error) {
