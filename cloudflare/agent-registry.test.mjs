@@ -237,3 +237,32 @@ test("Agent inventory update-time filters reject invalid windows and HTTP parame
     assert.equal(invalidDb.calls.length, 0);
   }
 });
+
+test("Agent capability discovery filters protocol and fences cursor lookup", async () => {
+  const db = mockDb({ row: dbRow, rows: [dbRow] });
+  const result = await discoverAgents(db, "tenant-1", "code-review", { protocol: "a2a", after: "agent-0", limit: 5 });
+  assert.equal(result.items.length, 1);
+  assert.match(db.calls[0].sql, /SELECT id FROM agents WHERE tenant_id=\? AND status='active'/);
+  assert.match(db.calls[0].sql, /\(\?='' OR protocol=\?\) AND id=\?/);
+  assert.match(db.calls[1].sql, /\(\?='' OR protocol=\?\) AND id>\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "a2a", "a2a", "agent-0"]);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "code-review", "code-review", "a2a", "a2a", "agent-0", 6]);
+});
+
+test("Agent discovery HTTP enforces strict query validation before DB", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  for (const query of [
+    "?capability=code-review&protocol=",
+    "?capability=code-review&protocol=a2a&protocol=mcp",
+    "?capability=code-review&unknown=1",
+    "?capability=code-review&limit=1x",
+  ]) {
+    const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover" + query), db, identity);
+    assert.equal(response.status, 400, query);
+  }
+  assert.equal(db.calls.length, 0);
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&protocol=a2a&limit=10"), db, identity);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "a2a", "a2a", "", 11]);
+});
