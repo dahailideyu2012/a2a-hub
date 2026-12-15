@@ -548,7 +548,7 @@ test("subscription update-time filters are tenant-scoped and fenced into cursor 
  };}};}};
  const out=await listBillingSubscriptions(db,"tenant-1",{after:"sub-cursor",updatedSince:100,updatedUntil:200});
  assert.equal(out.items.length,1);assert.equal(calls.length,2);
- for(const call of calls){assert.match(call.sql,/s\\.tenant_id=\\?/);assert.match(call.sql,/s\\.updated_at>=\\?/);assert.match(call.sql,/s\\.updated_at<\\?/);}
+ for(const call of calls){assert.ok(call.sql.includes("s.tenant_id=?"));assert.ok(call.sql.includes("s.updated_at>=?"));assert.ok(call.sql.includes("s.updated_at<?"));}
  assert.deepEqual(calls[0].args.slice(-5),[100,100,200,200,"sub-cursor"]);
  assert.deepEqual(calls[1].args.slice(-8),[100,100,200,200,90,90,"sub-cursor",51]);
 });
