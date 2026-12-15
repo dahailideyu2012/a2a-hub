@@ -301,7 +301,7 @@ test("Agent usage event type rejects cursors outside the selected event type",as
 test("tenant usage event Agent and API-key filters are tenant-bound and cursor-fenced", async () => {
   const calls = [];
   const db = { prepare(sql) { return { bind(...args) { return {
-    async first() { calls.push({ kind: "first", sql, args }); return { id: "event-cursor" }; },
+    async first() { calls.push({ kind: "first", sql, args }); return { id: "event-cursor", occurred_at: 150 }; },
     async all() { calls.push({ kind: "all", sql, args }); return { results: [{ id: "event-next", event_type: "task.completed", units: 3, agent_id: "agent-1", api_key_id: "key-1", occurred_at: 150 }] }; },
   }; } }; } };
   const out = await listUsageEvents(db, "tenant-1", { since: 100, until: 200, after: "event-cursor", eventType: "task.completed", agentId: "agent-1", apiKeyId: "key-1", limit: 5 }, 100);
@@ -315,7 +315,7 @@ test("tenant usage event Agent and API-key filters are tenant-bound and cursor-f
   assert.ok(calls[1].sql.includes("api_key_id=?"));
   assert.ok(calls[1].sql.includes("id>?"));
   assert.deepEqual(calls[0].args, ["tenant-1", 100, 200, "task.completed", "task.completed", "agent-1", "key-1", "event-cursor"]);
-  assert.deepEqual(calls[1].args, ["tenant-1", 100, 200, "event-cursor", "task.completed", "task.completed", "agent-1", "key-1", 6]);
+  assert.deepEqual(calls[1].args, ["tenant-1", 100, 200, "task.completed", "task.completed", "agent-1", "key-1", 150, 150, "event-cursor", 6]);
 });
 
 test("tenant usage event Agent and API-key filters validate before DB and are exposed over HTTP", async () => {
