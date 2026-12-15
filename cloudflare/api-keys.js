@@ -100,6 +100,7 @@ export async function listApiKeys(db, tenantId, options = {}) {
   const limit = options.limit ?? 50;
   const after = options.after ?? "";
   const status = options.status ?? "";
+  const scope = options.scope ?? "";
   const createdSince = options.createdSince;
   const createdUntil = options.createdUntil;
   const expiresSince = options.expiresSince;
@@ -108,6 +109,7 @@ export async function listApiKeys(db, tenantId, options = {}) {
   const lastUsedUntil = options.lastUsedUntil;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (status && !["active", "revoked"].includes(status)) throw new TypeError("status is invalid");
+  if (scope && (typeof scope !== "string" || !/^[a-z][a-z0-9:*._-]{0,63}$/.test(scope))) throw new TypeError("scope is invalid");
   for (const [name, value] of [["createdSince", createdSince], ["createdUntil", createdUntil]]) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative safe integer");
   }
@@ -133,6 +135,7 @@ export async function listApiKeys(db, tenantId, options = {}) {
   const filters = [];
   const filterArgs = [];
   if (status) { filters.push("status=?"); filterArgs.push(status); }
+  if (scope) { filters.push("EXISTS (SELECT 1 FROM json_each(api_keys.scopes_json) WHERE json_each.value=?)"); filterArgs.push(scope); }
   if (createdSince !== undefined) { filters.push("created_at>=?"); filterArgs.push(createdSince); }
   if (createdUntil !== undefined) { filters.push("created_at<?"); filterArgs.push(createdUntil); }
   if (expiresSince !== undefined) { filters.push("expires_at>=?"); filterArgs.push(expiresSince); }
@@ -194,7 +197,7 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after", "status", "createdSince", "createdUntil", "expiresSince", "expiresUntil", "lastUsedSince", "lastUsedUntil"]);
+      const allowed = new Set(["limit", "after", "status", "createdSince", "createdUntil", "expiresSince", "expiresUntil", "lastUsedSince", "lastUsedUntil", "scope"]);
       if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) throw new TypeError("unknown API key query parameter");
       for (const key of allowed) {
         const values = url.searchParams.getAll(key);
@@ -214,6 +217,7 @@ export async function handleApiKeyRequest(request, db, identity) {
       return apiKeyJson(await listApiKeys(db, identity.tenantId, {
         limit, after: url.searchParams.get("after") ?? "",
         status: url.searchParams.get("status") ?? "",
+        scope: url.searchParams.get("scope") ?? "",
         createdSince: parseInteger("createdSince", undefined),
         createdUntil: parseInteger("createdUntil", undefined),
         expiresSince: parseInteger("expiresSince", undefined),
