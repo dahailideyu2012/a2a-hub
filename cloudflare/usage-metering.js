@@ -120,10 +120,10 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
       .bind(...cursorArgs, after).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current usage event filters");
   }
-  const pageFilters = [...cursorFilters, "id>?"];
+  const pageFilters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "id>?", "(?='' OR event_type=?)"];
   const pageArgs = [tenantId, since, until, after, eventType, eventType];
-  if (agentId) pageArgs.push(agentId);
-  if (apiKeyId) pageArgs.push(apiKeyId);
+  if (agentId) { pageFilters.push("agent_id=?"); pageArgs.push(agentId); }
+  if (apiKeyId) { pageFilters.push("api_key_id=?"); pageArgs.push(apiKeyId); }
   const rows = await db.prepare(
     "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE " + pageFilters.join(" AND ") + " ORDER BY id LIMIT ?"
   ).bind(...pageArgs, limit + 1).all();
