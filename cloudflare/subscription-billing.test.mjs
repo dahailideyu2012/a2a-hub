@@ -505,7 +505,7 @@ test("subscription period-end filters are tenant-scoped and fenced into cursor a
  const out=await listBillingSubscriptions(db,"tenant-1",{after:"sub-cursor",periodEndsSince:100,periodEndsUntil:200});
  assert.equal(out.items.length,1);assert.equal(calls.length,2);
  for(const call of calls){assert.match(call.sql,/s\.tenant_id=\?/);assert.match(call.sql,/s\.current_period_end>=\?/);assert.match(call.sql,/s\.current_period_end<\?/);}
- assert.deepEqual(calls[0].args,["tenant-1","","","","","","",null,null,null,null,null,null,100,100,200,200,null,null,null,null,null,null,null,"sub-cursor"]);
+ assert.deepEqual(calls[0].args,["tenant-1","","","","","","",null,null,null,null,null,null,100,100,200,200,null,null,null,null,null,null,null,null,"sub-cursor"]);
  assert.deepEqual(calls[1].args,["tenant-1","","","","","","",null,null,null,null,null,null,100,100,200,200,null,null,null,null,null,null,null,null,90,90,"sub-cursor",51]);
 });
 
