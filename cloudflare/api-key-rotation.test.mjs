@@ -75,3 +75,14 @@ test("rotation HTTP accepts an explicit grace period and rejects unknown body fi
  assert.equal(invalid.status,400);
  assert.equal(invalidDb.calls.length,0);
 });
+
+test("rotation HTTP rejects malformed JSON, null grace and oversized bodies before DB writes", async () => {
+ for (const body of ["{", JSON.stringify({graceSeconds:null}), "x".repeat(4097)]) {
+  const db=dbMock();
+  const response=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{
+   method:"POST",headers:{"content-type":"application/json"},body,
+  }),db,{tenantId:"tenant-1",scopes:["keys:write"]},"key-1");
+  assert.ok([400,413].includes(response.status));
+  assert.equal(db.calls.length,0);
+ }
+});
