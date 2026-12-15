@@ -172,6 +172,7 @@ test("API key revocation is tenant-scoped and atomically audited", async () => {
  assert.match(db.calls[1].sql,/api_key.revoked/);
  assert.match(db.calls[1].sql,/status='revoked' AND changes\(\)=1/);
  assert.deepEqual(db.calls[1].args.slice(1,3),["actor-1","k1"]);
+ assert.deepEqual(JSON.parse(db.calls[1].args[3]),{reasonCode:"unspecified"});
 });
 
 test("API key revocation does not append an audit event when no active key was changed", async () => {
@@ -198,4 +199,29 @@ test("API key listing and revocation enforce their scopes before database access
  const revoke=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1",{method:"DELETE"}),db,{tenantId:"tenant-1",scopes:["keys:read"]});
  assert.equal(revoke.status,403);
  assert.equal(db.calls.length,0);
+});
+
+test("API key revocation records a bounded reason code in the audit event", async () => {
+ const db=fakeDb();
+ assert.equal(await revokeApiKey(db,"tenant-1","k1","actor-1",123,"compromised"),true);
+ assert.deepEqual(JSON.parse(db.calls[1].args[3]),{reasonCode:"compromised"});
+ await assert.rejects(()=>revokeApiKey(fakeDb(),"tenant-1","k1","actor-1",123,"free text"),/reasonCode/);
+});
+
+test("API key DELETE accepts only an allowlisted reason code and validates before DB", async () => {
+ const db=fakeDb();
+ const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1",{
+  method:"DELETE",headers:{"content-type":"application/json"},body:JSON.stringify({reasonCode:"owner_request"}),
+ }),db,{tenantId:"tenant-1",keyId:"actor-1",scopes:["keys:write"]});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).reasonCode,"owner_request");
+ assert.deepEqual(JSON.parse(db.calls[1].args[3]),{reasonCode:"owner_request"});
+ for (const body of [JSON.stringify({reasonCode:"arbitrary"}),JSON.stringify({unknown:"x"}),"{"]) {
+  const invalidDb=fakeDb();
+  const invalid=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/k1",{
+   method:"DELETE",headers:{"content-type":"application/json"},body,
+  }),invalidDb,{tenantId:"tenant-1",scopes:["keys:write"]});
+  assert.equal(invalid.status,400);
+  assert.equal(invalidDb.calls.length,0);
+ }
 });
