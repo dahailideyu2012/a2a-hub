@@ -50,6 +50,7 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   const resourceType = options.resourceType ?? "";
   const outcome = options.outcome ?? "";
   const actorKeyId = options.actorKeyId ?? "";
+  const resourceId = options.resourceId ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) throw new RangeError("time range is invalid or exceeds 366 days");
   if (after && !ID.test(after)) throw new TypeError("cursor is invalid");
@@ -57,17 +58,19 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   if (resourceType && !RESOURCE.test(resourceType)) throw new TypeError("resourceType is invalid");
   if (outcome && !OUTCOMES.has(outcome)) throw new TypeError("outcome is invalid");
   if (actorKeyId && !ID.test(actorKeyId)) throw new TypeError("actorKeyId is invalid");
-  const filters = "tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?)";
+  if (resourceId && !ID.test(resourceId)) throw new TypeError("resourceId is invalid");
+  const filters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "(?='' OR action=?)", "(?='' OR resource_type=?)", "(?='' OR outcome=?)", "(?='' OR actor_key_id=?)"];
   const filterArgs = [tenantId, since, until, action, action, resourceType, resourceType, outcome, outcome, actorKeyId, actorKeyId];
+  if (resourceId) { filters.push("resource_id=?"); filterArgs.push(resourceId); }
   let cursor = null;
   if (after) {
     cursor = await db.prepare(
-      "SELECT id FROM audit_events WHERE " + filters + " AND id=? LIMIT 1"
+      "SELECT id FROM audit_events WHERE " + filters.join(" AND ") + " AND id=? LIMIT 1"
     ).bind(...filterArgs, after).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current audit filters");
   }
   const result = await db.prepare(
-    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE " + filters + " AND id>? ORDER BY id ASC LIMIT ?"
+    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE " + filters.join(" AND ") + " AND id>? ORDER BY id ASC LIMIT ?"
   ).bind(...filterArgs, cursor?.id ?? after, limit + 1).all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => {
@@ -95,15 +98,20 @@ export async function exportAuditEventsCsv(db, tenantId, options = {}) {
   const resourceType = options.resourceType ?? "";
   const outcome = options.outcome ?? "";
   const actorKeyId = options.actorKeyId ?? "";
+  const resourceId = options.resourceId ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 5000) throw new RangeError("limit must be 1-5000");
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) throw new RangeError("time range is invalid or exceeds 366 days");
   if (action && !ACTION.test(action)) throw new TypeError("action is invalid");
   if (resourceType && !RESOURCE.test(resourceType)) throw new TypeError("resourceType is invalid");
   if (outcome && !OUTCOMES.has(outcome)) throw new TypeError("outcome is invalid");
   if (actorKeyId && !ID.test(actorKeyId)) throw new TypeError("actorKeyId is invalid");
+  if (resourceId && !ID.test(resourceId)) throw new TypeError("resourceId is invalid");
+  const filters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "(?='' OR action=?)", "(?='' OR resource_type=?)", "(?='' OR outcome=?)", "(?='' OR actor_key_id=?)"];
+  const filterArgs = [tenantId, since, until, action, action, resourceType, resourceType, outcome, outcome, actorKeyId, actorKeyId];
+  if (resourceId) { filters.push("resource_id=?"); filterArgs.push(resourceId); }
   const result = await db.prepare(
-    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR action=?) AND (?='' OR resource_type=?) AND (?='' OR outcome=?) AND (?='' OR actor_key_id=?) ORDER BY id ASC LIMIT ?"
-  ).bind(tenantId, since, until, action, action, resourceType, resourceType, outcome, outcome, actorKeyId, actorKeyId, limit).all();
+    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,occurred_at FROM audit_events WHERE " + filters.join(" AND ") + " ORDER BY id ASC LIMIT ?"
+  ).bind(...filterArgs, limit).all();
   const columns = ["id", "actor_key_id", "action", "resource_type", "resource_id", "outcome", "occurred_at"];
   const rows = [columns.join(","), ...(result.results || []).map((row) =>
     [row.id, row.actor_key_id, row.action, row.resource_type, row.resource_id, row.outcome, row.occurred_at].map(auditCsvCell).join(",")
@@ -127,8 +135,8 @@ export async function handleAuditRequest(request, db, identity) {
   if (request.method !== "GET" || (path !== "/v1/audit/events" && !exporting)) return json({ error: "not_found" }, 404);
   if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "audit:read")) return json({ error: "insufficient_scope" }, 403);
   const allowed = new Set(exporting
-    ? ["since", "until", "limit", "action", "resourceType", "outcome", "actorKeyId"]
-    : ["since", "until", "limit", "after", "action", "resourceType", "outcome", "actorKeyId"]);
+    ? ["since", "until", "limit", "action", "resourceType", "outcome", "actorKeyId", "resourceId"]
+    : ["since", "until", "limit", "after", "action", "resourceType", "outcome", "actorKeyId", "resourceId"]);
   const keys = [...url.searchParams.keys()];
   if (keys.some((key) => !allowed.has(key)) || [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
       [...url.searchParams.entries()].some(([, value]) => value === "")) return json({ error: "invalid_audit_parameter" }, 400);
@@ -143,6 +151,7 @@ export async function handleAuditRequest(request, db, identity) {
       since: integer("since"), until: integer("until"), limit: integer("limit"),
       action: url.searchParams.get("action") || "", resourceType: url.searchParams.get("resourceType") || "",
       outcome: url.searchParams.get("outcome") || "", actorKeyId: url.searchParams.get("actorKeyId") || "",
+      resourceId: url.searchParams.get("resourceId") || "",
     };
     if (exporting) return await exportAuditEventsCsv(db, identity.tenantId, options);
     return json(await listAuditEvents(db, identity.tenantId, {

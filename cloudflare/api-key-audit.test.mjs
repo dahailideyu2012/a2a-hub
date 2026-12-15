@@ -140,3 +140,39 @@ test("audit event cursor outside the current filters is rejected before page que
   assert.equal(calls.length, 1);
   assert.match(calls[0].sql, /action=\?/);
 });
+
+
+test("audit history resourceId filter is tenant-scoped and cursor-fenced", async () => {
+  const calls = [];
+  const store = { prepare(sql) { return { bind(...args) { return {
+    async first() { calls.push({ sql, args }); return { id: "audit-cursor" }; },
+    async all() { calls.push({ sql, args }); return { results: [{ id: "audit-next", actor_key_id: "key-1", action: "api_key.revoked", resource_type: "api_key", resource_id: "key-2", outcome: "success", metadata_json: "{}", occurred_at: 200 }] }; },
+  }; } }; } };
+  const result = await listAuditEvents(store, "tenant-1", { since: 100, until: 300, after: "audit-cursor", resourceId: "key-2" });
+  assert.equal(result.items[0].resourceId, "key-2");
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].sql.includes("resource_id=?"));
+  assert.ok(calls[1].sql.includes("resource_id=?"));
+  assert.deepEqual(calls[0].args, ["tenant-1", 100, 300, "", "", "", "", "", "", "", "", "key-2", "audit-cursor"]);
+  assert.deepEqual(calls[1].args, ["tenant-1", 100, 300, "", "", "", "", "", "", "", "", "key-2", "audit-cursor", 51]);
+});
+
+test("audit resourceId filter validates list and CSV HTTP requests before DB", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["audit:read"] };
+  const validDb = db([{ id: "evt-1", actor_key_id: "key-1", action: "api_key.revoked", resource_type: "api_key", resource_id: "key-2", outcome: "success", metadata_json: "{}", occurred_at: 123 }]);
+  const valid = await handleAuditRequest(new Request("https://hub/v1/audit/events?since=1&until=200&resourceId=key-2"), validDb, identity);
+  assert.equal(valid.status, 200);
+  assert.ok(validDb.calls[0].sql.includes("resource_id=?"));
+  for (const path of ["/v1/audit/events", "/v1/audit/events/export.csv"]) {
+    for (const query of ["?resourceId=", "?resourceId=bad%20id", "?resourceId=a&resourceId=b", "?unknown=1"]) {
+      const store = db();
+      const response = await handleAuditRequest(new Request("https://hub" + path + query), store, identity);
+      assert.equal(response.status, 400, path + query);
+      assert.equal(store.calls.length, 0);
+    }
+  }
+  const exportDb = db([{ id: "evt-1", actor_key_id: "key-1", action: "api_key.revoked", resource_type: "api_key", resource_id: "key-2", outcome: "success", metadata_json: "{}", occurred_at: 123 }]);
+  const exported = await handleAuditRequest(new Request("https://hub/v1/audit/events/export.csv?since=1&until=200&resourceId=key-2"), exportDb, identity);
+  assert.equal(exported.status, 200);
+  assert.ok(exportDb.calls[0].sql.includes("resource_id=?"));
+});
