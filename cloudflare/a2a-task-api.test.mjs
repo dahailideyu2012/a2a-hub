@@ -249,3 +249,26 @@ test("task detail conditional polling supports weak and list validators without 
  assert.equal(denied.status,403);
  assert.equal(deniedDb.calls.length,0);
 });
+
+
+test("task completion-time filters are tenant-scoped and fenced into cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {...row,id:"task-cursor",completed_at:150};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{...row,completed_at:160}]};},
+ };}};}};
+ const result=await listTasks(db,"tenant-1",{completedSince:100,completedUntil:200,after:"task-cursor",limit:5});
+ assert.equal(result.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.match(call.sql,/tenant_id=\?/);assert.match(call.sql,/completed_at>=\?/);assert.match(call.sql,/completed_at<\?/);}
+ assert.deepEqual(calls[0].args,["tenant-1","task-cursor",100,200]);
+ assert.deepEqual(calls[1].args,["tenant-1","task-cursor",100,200,6]);
+});
+
+test("task completion-time filters reject invalid windows and malformed HTTP parameters before DB", async () => {
+ await assert.rejects(()=>listTasks(dbMock(),"tenant-1",{completedSince:200,completedUntil:100}),/positive/);
+ await assert.rejects(()=>listTasks(dbMock(),"tenant-1",{completedSince:0,completedUntil:366*86400+1}),/366 days/);
+ for(const query of ["completedSince=nope","completedUntil=-1","completedSince=1&completedSince=2","completedSince=200&completedUntil=100"]){
+  const db=dbMock();const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?"+query),db,{tenantId:"tenant-1",scopes:["tasks:read"]});
+  assert.equal(response.status,400,query);assert.equal(db.calls.length,0,query);
+ }
+});
