@@ -528,8 +528,7 @@ test("subscription cancellation-time filters are tenant-scoped and fenced into c
  assert.equal(out.items.length,1);assert.equal(calls.length,2);
  for(const call of calls){assert.match(call.sql,/s\.tenant_id=\?/);assert.match(call.sql,/s\.canceled_at>=\?/);assert.match(call.sql,/s\.canceled_at<\?/);}
  assert.deepEqual(calls[0].args.slice(-5),[100,100,200,200,"sub-cursor"]);
- assert.deepEqual(calls[1].args.slice(-6),[100,100,200,200,90,90].slice(0,6)); // page cursor/order checked by SQL and next assertion
- assert.ok(calls[1].args.includes(51));
+ assert.deepEqual(calls[1].args.slice(-4),[90,90,"sub-cursor",51]);
 });
 
 test("subscription cancellation-time HTTP filters reject invalid ranges before DB", async () => {
