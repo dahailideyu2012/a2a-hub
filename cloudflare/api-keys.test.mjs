@@ -354,7 +354,8 @@ test("API-key label filter is tenant-scoped and fenced into cursor and page quer
  assert.equal(out.items.length,1);assert.equal(calls.length,2);
  for(const call of calls){assert.match(call.sql,/tenant_id=\?/);assert.match(call.sql,/label=\?/);}
  assert.deepEqual(calls[0].args,["tenant-1","key-cursor","worker-prod"]);
- assert.deepEqual(calls[1].args.slice(0,3),["tenant-1","worker-prod","key-cursor"]);
+ assert.deepEqual(calls[1].args.slice(0,2),["tenant-1","worker-prod"]);
+ assert.deepEqual(calls[1].args.slice(2,5),[200,200,"key-cursor"]);
 });
 
 test("API-key label filter accepts exact label and rejects malformed values before DB", async () => {
