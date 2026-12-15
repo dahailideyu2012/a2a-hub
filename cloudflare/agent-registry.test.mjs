@@ -204,3 +204,36 @@ test("Agent inventory HTTP validates protocol filters before database access", a
   assert.equal(response.status, 200);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", "", "", "", "", "", 51]);
 });
+
+
+test("Agent inventory update-time filters are tenant-bound and cursor-fenced", async () => {
+  const db = mockDb({ row: { id: "agent-1" }, rows: [{ ...dbRow, id: "agent-2", updated_at: 150 }] });
+  const result = await listAgents(db, "tenant-1", { status: "active", updatedSince: 100, updatedUntil: 200, after: "agent-1", limit: 5 });
+  assert.equal(result.items[0].id, "agent-2");
+  assert.equal(db.calls.length, 2);
+  assert.ok(db.calls[0].sql.includes("updated_at>=?"));
+  assert.ok(db.calls[0].sql.includes("updated_at<?"));
+  assert.ok(db.calls[1].sql.includes("updated_at>=?"));
+  assert.ok(db.calls[1].sql.includes("updated_at<?"));
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "", "", "", "", "", "", 100, 200, "agent-1"]);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "active", "active", "", "", "", "", "", "", 100, 200, "agent-1", 6]);
+});
+
+test("Agent inventory update-time filters reject invalid windows and HTTP parameters before DB", async () => {
+  const db = mockDb();
+  for (const options of [{ updatedSince: -1 }, { updatedUntil: Number.MAX_SAFE_INTEGER + 1 }, { updatedSince: 200, updatedUntil: 100 }, { updatedSince: 1, updatedUntil: 1 + 367 * 86400 }]) {
+    await assert.rejects(() => listAgents(db, "tenant-1", options));
+  }
+  assert.equal(db.calls.length, 0);
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  const okDb = mockDb({ rows: [dbRow] });
+  const ok = await handleAgentRequest(new Request("https://hub/v1/agents?updatedSince=100&updatedUntil=200"), okDb, identity);
+  assert.equal(ok.status, 200);
+  assert.ok(okDb.calls[0].sql.includes("updated_at>=?"));
+  for (const query of ["?updatedSince=x", "?updatedUntil=-1", "?updatedSince=200&updatedUntil=100", "?updatedSince=1&updatedSince=2", "?updatedSince="]) {
+    const invalidDb = mockDb();
+    const response = await handleAgentRequest(new Request("https://hub/v1/agents" + query), invalidDb, identity);
+    assert.equal(response.status, 400, query);
+    assert.equal(invalidDb.calls.length, 0);
+  }
+});
