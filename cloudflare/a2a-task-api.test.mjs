@@ -298,3 +298,31 @@ test("task initiator filter is exposed by HTTP and rejects empty or duplicate va
   assert.equal(response.status,400,query);assert.equal(invalid.calls.length,0,query);
  }
 });
+
+
+test("task creation-time filters are tenant-scoped and fenced into cursor and page SQL", async () => {
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {...row,id:"task-cursor",created_at:150};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{...row,id:"task-next",created_at:160}]};},
+ };}};}};
+ const out=await listTasks(db,"tenant-1",{after:"task-cursor",createdSince:100,createdUntil:200,limit:5});
+ assert.equal(out.items.length,1);assert.equal(calls.length,2);
+ for(const call of calls){assert.ok(call.sql.includes("tenant_id=?"));assert.ok(call.sql.includes("created_at>=?"));assert.ok(call.sql.includes("created_at<?"));}
+ assert.deepEqual(calls[0].args,["tenant-1","task-cursor",100,200]);
+ assert.deepEqual(calls[1].args,["tenant-1","task-cursor",100,200,6]);
+});
+
+test("task creation-time HTTP filters accept valid bounds and reject malformed input before DB", async () => {
+ const identity={tenantId:"tenant-1",scopes:["tasks:read"]};
+ const db=dbMock();
+ const ok=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?createdSince=100&createdUntil=200"),db,identity);
+ assert.equal(ok.status,200);
+ const query=db.calls.find(call=>call.sql?.includes("FROM a2a_tasks"));
+ assert.ok(query);assert.ok(query.sql.includes("created_at>=?"));assert.ok(query.sql.includes("created_at<?"));
+ for(const queryString of ["createdSince=nope","createdUntil=-1","createdSince=200&createdUntil=100","createdSince=1&createdSince=2","createdSince="]){
+  const invalid=dbMock();
+  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks?"+queryString),invalid,identity);
+  assert.equal(response.status,400,queryString);assert.equal(invalid.calls.length,0,queryString);
+ }
+});
