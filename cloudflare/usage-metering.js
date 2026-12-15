@@ -111,21 +111,24 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   const validFilterId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
   if (agentId && !validFilterId(agentId)) throw new TypeError("agentId is invalid");
   if (apiKeyId && !validFilterId(apiKeyId)) throw new TypeError("apiKeyId is invalid");
-  const cursorFilters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "(?='' OR event_type=?)"];
-  const cursorArgs = [tenantId, since, until, eventType, eventType];
-  if (agentId) { cursorFilters.push("agent_id=?"); cursorArgs.push(agentId); }
-  if (apiKeyId) { cursorFilters.push("api_key_id=?"); cursorArgs.push(apiKeyId); }
+  const filters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "(?='' OR event_type=?)"];
+  const args = [tenantId, since, until, eventType, eventType];
+  if (agentId) { filters.push("agent_id=?"); args.push(agentId); }
+  if (apiKeyId) { filters.push("api_key_id=?"); args.push(apiKeyId); }
+  let cursor = null;
   if (after) {
-    const cursor = await db.prepare("SELECT id FROM usage_events WHERE " + cursorFilters.join(" AND ") + " AND id=? LIMIT 1")
-      .bind(...cursorArgs, after).first();
+    cursor = await db.prepare("SELECT id,occurred_at FROM usage_events WHERE " + filters.join(" AND ") + " AND id=? LIMIT 1")
+      .bind(...args, after).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current usage event filters");
   }
-  const pageFilters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?", "id>?", "(?='' OR event_type=?)"];
-  const pageArgs = [tenantId, since, until, after, eventType, eventType];
-  if (agentId) { pageFilters.push("agent_id=?"); pageArgs.push(agentId); }
-  if (apiKeyId) { pageFilters.push("api_key_id=?"); pageArgs.push(apiKeyId); }
+  const pageFilters = [...filters];
+  const pageArgs = [...args];
+  if (cursor) {
+    pageFilters.push("(occurred_at>? OR (occurred_at=? AND id>?))");
+    pageArgs.push(Number(cursor.occurred_at), Number(cursor.occurred_at), cursor.id);
+  }
   const rows = await db.prepare(
-    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE " + pageFilters.join(" AND ") + " ORDER BY id LIMIT ?"
+    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE " + pageFilters.join(" AND ") + " ORDER BY occurred_at ASC,id ASC LIMIT ?"
   ).bind(...pageArgs, limit + 1).all();
   const found = rows.results || [];
   const items = found.slice(0, limit).map((row) => ({
