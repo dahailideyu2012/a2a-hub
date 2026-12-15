@@ -321,13 +321,52 @@ export async function handleApiKeyUsageDailyRequest(request, db, identity, apiKe
   catch (error) { if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400); return json({ error: "usage_unavailable" }, 503); }
 }
 
+export async function getUsageForecast(db, tenantId, now = Math.floor(Date.now() / 1000)) {
+  validId(tenantId, "tenantId");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("now must be a non-negative safe integer");
+  const usage = await getUsageSummary(db, tenantId, now);
+  if (!usage) return null;
+  const start = usage.periodStart;
+  const date = new Date(start * 1000);
+  const nextStart = Math.floor(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) / 1000);
+  const periodSeconds = nextStart - start;
+  const elapsedSeconds = Math.max(1, Math.min(periodSeconds, now - start + 1));
+  const elapsedDays = elapsedSeconds / 86400;
+  const totalDays = periodSeconds / 86400;
+  const projectedUnits = Math.ceil(usage.used * periodSeconds / elapsedSeconds);
+  const projectedOverage = Math.max(0, projectedUnits - usage.limit);
+  return {
+    ...usage,
+    forecast: {
+      elapsedDays: Number(elapsedDays.toFixed(2)),
+      totalDays,
+      averageDailyUnits: Number((usage.used / elapsedDays).toFixed(2)),
+      projectedUnits,
+      projectedOverage,
+      projectedToExceedLimit: projectedUnits > usage.limit,
+      projectedAtOrAboveLimit: projectedUnits >= usage.limit,
+      remainingDays: Number(((nextStart - now) / 86400).toFixed(2)),
+    },
+  };
+}
+
 export async function handleUsageRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
-  if (request.method !== "GET" || !["/v1/usage", "/v1/usage/events", "/v1/usage/daily"].includes(url.pathname)) {
+  if (request.method !== "GET" || !["/v1/usage", "/v1/usage/events", "/v1/usage/daily", "/v1/usage/forecast"].includes(url.pathname)) {
     return json({ error: "not_found" }, 404);
   }
   if (!(identity.scopes || []).some((s) => s === "*" || s === "usage:read")) return json({ error: "insufficient_scope" }, 403);
+  if (url.pathname === "/v1/usage/forecast") {
+    if (url.search) return json({ error: "invalid_usage_parameter" }, 400);
+    try {
+      const forecast = await getUsageForecast(db, identity.tenantId);
+      return forecast ? json({ usage: forecast }) : json({ error: "tenant_not_found" }, 404);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+      return json({ error: "usage_forecast_unavailable" }, 503);
+    }
+  }
   if (url.pathname === "/v1/usage/daily") {
     const allowed = new Set(["since", "until", "eventType"]);
     const keys = [...url.searchParams.keys()];
