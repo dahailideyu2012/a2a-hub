@@ -368,3 +368,32 @@ test("API-key label filter accepts exact label and rejects malformed values befo
   assert.equal(response.status,400,query);assert.equal(invalid.calls.length,0,query);
  }
 });
+
+
+test("API-key exact prefix filter is tenant-scoped and fenced into cursor and page queries", async () => {
+ const prefix="a2a_live_1234567";
+ const calls=[];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({kind:"first",sql,args});return {id:"key-cursor",created_at:200};},
+  async all(){calls.push({kind:"all",sql,args});return {results:[{id:"key-next",label:"worker",key_prefix:prefix,scopes_json:"[]",status:"active",created_at:150,expires_at:null,last_used_at:null}]};},
+ };}};}};
+ const out=await listApiKeys(db,"tenant-1",{after:"key-cursor",prefix});
+ assert.equal(out.items[0].prefix,prefix);assert.equal(calls.length,2);
+ const cursor=calls.find(call=>call.kind==="first"),page=calls.find(call=>call.kind==="all");
+ for(const call of calls){assert.ok(call.sql.includes("tenant_id=?"));assert.ok(call.sql.includes("key_prefix=?"));}
+ assert.deepEqual(cursor.args,["tenant-1","key-cursor",prefix]);
+ assert.deepEqual(page.args.slice(0,2),["tenant-1",prefix]);
+});
+
+test("API-key prefix filter is exposed by HTTP and rejects invalid values before DB", async () => {
+ const identity={tenantId:"tenant-1",scopes:["keys:read"]};
+ const db={calls:[],prepare(sql){return {bind(...args){return {async all(){db.calls.push({sql,args});return {results:[]};}};}};}};
+ const prefix="a2a_live_1234567";
+ const ok=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?prefix="+prefix),db,identity);
+ assert.equal(ok.status,200);assert.ok(db.calls[0].sql.includes("key_prefix=?"));assert.ok(db.calls[0].args.includes(prefix));
+ for(const query of ["prefix=","prefix=bad","prefix=a2a_live_12345678","prefix=a2a_live_1234567&prefix=a2a_live_7654321","unknown=1"]){
+  const invalid={calls:[],prepare(sql){return {bind(...args){return {async all(){invalid.calls.push({sql,args});return {results:[]};}};}};}};
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys?"+query),invalid,identity);
+  assert.equal(response.status,400,query);assert.equal(invalid.calls.length,0,query);
+ }
+});
