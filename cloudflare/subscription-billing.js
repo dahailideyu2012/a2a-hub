@@ -236,7 +236,7 @@ export async function handleBillingReadRequest(request,db,identity){
       return subscription?json({subscription}):json({error:"subscription_not_found"},404);
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions"){
-      const allowed=new Set(["limit","after","status","planCode","provider","since","until","cancelAtPeriodEnd","periodEndsSince","periodEndsUntil","canceledSince","canceledUntil"]);
+      const allowed=new Set(["limit","after","status","planCode","provider","since","until","cancelAtPeriodEnd","periodEndsSince","periodEndsUntil","canceledSince","canceledUntil","updatedSince","updatedUntil"]);
       const keys=[...url.searchParams.keys()];
       if(keys.some(key=>!allowed.has(key))||[...allowed].some(key=>url.searchParams.getAll(key).length>1)||[...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_billing_parameter"},400);
       const integer=name=>{
@@ -256,6 +256,7 @@ export async function handleBillingReadRequest(request,db,identity){
         cancelAtPeriodEnd:cancelRaw===null?undefined:cancelRaw==="true",
         periodEndsSince:integer("periodEndsSince"),periodEndsUntil:integer("periodEndsUntil"),
         canceledSince:integer("canceledSince"),canceledUntil:integer("canceledUntil"),
+        updatedSince:integer("updatedSince"),updatedUntil:integer("updatedUntil"),
       }));
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
@@ -315,7 +316,7 @@ export async function handleBillingReadRequest(request,db,identity){
 }
 
 
-export async function listBillingSubscriptions(db, tenantId, { limit = 50, after = "", status = "", planCode = "", provider = "", since, until, cancelAtPeriodEnd, periodEndsSince, periodEndsUntil, canceledSince, canceledUntil } = {}) {
+export async function listBillingSubscriptions(db, tenantId, { limit = 50, after = "", status = "", planCode = "", provider = "", since, until, cancelAtPeriodEnd, periodEndsSince, periodEndsUntil, canceledSince, canceledUntil, updatedSince, updatedUntil } = {}) {
   valid(tenantId, "tenantId");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (after) valid(after, "cursor");
@@ -334,9 +335,13 @@ export async function listBillingSubscriptions(db, tenantId, { limit = 50, after
     if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative integer");
   }
   if (canceledSince !== undefined && canceledUntil !== undefined && (canceledUntil <= canceledSince || canceledUntil - canceledSince > 366 * 86400)) throw new RangeError("subscription cancellation range is invalid or exceeds 366 days");
-  const filters = "s.tenant_id=? AND (?='' OR s.status=?) AND (?='' OR s.plan_code=?) AND (?='' OR s.provider=?) AND (? IS NULL OR s.created_at>=?) AND (? IS NULL OR s.created_at<?) AND (? IS NULL OR s.cancel_at_period_end=?) AND (? IS NULL OR s.current_period_end>=?) AND (? IS NULL OR s.current_period_end<?) AND (? IS NULL OR s.canceled_at>=?) AND (? IS NULL OR s.canceled_at<?)";
+  for (const [name, value] of [["updatedSince", updatedSince], ["updatedUntil", updatedUntil]]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new TypeError(name + " must be a non-negative integer");
+  }
+  if (updatedSince !== undefined && updatedUntil !== undefined && (updatedUntil <= updatedSince || updatedUntil - updatedSince > 366 * 86400)) throw new RangeError("subscription update range is invalid or exceeds 366 days");
+  const filters = "s.tenant_id=? AND (?='' OR s.status=?) AND (?='' OR s.plan_code=?) AND (?='' OR s.provider=?) AND (? IS NULL OR s.created_at>=?) AND (? IS NULL OR s.created_at<?) AND (? IS NULL OR s.cancel_at_period_end=?) AND (? IS NULL OR s.current_period_end>=?) AND (? IS NULL OR s.current_period_end<?) AND (? IS NULL OR s.canceled_at>=?) AND (? IS NULL OR s.canceled_at<?) AND (? IS NULL OR s.updated_at>=?) AND (? IS NULL OR s.updated_at<?)";
   const cancelFilter = cancelAtPeriodEnd === undefined ? null : Number(cancelAtPeriodEnd);
-  const filterArgs = [tenantId, status, status, planCode, planCode, provider, provider, since ?? null, since ?? null, until ?? null, until ?? null, cancelFilter, cancelFilter, periodEndsSince ?? null, periodEndsSince ?? null, periodEndsUntil ?? null, periodEndsUntil ?? null, canceledSince ?? null, canceledSince ?? null, canceledUntil ?? null, canceledUntil ?? null];
+  const filterArgs = [tenantId, status, status, planCode, planCode, provider, provider, since ?? null, since ?? null, until ?? null, until ?? null, cancelFilter, cancelFilter, periodEndsSince ?? null, periodEndsSince ?? null, periodEndsUntil ?? null, periodEndsUntil ?? null, canceledSince ?? null, canceledSince ?? null, canceledUntil ?? null, canceledUntil ?? null, updatedSince ?? null, updatedSince ?? null, updatedUntil ?? null, updatedUntil ?? null];
   let cursor = null;
   if (after) {
     cursor = await db.prepare("SELECT s.id,s.created_at FROM subscriptions s WHERE " + filters + " AND s.id=? LIMIT 1")
