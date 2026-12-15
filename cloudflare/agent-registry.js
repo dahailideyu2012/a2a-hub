@@ -141,6 +141,16 @@ export async function disableAgent(db, tenantId, agentId, now = Math.floor(Date.
   return Number(result.meta?.changes || 0) === 1;
 }
 
+export async function enableAgent(db, tenantId, agentId, now = Math.floor(Date.now() / 1000)) {
+  if (typeof tenantId !== "string" || !ID_RE.test(tenantId)) throw new TypeError("tenantId is invalid");
+  if (typeof agentId !== "string" || !ID_RE.test(agentId)) throw new TypeError("agentId is invalid");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  const result = await db.prepare(
+    "UPDATE agents SET status='pending', updated_at=? WHERE tenant_id=? AND id=? AND status='disabled' AND EXISTS (SELECT 1 FROM tenants WHERE id=? AND status='active')"
+  ).bind(now, tenantId, agentId, tenantId).run();
+  return Number(result.meta?.changes || 0) === 1;
+}
+
 export async function handleAgentRequest(request, db, identity) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, "");
@@ -182,6 +192,12 @@ export async function handleAgentRequest(request, db, identity) {
       if (!has("agents:write")) return json({ error: "insufficient_scope" }, 403);
       const body = await request.json();
       return json({ agent: await registerAgent(db, tenantId, body) }, 201);
+    }
+    const enableMatch = /^\/v1\/agents\/([^/]+)\/enable$/.exec(path);
+    if (enableMatch && request.method === "POST") {
+      if (!has("agents:write")) return json({ error: "insufficient_scope" }, 403);
+      const ok = await enableAgent(db, tenantId, decodeURIComponent(enableMatch[1]));
+      return ok ? json({ status: "pending" }) : json({ error: "agent_not_found_or_not_disabled" }, 404);
     }
     const match = /^\/v1\/agents\/([^/]+)(?:\/(heartbeat))?$/.exec(path);
     if (match && match[2] === "heartbeat" && request.method === "POST") {
