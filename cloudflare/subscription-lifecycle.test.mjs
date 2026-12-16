@@ -127,7 +127,7 @@ test("subscription event history is tenant scoped, bounded, ordered and projects
   assert.equal(result.nextCursor, null);
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
   assert.match(db.calls[0].sql, /ORDER BY occurred_at DESC,id DESC LIMIT \?/);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 300, "", "", 11]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 300, 11]);
   assert.doesNotMatch(JSON.stringify(result), /idempotencyKey|idempotency_key/);
 });
 
@@ -143,7 +143,7 @@ test("subscription event history binds cursor to tenant, time range and subscrip
   assert.match(db.calls[0].sql, /tenant_id=\? AND occurred_at>=\? AND occurred_at<\? AND subscription_id=\? AND id=\?/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 300, "sub-1", "evt-cursor"]);
   assert.match(db.calls[1].sql, /occurred_at<\? OR \(occurred_at=\? AND id<\?\)/);
-  assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 300, "sub-1", "sub-1", 200, 200, "evt-cursor", 6]);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 300, "sub-1", 200, 200, "evt-cursor", 6]);
 });
 
 test("subscription event history route checks scope and rejects malformed parameters before DB", async () => {
