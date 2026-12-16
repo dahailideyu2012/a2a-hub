@@ -200,3 +200,26 @@ test("subscription event type filter rejects invalid values before database acce
  assert.equal(response.status,400);
  assert.equal(db.calls.length,0);
 });
+
+
+test("subscription event status filters fence both cursor and page queries", async () => {
+ const db=mockDb({
+  prior:{id:"evt-cursor",subscription_id:"sub-1",event_type:"subscription.updated",occurred_at:200},
+  allRows:[{id:"evt-next",subscription_id:"sub-1",event_type:"subscription.updated",from_status:"active",to_status:"past_due",occurred_at:190}],
+ });
+ const result=await listSubscriptionEvents(db,"tenant-1",{since:100,until:300,fromStatus:"active",toStatus:"past_due",after:"evt-cursor",limit:4});
+ assert.equal(result.items[0].id,"evt-next");
+ assert.match(db.calls[0].sql,/from_status=\? AND to_status=\? AND id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,300,"active","past_due","evt-cursor"]);
+ assert.match(db.calls[1].sql,/from_status=\? AND to_status=\? AND \(occurred_at<\?/);
+ assert.deepEqual(db.calls[1].args,["tenant-1",100,300,"active","past_due",200,200,"evt-cursor",5]);
+});
+
+test("subscription event status filters reject malformed values before DB access", async () => {
+ const db=mockDb();
+ for (const query of ["?fromStatus=Bad%20Status","?toStatus=","?fromStatus=active&fromStatus=failed","?unknown=1"]) {
+  const response=await handleSubscriptionEventHistoryRequest(new Request("https://hub/v1/billing/subscription-events"+query),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal(response.status,400,query);
+ }
+ assert.equal(db.calls.length,0);
+});

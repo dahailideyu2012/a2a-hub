@@ -85,6 +85,8 @@ export async function listSubscriptionEvents(db, tenantId, options = {}) {
   const after = options.after ?? "";
   const subscriptionId = options.subscriptionId ?? "";
   const eventType = options.eventType ?? "";
+  const fromStatus = options.fromStatus ?? "";
+  const toStatus = options.toStatus ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
   if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) {
     throw new RangeError("time range is invalid or exceeds 366 days");
@@ -94,11 +96,16 @@ export async function listSubscriptionEvents(db, tenantId, options = {}) {
   if (eventType && (typeof eventType !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(eventType))) {
     throw new TypeError("eventType is invalid");
   }
+  for (const [name, value] of [["fromStatus", fromStatus], ["toStatus", toStatus]]) {
+    if (value && (typeof value !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(value))) throw new TypeError(name + " is invalid");
+  }
 
   const filters = ["tenant_id=?", "occurred_at>=?", "occurred_at<?"];
   const args = [tenantId, since, until];
   if (subscriptionId) { filters.push("subscription_id=?"); args.push(subscriptionId); }
   if (eventType) { filters.push("event_type=?"); args.push(eventType); }
+  if (fromStatus) { filters.push("from_status=?"); args.push(fromStatus); }
+  if (toStatus) { filters.push("to_status=?"); args.push(toStatus); }
   const where = filters.join(" AND ");
 
   let cursor = null;
@@ -137,7 +144,7 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
     return json({ error: "insufficient_scope" }, 403);
   }
   const url = new URL(request.url);
-  const allowed = new Set(["since", "until", "limit", "after", "subscriptionId", "eventType"]);
+  const allowed = new Set(["since", "until", "limit", "after", "subscriptionId", "eventType", "fromStatus", "toStatus"]);
   const keys = [...url.searchParams.keys()];
   if (keys.some((key) => !allowed.has(key)) ||
       [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
@@ -160,6 +167,8 @@ export async function handleSubscriptionEventHistoryRequest(request, db, identit
       after: url.searchParams.get("after") || "",
       subscriptionId: url.searchParams.get("subscriptionId") || "",
       eventType: url.searchParams.get("eventType") || "",
+      fromStatus: url.searchParams.get("fromStatus") || "",
+      toStatus: url.searchParams.get("toStatus") || "",
     }));
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) {
