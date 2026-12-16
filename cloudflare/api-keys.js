@@ -102,6 +102,8 @@ export async function listApiKeys(db, tenantId, options = {}) {
   const after = options.after ?? "";
   const status = options.status ?? "";
   const scope = options.scope ?? "";
+  const createdSince = options.createdSince;
+  const createdUntil = options.createdUntil;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit is 1-100");
   if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) {
     throw new TypeError("cursor is invalid");
@@ -110,6 +112,9 @@ export async function listApiKeys(db, tenantId, options = {}) {
   if (scope && (typeof scope !== "string" || !/^[a-z][a-z0-9:*._-]{0,63}$/.test(scope))) {
     throw new TypeError("scope is invalid");
   }
+  if (createdSince !== undefined && (!Number.isSafeInteger(createdSince) || createdSince < 0)) throw new TypeError("createdSince is invalid");
+  if (createdUntil !== undefined && (!Number.isSafeInteger(createdUntil) || createdUntil < 0)) throw new TypeError("createdUntil is invalid");
+  if (createdSince !== undefined && createdUntil !== undefined && createdUntil <= createdSince) throw new RangeError("created time window is invalid");
 
   const filters = ["tenant_id=?"];
   const filterArgs = [tenantId];
@@ -118,6 +123,8 @@ export async function listApiKeys(db, tenantId, options = {}) {
     filters.push("EXISTS (SELECT 1 FROM json_each(api_keys.scopes_json) WHERE value=?)");
     filterArgs.push(scope);
   }
+  if (createdSince !== undefined) { filters.push("created_at>=?"); filterArgs.push(createdSince); }
+  if (createdUntil !== undefined) { filters.push("created_at<?"); filterArgs.push(createdUntil); }
 
   let cursor = null;
   if (after) {
@@ -183,7 +190,7 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["limit", "after", "status", "scope"]);
+      const allowed = new Set(["limit", "after", "status", "scope", "createdSince", "createdUntil"]);
       if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) throw new TypeError("unknown API key query parameter");
       for (const key of allowed) {
         const values = url.searchParams.getAll(key);
@@ -197,11 +204,23 @@ export async function handleApiKeyRequest(request, db, identity) {
         limit = Number(rawLimit);
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
       }
+      const parseTimestamp = (key) => {
+        const raw = url.searchParams.get(key);
+        if (raw === null) return undefined;
+        if (!/^\d+$/.test(raw)) throw new TypeError(key + " must be an integer");
+        const value = Number(raw);
+        if (!Number.isSafeInteger(value)) throw new TypeError(key + " must be a safe integer");
+        return value;
+      };
+      const createdSince = parseTimestamp("createdSince");
+      const createdUntil = parseTimestamp("createdUntil");
+      if (createdSince !== undefined && createdUntil !== undefined && createdUntil <= createdSince) throw new RangeError("created time window is invalid");
       return apiKeyJson(await listApiKeys(db, identity.tenantId, {
         limit,
         after: url.searchParams.get("after") ?? "",
         status: url.searchParams.get("status") ?? "",
         scope: url.searchParams.get("scope") ?? "",
+        createdSince, createdUntil,
       }));
     }
     if (path === "/v1/api-keys" && request.method === "POST") {
