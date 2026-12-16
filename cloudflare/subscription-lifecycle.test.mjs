@@ -211,7 +211,7 @@ test("subscription event status filters fence both cursor and page queries", asy
  assert.equal(result.items[0].id,"evt-next");
  assert.match(db.calls[0].sql,/from_status=\? AND to_status=\? AND id=\?/);
  assert.deepEqual(db.calls[0].args,["tenant-1",100,300,"active","past_due","evt-cursor"]);
- assert.match(db.calls[1].sql,/from_status=\? AND to_status=\? AND \\(occurred_at<\?/);
+ assert.match(db.calls[1].sql,/from_status=\? AND to_status=\? AND \(occurred_at<\?/);
  assert.deepEqual(db.calls[1].args,["tenant-1",100,300,"active","past_due",200,200,"evt-cursor",5]);
 });
 
