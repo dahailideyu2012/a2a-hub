@@ -207,7 +207,7 @@ export async function handleApiKeyRequest(request, db, identity) {
       const parseTimestamp = (key) => {
         const raw = url.searchParams.get(key);
         if (raw === null) return undefined;
-        if (!/^\\d+$/.test(raw)) throw new TypeError(key + " must be an integer");
+        if (!/^\d+$/.test(raw)) throw new TypeError(key + " must be an integer");
         const value = Number(raw);
         if (!Number.isSafeInteger(value)) throw new TypeError(key + " must be a safe integer");
         return value;
