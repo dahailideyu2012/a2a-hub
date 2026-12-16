@@ -275,3 +275,15 @@ test("API key HTTP route rejects invalid creation windows before DB access", asy
   assert.equal(db.calls.length,0,query);
  }
 });
+
+
+test("API key HTTP route accepts a valid integer creation window", async () => {
+ const db=fakeDb();
+ const response=await handleApiKeyRequest(
+  new Request("https://hub/v1/api-keys?createdSince=1&createdUntil=3"),
+  db,
+  {tenantId:"tenant-1",scopes:["keys:read"]},
+ );
+ assert.equal(response.status,200);
+ assert.ok(db.calls.length>0);
+});
