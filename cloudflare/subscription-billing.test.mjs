@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary,listBillingSubscriptionEvents} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -439,4 +439,41 @@ test("invoice provider filter is accepted by HTTP route and unknown/empty values
  const unknownDb=dbMock();
  const unknown=await handleBillingReadRequest(new Request("https://hub/v1/billing/invoices?provider=stripe&debug=1"),unknownDb,identity);
  assert.equal(unknown.status,400);assert.equal(unknownDb.calls.length,0);
+});
+
+
+test("subscription event timeline is tenant- and subscription-bound with stable chronological pagination", async () => {
+ const db=dbMock({
+   firstRows:[{id:"event-1",occurred_at:200}],
+   allRows:[
+     {id:"event-0",subscription_id:"sub-1",event_type:"subscription.cancellation_scheduled",from_status:"active",to_status:"active",occurred_at:200},
+     {id:"event-3",subscription_id:"sub-1",event_type:"subscription.cancellation_scheduled",from_status:"active",to_status:"active",occurred_at:190},
+   ],
+ });
+ const out=await listBillingSubscriptionEvents(db,"tenant-1","sub-1",{limit:1,after:"event-1"});
+ assert.equal(out.items.length,1);
+ assert.equal(out.items[0].id,"event-0");
+ assert.equal(out.nextCursor,"event-0");
+ assert.match(db.calls[0].sql,/tenant_id=\? AND subscription_id=\? AND id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","sub-1","event-1"]);
+ assert.match(db.calls[1].sql,/occurred_at<\? OR \(occurred_at=\? AND id<\?\).*ORDER BY occurred_at DESC,id DESC/);
+ assert.deepEqual(db.calls[1].args,["tenant-1","sub-1",200,200,"event-1",2]);
+});
+
+test("subscription event timeline rejects cursors outside the requested subscription", async () => {
+ const db=dbMock({firstRows:[null]});
+ await assert.rejects(()=>listBillingSubscriptionEvents(db,"tenant-1","sub-1",{after:"foreign-event"}),/invalid for this subscription/);
+ assert.equal(db.calls.length,1);
+});
+
+test("subscription event timeline route checks scope before DB and validates query allowlist", async () => {
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/sub-1/events"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+
+ const invalidDb=dbMock();
+ const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/sub-1/events?tenantId=tenant-2"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(invalid.status,400);
+ assert.equal(invalidDb.calls.length,0);
 });
