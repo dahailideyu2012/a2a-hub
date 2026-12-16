@@ -87,13 +87,29 @@ export async function getTask(db, tenantId, id) {
 }
 
 export async function listTasks(db, tenantId, { contextId, status, limit = 50, after = "" } = {}) {
+  const tenant = required(tenantId, "tenantId");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
-  const clauses = ["tenant_id=?", "id>?"];
-  const args = [required(tenantId, "tenantId"), after];
-  if (contextId) { clauses.push("context_id=?"); args.push(required(contextId, "contextId")); }
-  if (status) { clauses.push("status=?"); args.push(status); }
-  args.push(limit + 1);
+  const normalizedContextId = contextId ? required(contextId, "contextId") : "";
+  if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) {
+    throw new TypeError("cursor is invalid");
+  }
+
+  const filters = ["tenant_id=?"];
+  const filterArgs = [tenant];
+  if (normalizedContextId) { filters.push("context_id=?"); filterArgs.push(normalizedContextId); }
+  if (status) { filters.push("status=?"); filterArgs.push(status); }
+
+  let cursor = null;
+  if (after) {
+    cursor = await db.prepare(
+      "SELECT id FROM a2a_tasks WHERE " + filters.join(" AND ") + " AND id=? LIMIT 1"
+    ).bind(...filterArgs, after).first();
+    if (!cursor) throw new TypeError("cursor is invalid for the current task filters");
+  }
+
+  const clauses = [...filters, "id>?"];
+  const args = [...filterArgs, after, limit + 1];
   const result = await db.prepare(SELECT_TASK + " WHERE " + clauses.join(" AND ") + " ORDER BY id LIMIT ?").bind(...args).all();
   const rows = result.results || [];
   return { items: rows.slice(0, limit).map(decodeTask), nextCursor: rows.length > limit ? rows[limit - 1].id : null };
@@ -123,12 +139,21 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     if (path === "/v1/a2a/tasks" && request.method === "GET") {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
-      const rawLimit = url.searchParams.get("limit") || "50";
-      if (!/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      const allowed = new Set(["contextId", "status", "limit", "after"]);
+      const keys = [...url.searchParams.keys()];
+      if (keys.some((key) => !allowed.has(key)) ||
+          [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+          [...url.searchParams.entries()].some(([, value]) => value === "")) {
+        return json({ error: "invalid_task_parameter" }, 400);
+      }
+      const rawLimit = url.searchParams.get("limit");
+      if (rawLimit !== null && !/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      const limit = rawLimit === null ? 50 : Number(rawLimit);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "invalid_limit" }, 400);
       return json(await listTasks(db, identity.tenantId, {
-        contextId: url.searchParams.get("contextId") || undefined,
-        status: url.searchParams.get("status") || undefined,
-        limit: Number(rawLimit), after: url.searchParams.get("after") || "",
+        contextId: url.searchParams.get("contextId") ?? undefined,
+        status: url.searchParams.get("status") ?? undefined,
+        limit, after: url.searchParams.get("after") ?? "",
       }));
     }
     const match = /^\/v1\/a2a\/tasks\/([^/]+)(?:\/(cancel))?$/.exec(path);
