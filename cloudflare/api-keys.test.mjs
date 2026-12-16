@@ -225,3 +225,28 @@ test("API key DELETE accepts only an allowlisted reason code and validates befor
   assert.equal(invalidDb.calls.length,0);
  }
 });
+
+
+test("API key inventory filters are tenant-bound and cursor-bound to status and exact scope", async () => {
+ const calls=[];
+ const rows=[{id:"k-next",label:"Read",key_prefix:"p",scopes_json:'["tasks:read"]',status:"active",created_at:20}];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({sql,args});return {id:"k-cursor",created_at:30};},
+  async all(){calls.push({sql,args});return {results:rows};},
+ };}};}};
+ const result=await listApiKeys(db,"tenant-1",{status:"active",scope:"tasks:read",after:"k-cursor",limit:5});
+ assert.equal(result.items[0].id,"k-next");
+ assert.match(calls[0].sql,/tenant_id=\\? AND status=\\? AND EXISTS \\(SELECT 1 FROM json_each\\(api_keys\\.scopes_json\\) WHERE value=\\?\\) AND id=\\?/);
+ assert.deepEqual(calls[0].args,["tenant-1","active","tasks:read","k-cursor"]);
+ assert.match(calls[1].sql,/tenant_id=\\? AND status=\\? AND EXISTS/);
+ assert.deepEqual(calls[1].args,["tenant-1","active","tasks:read",30,30,"k-cursor",6]);
+});
+
+test("API key inventory rejects invalid status, scope and malformed query before DB access", async () => {
+ for (const query of ["?status=unknown","?scope=Bad%20Scope","?scope=","?status=active&status=revoked","?unknown=1"]) {
+  const db=fakeDb();
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys"+query),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
+});
