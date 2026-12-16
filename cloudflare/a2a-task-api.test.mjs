@@ -119,3 +119,23 @@ test("HTTP task submission returns 429 when the tenant monthly allowance is exha
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
 });
+
+
+test("task list cursor is fenced by tenant, context and status before page query", async () => {
+ const db=dbMock({task:row,rows:[row]});
+ const result=await listTasks(db,"tenant-1",{contextId:"ctx-1",status:"submitted",after:"task-0",limit:5});
+ assert.equal(result.items.length,1);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND context_id=\\? AND status=\\? AND id=\\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","ctx-1","submitted","task-0"]);
+ assert.match(db.calls[1].sql,/WHERE tenant_id=\\? AND context_id=\\? AND status=\\? AND id>\\?/);
+ assert.deepEqual(db.calls[1].args,["tenant-1","ctx-1","submitted","task-0",6]);
+});
+
+test("task list HTTP route rejects duplicate, empty and unknown filters before DB access", async () => {
+ for (const query of ["?status=submitted&status=working","?contextId=","?unknown=1","?limit=","?after=","?limit=101"]) {
+  const db=dbMock();
+  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"+query),db,{tenantId:"tenant-1",scopes:["tasks:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
+});
