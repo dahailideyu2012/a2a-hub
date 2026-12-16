@@ -43,3 +43,44 @@ test("rotation route returns replacement credential only once after success",asy
  assert.match(body.key.key,/^a2a_live_/);
  assert.equal(body.key.previousKeyRevoked,true);
 });
+
+
+test("rotation can replace scopes with a normalized least-privilege set", async () => {
+ const db=dbMock();
+ await rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",scopes:["tasks:read","tasks:read","agents:read"]},123);
+ assert.equal(db.calls[0].args[3], JSON.stringify(["agents:read","tasks:read"]));
+ assert.match(db.calls[0].sql,/COALESCE\(\?,old\.scopes_json\)/);
+ const audit=JSON.parse(db.calls[2].args[3]);
+ assert.deepEqual(audit.scopes,["agents:read","tasks:read"]);
+});
+
+test("rotation rejects invalid replacement scopes before any database batch", async () => {
+ const db=dbMock();
+ await assert.rejects(()=>rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",scopes:["bad scope"]},123),/valid scope/);
+ assert.equal(db.calls.length,0);
+});
+
+test("rotation route permits narrowing scopes but blocks escalation without keys:admin", async () => {
+ const narrowedDb=dbMock();
+ const narrowed=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{
+   method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({scopes:["tasks:read"]}),
+ }),narrowedDb,{tenantId:"tenant-1",keyId:"actor",scopes:["keys:write","tasks:read"]},"key-1");
+ assert.equal(narrowed.status,201);
+ assert.equal(narrowedDb.calls[0].args[3],JSON.stringify(["tasks:read"]));
+
+ const deniedDb=dbMock();
+ const denied=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{
+   method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({scopes:["*"]}),
+ }),deniedDb,{tenantId:"tenant-1",keyId:"actor",scopes:["keys:write","tasks:read"]},"key-1");
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+});
+
+test("rotation route rejects unknown body fields before database access", async () => {
+ const db=dbMock();
+ const response=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{
+   method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({label:"new label"}),
+ }),db,{tenantId:"tenant-1",scopes:["keys:write"]},"key-1");
+ assert.equal(response.status,400);
+ assert.equal(db.calls.length,0);
+});
