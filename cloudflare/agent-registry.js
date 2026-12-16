@@ -143,6 +143,35 @@ export async function discoverAgents(db, tenantId, capability, options = {}) {
   return { items, nextCursor: found.length > limit ? items.at(-1).id : null };
 }
 
+export async function updateAgent(db, tenantId, agentId, input, now = Math.floor(Date.now() / 1000)) {
+  if (typeof tenantId !== "string" || !ID_RE.test(tenantId)) throw new TypeError("tenantId is invalid");
+  if (typeof agentId !== "string" || !ID_RE.test(agentId)) throw new TypeError("agentId is invalid");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("agent body must be an object");
+  const allowed = new Set(["name", "protocol", "endpoint", "capabilities"]);
+  if (Object.keys(input).some((key) => !allowed.has(key))) throw new TypeError("only name, protocol, endpoint and capabilities may be updated");
+  const current = await db.prepare(
+    "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND id=? LIMIT 1"
+  ).bind(tenantId, agentId).first();
+  if (!current) return null;
+  let capabilities = {};
+  try { capabilities = JSON.parse(current.capabilities_json || "{}"); } catch { capabilities = {}; }
+  const validated = validateAgent({
+    externalId: current.external_id,
+    name: input.name === undefined ? current.display_name : input.name,
+    protocol: input.protocol === undefined ? current.protocol : input.protocol,
+    endpoint: Object.prototype.hasOwnProperty.call(input, "endpoint") ? input.endpoint : current.endpoint,
+    capabilities: input.capabilities === undefined ? capabilities : input.capabilities,
+  });
+  const nextStatus = current.status === "disabled" ? "disabled" : "pending";
+  const result = await db.prepare(
+    "UPDATE agents SET display_name=?, protocol=?, endpoint=?, capabilities_json=?, status=?, updated_at=? WHERE tenant_id=? AND id=?"
+  ).bind(validated.name, validated.protocol, validated.endpoint, validated.capabilitiesJson, nextStatus, now, tenantId, agentId).run();
+  if (Number(result.meta?.changes || 0) !== 1) return null;
+  return presentAgent({ ...current, display_name: validated.name, protocol: validated.protocol,
+    endpoint: validated.endpoint, capabilities_json: validated.capabilitiesJson, status: nextStatus, updated_at: now });
+}
+
 export async function heartbeatAgent(db, tenantId, agentId, now = Math.floor(Date.now() / 1000)) {
   const result = await db.prepare(
     "UPDATE agents SET status='active', updated_at=? WHERE tenant_id=? AND id=? AND status IN ('pending','active','unavailable')"
@@ -207,6 +236,15 @@ export async function handleAgentRequest(request, db, identity) {
       return json({ agent: await registerAgent(db, tenantId, body) }, 201);
     }
     const match = /^\/v1\/agents\/([^/]+)(?:\/(heartbeat))?$/.exec(path);
+    if (match && !match[2] && request.method === "PUT") {
+      if (!has("agents:write")) return json({ error: "insufficient_scope" }, 403);
+      const raw = await request.text();
+      if (raw.length > 2048) return json({ error: "request_too_large" }, 413);
+      let body;
+      try { body = JSON.parse(raw); } catch { return json({ error: "invalid_json" }, 400); }
+      const agent = await updateAgent(db, tenantId, decodeURIComponent(match[1]), body);
+      return agent ? json({ agent }) : json({ error: "agent_not_found" }, 404);
+    }
     if (match && match[2] === "heartbeat" && request.method === "POST") {
       if (!has("agents:write")) return json({ error: "insufficient_scope" }, 403);
       const ok = await heartbeatAgent(db, tenantId, decodeURIComponent(match[1]));
