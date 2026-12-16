@@ -236,9 +236,9 @@ test("API key inventory filters are tenant-bound and cursor-bound to status and 
  };}};}};
  const result=await listApiKeys(db,"tenant-1",{status:"active",scope:"tasks:read",after:"k-cursor",limit:5});
  assert.equal(result.items[0].id,"k-next");
- assert.match(calls[0].sql,/tenant_id=\\? AND status=\\? AND EXISTS \\(SELECT 1 FROM json_each\\(api_keys\\.scopes_json\\) WHERE value=\\?\\) AND id=\\?/);
+ assert.match(calls[0].sql,/tenant_id=\? AND status=\? AND EXISTS \(SELECT 1 FROM json_each\(api_keys\.scopes_json\) WHERE value=\?\) AND id=\?/);
  assert.deepEqual(calls[0].args,["tenant-1","active","tasks:read","k-cursor"]);
- assert.match(calls[1].sql,/tenant_id=\\? AND status=\\? AND EXISTS/);
+ assert.match(calls[1].sql,/tenant_id=\? AND status=\? AND EXISTS/);
  assert.deepEqual(calls[1].args,["tenant-1","active","tasks:read",30,30,"k-cursor",6]);
 });
 
