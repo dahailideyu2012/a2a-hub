@@ -147,7 +147,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
         return json({ error: "invalid_task_parameter" }, 400);
       }
       const rawLimit = url.searchParams.get("limit");
-      if (rawLimit !== null && !/^\\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      if (rawLimit !== null && !/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
       const limit = rawLimit === null ? 50 : Number(rawLimit);
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return json({ error: "invalid_limit" }, 400);
       return json(await listTasks(db, identity.tenantId, {
