@@ -44,7 +44,7 @@ test("task listing always filters tenant and validates cursor bounds", async () 
  const db=dbMock();
  const out=await listTasks(db,"tenant-1",{contextId:"ctx-1",limit:10});
  assert.equal(out.items.length,1);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id>\? AND context_id=\?/);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND context_id=\? AND id>\?/);
  assert.equal(db.calls[0].args[0],"tenant-1");
  await assert.rejects(()=>listTasks(db,"tenant-1",{limit:101}),/between 1 and 100/);
 });
