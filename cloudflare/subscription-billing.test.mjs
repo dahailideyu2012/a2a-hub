@@ -446,14 +446,14 @@ test("subscription event timeline is tenant- and subscription-bound with stable 
  const db=dbMock({
    firstRows:[{id:"event-1",occurred_at:200}],
    allRows:[
-     {id:"event-2",subscription_id:"sub-1",event_type:"subscription.cancellation_scheduled",from_status:"active",to_status:"active",occurred_at:200},
+     {id:"event-0",subscription_id:"sub-1",event_type:"subscription.cancellation_scheduled",from_status:"active",to_status:"active",occurred_at:200},
      {id:"event-3",subscription_id:"sub-1",event_type:"subscription.cancellation_scheduled",from_status:"active",to_status:"active",occurred_at:190},
    ],
  });
  const out=await listBillingSubscriptionEvents(db,"tenant-1","sub-1",{limit:1,after:"event-1"});
  assert.equal(out.items.length,1);
- assert.equal(out.items[0].id,"event-2");
- assert.equal(out.nextCursor,"event-2");
+ assert.equal(out.items[0].id,"event-0");
+ assert.equal(out.nextCursor,"event-0");
  assert.match(db.calls[0].sql,/tenant_id=\? AND subscription_id=\? AND id=\?/);
  assert.deepEqual(db.calls[0].args,["tenant-1","sub-1","event-1"]);
  assert.match(db.calls[1].sql,/occurred_at<\? OR \(occurred_at=\? AND id<\?\).*ORDER BY occurred_at DESC,id DESC/);
