@@ -139,3 +139,23 @@ test("task list HTTP route rejects duplicate, empty and unknown filters before D
   assert.equal(db.calls.length,0,query);
  }
 });
+
+
+test("task list creation window is applied to cursor and page SQL", async () => {
+ const db=dbMock({task:row,rows:[row]});
+ const result=await listTasks(db,"tenant-1",{createdSince:5,createdUntil:15,after:"task-1",limit:4});
+ assert.equal(result.items.length,1);
+ assert.match(db.calls[0].sql,/tenant_id=\? AND created_at>=\? AND created_at<\? AND id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",5,15,"task-1"]);
+ assert.match(db.calls[1].sql,/tenant_id=\? AND created_at>=\? AND created_at<\? AND id>\?/);
+ assert.deepEqual(db.calls[1].args,["tenant-1",5,15,"task-1",5]);
+});
+
+test("task list HTTP route rejects invalid creation windows before DB access", async () => {
+ for (const query of ["?createdSince=nope","?createdUntil=9007199254740992","?createdSince=20&createdUntil=10","?createdSince="]) {
+  const db=dbMock();
+  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"+query),db,{tenantId:"tenant-1",scopes:["tasks:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
+});

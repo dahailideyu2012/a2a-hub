@@ -86,10 +86,13 @@ export async function getTask(db, tenantId, id) {
   return row ? decodeTask(row) : null;
 }
 
-export async function listTasks(db, tenantId, { contextId, status, limit = 50, after = "" } = {}) {
+export async function listTasks(db, tenantId, { contextId, status, createdSince, createdUntil, limit = 50, after = "" } = {}) {
   const tenant = required(tenantId, "tenantId");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
+  if (createdSince !== undefined && (!Number.isSafeInteger(createdSince) || createdSince < 0)) throw new TypeError("createdSince is invalid");
+  if (createdUntil !== undefined && (!Number.isSafeInteger(createdUntil) || createdUntil < 0)) throw new TypeError("createdUntil is invalid");
+  if (createdSince !== undefined && createdUntil !== undefined && createdUntil <= createdSince) throw new RangeError("created time window is invalid");
   const normalizedContextId = contextId ? required(contextId, "contextId") : "";
   if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) {
     throw new TypeError("cursor is invalid");
@@ -99,6 +102,8 @@ export async function listTasks(db, tenantId, { contextId, status, limit = 50, a
   const filterArgs = [tenant];
   if (normalizedContextId) { filters.push("context_id=?"); filterArgs.push(normalizedContextId); }
   if (status) { filters.push("status=?"); filterArgs.push(status); }
+  if (createdSince !== undefined) { filters.push("created_at>=?"); filterArgs.push(createdSince); }
+  if (createdUntil !== undefined) { filters.push("created_at<?"); filterArgs.push(createdUntil); }
 
   let cursor = null;
   if (after) {
@@ -139,13 +144,24 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     if (path === "/v1/a2a/tasks" && request.method === "GET") {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
-      const allowed = new Set(["contextId", "status", "limit", "after"]);
+      const allowed = new Set(["contextId", "status", "createdSince", "createdUntil", "limit", "after"]);
       const keys = [...url.searchParams.keys()];
       if (keys.some((key) => !allowed.has(key)) ||
           [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
           [...url.searchParams.entries()].some(([, value]) => value === "")) {
         return json({ error: "invalid_task_parameter" }, 400);
       }
+      const parseTimestamp = (key) => {
+        const raw = url.searchParams.get(key);
+        if (raw === null) return undefined;
+        if (!/^\d+$/.test(raw)) throw new TypeError(key + " must be an integer");
+        const value = Number(raw);
+        if (!Number.isSafeInteger(value)) throw new TypeError(key + " must be a safe integer");
+        return value;
+      };
+      const createdSince = parseTimestamp("createdSince");
+      const createdUntil = parseTimestamp("createdUntil");
+      if (createdSince !== undefined && createdUntil !== undefined && createdUntil <= createdSince) return json({ error: "invalid_created_window" }, 400);
       const rawLimit = url.searchParams.get("limit");
       if (rawLimit !== null && !/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
       const limit = rawLimit === null ? 50 : Number(rawLimit);
@@ -153,6 +169,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
       return json(await listTasks(db, identity.tenantId, {
         contextId: url.searchParams.get("contextId") ?? undefined,
         status: url.searchParams.get("status") ?? undefined,
+        createdSince, createdUntil,
         limit, after: url.searchParams.get("after") ?? "",
       }));
     }
