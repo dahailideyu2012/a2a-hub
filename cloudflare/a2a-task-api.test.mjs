@@ -125,9 +125,9 @@ test("task list cursor is fenced by tenant, context and status before page query
  const db=dbMock({task:row,rows:[row]});
  const result=await listTasks(db,"tenant-1",{contextId:"ctx-1",status:"submitted",after:"task-0",limit:5});
  assert.equal(result.items.length,1);
- assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND context_id=\\? AND status=\\? AND id=\\?/);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND context_id=\? AND status=\? AND id=\?/);
  assert.deepEqual(db.calls[0].args,["tenant-1","ctx-1","submitted","task-0"]);
- assert.match(db.calls[1].sql,/WHERE tenant_id=\\? AND context_id=\\? AND status=\\? AND id>\\?/);
+ assert.match(db.calls[1].sql,/WHERE tenant_id=\? AND context_id=\? AND status=\? AND id>\?/);
  assert.deepEqual(db.calls[1].args,["tenant-1","ctx-1","submitted","task-0",6]);
 });
 
