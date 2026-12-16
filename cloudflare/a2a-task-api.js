@@ -90,14 +90,14 @@ export async function listTasks(db, tenantId, { contextId, status, limit = 50, a
   const tenant = required(tenantId, "tenantId");
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   if (status && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
-  if (contextId !== undefined) required(contextId, "contextId");
+  const normalizedContextId = contextId ? required(contextId, "contextId") : "";
   if (after && (typeof after !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(after))) {
     throw new TypeError("cursor is invalid");
   }
 
   const filters = ["tenant_id=?"];
   const filterArgs = [tenant];
-  if (contextId) { filters.push("context_id=?"); filterArgs.push(contextId); }
+  if (normalizedContextId) { filters.push("context_id=?"); filterArgs.push(normalizedContextId); }
   if (status) { filters.push("status=?"); filterArgs.push(status); }
 
   let cursor = null;
