@@ -213,14 +213,14 @@ export async function handleBillingReadRequest(request,db,identity){
       if(url.search)return json({error:"invalid_billing_parameter"},400);
       return json(await getBillingSubscriptionSummary(db,identity.tenantId));
     }
-    const subscriptionEventsMatch=/^\\/v1\\/billing\\/subscriptions\\/([^/]+)\\/events$/.exec(url.pathname);
+    const subscriptionEventsMatch=/^\/v1\/billing\/subscriptions\/([^/]+)\/events$/.exec(url.pathname);
     if(request.method==="GET"&&subscriptionEventsMatch){
       const allowed=new Set(["limit","after"]);
       const keys=[...url.searchParams.keys()];
       if(keys.some(key=>!allowed.has(key))||[...allowed].some(key=>url.searchParams.getAll(key).length>1)||
          [...url.searchParams.entries()].some(([,value])=>value===""))return json({error:"invalid_billing_parameter"},400);
       const raw=url.searchParams.get("limit");
-      if(raw!==null&&!/^\\d+$/.test(raw))return json({error:"invalid_limit"},400);
+      if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
       let subscriptionId;
       try{subscriptionId=decodeURIComponent(subscriptionEventsMatch[1]);valid(subscriptionId,"subscriptionId");}
       catch{return json({error:"invalid_subscription_id"},400);}
