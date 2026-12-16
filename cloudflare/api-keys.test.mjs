@@ -250,3 +250,28 @@ test("API key inventory rejects invalid status, scope and malformed query before
   assert.equal(db.calls.length,0,query);
  }
 });
+
+
+test("API key creation window is applied to cursor and page SQL", async () => {
+ const calls=[];
+ const rows=[{id:"k-next",label:"Read",key_prefix:"p",scopes_json:"[]",status:"active",created_at:20}];
+ const db={prepare(sql){return {bind(...args){return {
+  async first(){calls.push({sql,args});return {id:"k-cursor",created_at:30};},
+  async all(){calls.push({sql,args});return {results:rows};},
+ };}};}};
+ const result=await listApiKeys(db,"tenant-1",{createdSince:10,createdUntil:50,after:"k-cursor",limit:4});
+ assert.equal(result.items[0].id,"k-next");
+ assert.match(calls[0].sql,/tenant_id=\? AND created_at>=\? AND created_at<\? AND id=\?/);
+ assert.deepEqual(calls[0].args,["tenant-1",10,50,"k-cursor"]);
+ assert.match(calls[1].sql,/tenant_id=\? AND created_at>=\? AND created_at<\?/);
+ assert.deepEqual(calls[1].args,["tenant-1",10,50,30,30,"k-cursor",5]);
+});
+
+test("API key HTTP route rejects invalid creation windows before DB access", async () => {
+ for (const query of ["?createdSince=nope","?createdUntil=9007199254740992","?createdSince=20&createdUntil=10","?createdSince="]) {
+  const db=fakeDb();
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys"+query),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
+});
