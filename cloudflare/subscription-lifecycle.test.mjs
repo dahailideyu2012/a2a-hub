@@ -184,9 +184,9 @@ test("subscription event type filter is applied identically to cursor and page S
  });
  const result=await listSubscriptionEvents(db,"tenant-1",{since:100,until:300,subscriptionId:"sub-1",eventType:"subscription.updated",after:"evt-cursor",limit:4});
  assert.equal(result.items[0].id,"evt-next");
- assert.match(db.calls[0].sql,/event_type=\\? AND id=\\?/);
+ assert.match(db.calls[0].sql,/event_type=\? AND id=\?/);
  assert.deepEqual(db.calls[0].args,["tenant-1",100,300,"sub-1","subscription.updated","evt-cursor"]);
- assert.match(db.calls[1].sql,/event_type=\\? AND \(occurred_at<\\?/);
+ assert.match(db.calls[1].sql,/event_type=\? AND \(occurred_at<\?/);
  assert.deepEqual(db.calls[1].args,["tenant-1",100,300,"sub-1","subscription.updated",200,200,"evt-cursor",5]);
 });
 
