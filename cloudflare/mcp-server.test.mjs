@@ -149,3 +149,29 @@ test("Agent lifecycle tools deny callers without agents:write before service inv
  for(const response of denied)assert.equal((await response.json()).result.isError,true);
  assert.equal(called,false);
 });
+
+test("Agent usage summary and event list require both usage and Agent read scopes", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{
+  getAgentUsageSummary:async(auth,args)=>{seen.push({kind:"summary",auth,args});return {agent:{id:args.agentId},usage:{eventCount:3,units:9}};},
+  listAgentUsageEvents:async(auth,args)=>{seen.push({kind:"events",auth,args});return {items:[],nextCursor:null};},
+ }});
+ const scoped={tenantId:"tenant-12",scopes:["usage:read","agents:read"]};
+ const summary=await handle(req({jsonrpc:"2.0",id:240,method:"tools/call",params:{name:"agents.usage_summary",arguments:{agentId:"agent-1",since:100,until:200}}}),scoped);
+ assert.equal((await summary.json()).result.structuredContent.usage.units,9);
+ const events=await handle(req({jsonrpc:"2.0",id:241,method:"tools/call",params:{name:"agents.usage_events.list",arguments:{agentId:"agent-1",limit:10,after:"evt-1"}}}),scoped);
+ assert.deepEqual((await events.json()).result.structuredContent,{items:[],nextCursor:null});
+ assert.equal(seen.length,2);
+ assert.ok(seen.every(item=>item.auth.tenantId==="tenant-12"));
+ assert.equal(seen[1].args.after,"evt-1");
+});
+test("Agent usage read tools reject caller tenant overrides and invalid pagination", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getAgentUsageSummary:async()=>{called=true;},listAgentUsageEvents:async()=>{called=true;}}});
+ const scoped={tenantId:"tenant-12",scopes:["usage:read","agents:read"]};
+ const extra=await handle(req({jsonrpc:"2.0",id:242,method:"tools/call",params:{name:"agents.usage_summary",arguments:{agentId:"agent-1",tenantId:"tenant-other"}}}),scoped);
+ assert.equal((await extra.json()).error.code,-32602);
+ const invalid=await handle(req({jsonrpc:"2.0",id:243,method:"tools/call",params:{name:"agents.usage_events.list",arguments:{agentId:"agent-1",limit:101}}}),scoped);
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
