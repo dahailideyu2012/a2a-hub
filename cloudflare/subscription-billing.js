@@ -14,7 +14,7 @@ function safeCurrency(value){if(typeof value!=="string"||!/^[A-Z]{3}$/.test(valu
 
 
 export async function listBillingPlans(db) {
-  const result=await db.prepare("SELECT plan_code,included_units FROM plan_catalog WHERE active=1 ORDER BY plan_code ASC").all();
+  const result=await db.prepare("SELECT plan_code,included_units FROM plan_catalog WHERE active=1 ORDER BY plan_code ASC").bind().all();
   return {items:(result.results||[]).map(row=>({planCode:row.plan_code,includedUnits:Number(row.included_units)}))};
 }
 
