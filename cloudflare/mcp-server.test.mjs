@@ -106,3 +106,9 @@ test("billing.invoices.summary requires billing:read and returns structured aggr
  const denied=await handle(req({jsonrpc:"2.0",id:101,method:"tools/call",params:{name:"billing.invoices.summary",arguments:{}}}),{tenantId:"tenant-5",scopes:[]});
  assert.equal((await denied.json()).result.isError,true);
 });
+
+test("tools/list contains each MCP tool name exactly once", async () => {
+ const names = TOOL_DEFINITIONS.map((tool) => tool.name);
+ assert.equal(new Set(names).size, names.length);
+ assert.equal(names.filter((name) => name === "billing.invoices.summary").length, 1);
+});
