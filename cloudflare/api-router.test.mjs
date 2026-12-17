@@ -183,3 +183,24 @@ test("MCP usage analytics route through tenant-scoped event and daily queries", 
  assert.deepEqual((await daily.json()).result.structuredContent.days,[]);
  assert.ok(db.calls.some(x=>x.sql?.includes("strftime('%Y-%m-%d', occurred_at") && x.args[0]==="tenant-1"));
 });
+
+test("MCP audit.events.get performs tenant-bound lookup through the authenticated gateway", async () => {
+  const db=dbMock({keyScopes:[...scopes,"audit:read"]});
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{
+    jsonrpc:"2.0",id:350,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"audit-1"}},
+  }}),{A2A_HUB_DB:db});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).result.structuredContent,null);
+  assert.ok(db.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=? AND id=? LIMIT 1") &&
+    x.args[0]==="tenant-1" && x.args[1]==="audit-1"));
+});
+
+test("MCP audit.events.get rejects missing audit:read before event lookup", async () => {
+  const db=dbMock({keyScopes:[...scopes]});
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{
+    jsonrpc:"2.0",id:351,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"audit-1"}},
+  }}),{A2A_HUB_DB:db});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).result.isError,true);
+  assert.equal(db.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=? AND id=?")),false);
+});
