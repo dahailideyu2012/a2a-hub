@@ -125,7 +125,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/usage" || path === "/v1/usage/events" || path === "/v1/usage/daily" || path === "/v1/usage/forecast") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/audit/events" || path === "/v1/audit/events/export.csv") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription-events") return handleSubscriptionEventHistoryRequest(request, env.A2A_HUB_DB, identity);
-    const subscriptionEventsMatch = /^\\/v1\\/billing\\/subscriptions\\/([^/]+)\\/events$/.exec(path);
+    const subscriptionEventsMatch = /^\/v1\/billing\/subscriptions\/([^/]+)\/events$/.exec(path);
     if (subscriptionEventsMatch) {
       let pathSubscriptionId;
       try { pathSubscriptionId = decodeURIComponent(subscriptionEventsMatch[1]); }
