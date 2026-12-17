@@ -169,3 +169,12 @@ test("MCP api_keys.list reuses tenant-scoped safe API-key inventory", async () =
  assert.deepEqual((await response.json()).result.structuredContent,{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=?") && x.args[0]==="tenant-1"));
 });
+
+
+test("MCP api_keys.list reuses tenant-scoped safe API-key inventory", async () => {
+ const db=dbMock({keyScopes:[...scopes,"keys:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:92,method:"tools/call",params:{name:"api_keys.list",arguments:{status:"active"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).result.structuredContent,{items:[],nextCursor:null});
+ assert.ok(db.calls.some(x=>x.sql?.includes("SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=?") && x.args[0]==="tenant-1"));
+});
