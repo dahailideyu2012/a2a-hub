@@ -75,6 +75,14 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "api_keys.list",
+    description: "List API keys in the authenticated tenant; only safe key metadata is returned.",
+    inputSchema: { type: "object", properties: {
+      after: { type: "string", maxLength: 128 }, status: { type: "string", maxLength: 16 }, scope: { type: "string", maxLength: 64 },
+    }, additionalProperties: false },
+    scope: "keys:read", service: "listApiKeys",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
