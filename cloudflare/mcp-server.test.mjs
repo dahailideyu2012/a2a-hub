@@ -117,3 +117,35 @@ test("agents.get enforces agents:read and strict required/extra arguments before
  assert.equal((await extra.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+ 
+test("agents.register, heartbeat and disable require agents:write and pass authenticated tenant identity", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{
+  registerAgent:async(auth,args)=>{seen.push({kind:"register",auth,args});return {id:"agent-new",tenantId:auth.tenantId,status:"pending"};},
+  heartbeatAgent:async(auth,args)=>{seen.push({kind:"heartbeat",auth,args});return true;},
+  disableAgent:async(auth,args)=>{seen.push({kind:"disable",auth,args});return true;},
+ }});
+ const scoped={tenantId:"tenant-15",scopes:["agents:write"]};
+ const registration={externalId:"worker-15",name:"Worker 15",protocol:"a2a",endpoint:"https://agent.example.com/a2a",capabilities:{vision:true}};
+ const registered=await handle(req({jsonrpc:"2.0",id:170,method:"tools/call",params:{name:"agents.register",arguments:registration}}),scoped);
+ assert.equal((await registered.json()).result.structuredContent.tenantId,"tenant-15");
+ const heartbeat=await handle(req({jsonrpc:"2.0",id:171,method:"tools/call",params:{name:"agents.heartbeat",arguments:{agentId:"agent-15"}}}),scoped);
+ assert.equal((await heartbeat.json()).result.structuredContent,true);
+ const disabled=await handle(req({jsonrpc:"2.0",id:172,method:"tools/call",params:{name:"agents.disable",arguments:{agentId:"agent-15"}}}),scoped);
+ assert.equal((await disabled.json()).result.structuredContent,true);
+ assert.deepEqual(seen.map(x=>x.auth.tenantId),["tenant-15","tenant-15","tenant-15"]);
+ assert.deepEqual(seen.map(x=>x.kind),["register","heartbeat","disable"]);
+});
+
+test("Agent lifecycle tools deny callers without agents:write before service invocation", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{registerAgent:async()=>{called=true;},heartbeatAgent:async()=>{called=true;},disableAgent:async()=>{called=true;}}});
+ const denied=await Promise.all([
+  handle(req({jsonrpc:"2.0",id:173,method:"tools/call",params:{name:"agents.register",arguments:{externalId:"w",name:"Worker",protocol:"a2a"}}}),{tenantId:"tenant-1",scopes:[]}),
+  handle(req({jsonrpc:"2.0",id:174,method:"tools/call",params:{name:"agents.heartbeat",arguments:{agentId:"agent-1"}}}),{tenantId:"tenant-1",scopes:[]}),
+  handle(req({jsonrpc:"2.0",id:175,method:"tools/call",params:{name:"agents.disable",arguments:{agentId:"agent-1"}}}),{tenantId:"tenant-1",scopes:[]}),
+ ]);
+ for(const response of denied)assert.equal((await response.json()).result.isError,true);
+ assert.equal(called,false);
+});

@@ -1,7 +1,7 @@
 import { authenticateRequest, handleApiKeyRequest } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
-import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
+import { handleAgentRequest, discoverAgents, getAgent, registerAgent, heartbeatAgent, disableAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary } from "./usage-metering.js";
@@ -133,6 +133,9 @@ export async function routeApiRequest(request, env) {
         services: {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           getAgent: (authIdentity, args) => getAgent(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId),
+          registerAgent: (authIdentity, args) => registerAgent(env.A2A_HUB_DB, authIdentity.tenantId, args),
+          heartbeatAgent: (authIdentity, args) => heartbeatAgent(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId),
+          disableAgent: (authIdentity, args) => disableAgent(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),

@@ -45,6 +45,27 @@ function validateArguments(schema, value) {
 
 const TOOL_DEFINITIONS = [
   {
+    name: "agents.register",
+    description: "Register or refresh an Agent in the authenticated tenant using a public HTTPS endpoint.",
+    inputSchema: { type: "object", properties: {
+      externalId: { type: "string", minLength: 1, maxLength: 128 }, name: { type: "string", minLength: 1, maxLength: 120 },
+      protocol: { type: "string", minLength: 2, maxLength: 32 }, endpoint: { type: "string", maxLength: 2048 }, capabilities: { type: "object" },
+    }, required: ["externalId", "name", "protocol"], additionalProperties: false },
+    scope: "agents:write", service: "registerAgent",
+  },
+  {
+    name: "agents.heartbeat",
+    description: "Mark an Agent active in the authenticated tenant after a successful heartbeat.",
+    inputSchema: { type: "object", properties: { agentId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["agentId"], additionalProperties: false },
+    scope: "agents:write", service: "heartbeatAgent",
+  },
+  {
+    name: "agents.disable",
+    description: "Disable an Agent in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { agentId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["agentId"], additionalProperties: false },
+    scope: "agents:write", service: "disableAgent",
+  },
+  {
     name: "agents.get",
     description: "Get one Agent registered in the authenticated tenant by its tenant-scoped Agent ID.",
     inputSchema: { type: "object", properties: { agentId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["agentId"], additionalProperties: false },

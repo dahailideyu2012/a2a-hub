@@ -11,6 +11,7 @@ function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agen
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
    if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("INSERT INTO agents")) return agent;
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
@@ -169,4 +170,19 @@ test("MCP agents.get is wired to tenant-scoped Agent lookup", async () => {
  assert.equal(body.result.structuredContent.id,"agent-1");
  assert.equal(body.result.structuredContent.tenantId,"tenant-1");
  assert.ok(db.calls.some(x=>x.sql.includes("FROM agents WHERE tenant_id=? AND id=?")));
+});
+
+ 
+test("MCP Agent register, heartbeat and disable use the authenticated tenant gateway", async () => {
+ const db=dbMock();
+ const registration=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:180,method:"tools/call",params:{name:"agents.register",arguments:{externalId:"worker-1",name:"Worker One",protocol:"a2a",endpoint:"https://agent.example.com/a2a",capabilities:{vision:true}}}}}),{A2A_HUB_DB:db});
+ assert.equal(registration.status,200);
+ assert.equal((await registration.json()).result.structuredContent.tenantId,"tenant-1");
+ assert.ok(db.calls.some(x=>x.sql?.includes("INSERT INTO agents") && x.args[1]==="tenant-1"));
+ const heartbeat=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:181,method:"tools/call",params:{name:"agents.heartbeat",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await heartbeat.json()).result.structuredContent,true);
+ assert.ok(db.calls.some(x=>x.sql?.includes("UPDATE agents SET status='active'") && x.args[1]==="tenant-1"));
+ const disabled=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:182,method:"tools/call",params:{name:"agents.disable",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await disabled.json()).result.structuredContent,true);
+ assert.ok(db.calls.some(x=>x.sql?.includes("UPDATE agents SET status='disabled'") && x.args[1]==="tenant-1"));
 });
