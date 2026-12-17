@@ -117,3 +117,18 @@ test("agents.get enforces agents:read and strict required/extra arguments before
  assert.equal((await extra.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+
+test("tasks.get and tasks.list require tasks:read and pass only authenticated tenant identity", async () => {
+ let seen=[];
+ const handle=createMcpHandler({services:{getTask:async(auth,args)=>{seen.push({kind:"get",auth,args});return {id:args.taskId};},listTasks:async(auth,args)=>{seen.push({kind:"list",auth,args});return {items:[],nextCursor:null};}}});
+ const scoped={tenantId:"tenant-7",scopes:["tasks:read"]};
+ const one=await handle(req({jsonrpc:"2.0",id:80,method:"tools/call",params:{name:"tasks.get",arguments:{taskId:"task-1"}}}),scoped);
+ assert.equal((await one.json()).result.structuredContent.id,"task-1");
+ const many=await handle(req({jsonrpc:"2.0",id:81,method:"tools/call",params:{name:"tasks.list",arguments:{contextId:"ctx-1",status:"working",after:"task-0"}}}),scoped);
+ assert.deepEqual((await many.json()).result.structuredContent,{items:[],nextCursor:null});
+ assert.equal(seen[0].auth.tenantId,"tenant-7");
+ assert.deepEqual(seen[1].args,{contextId:"ctx-1",status:"working",after:"task-0"});
+ const denied=await handle(req({jsonrpc:"2.0",id:82,method:"tools/call",params:{name:"tasks.list",arguments:{}}}),{tenantId:"tenant-7",scopes:[]});
+ assert.equal((await denied.json()).result.isError,true);
+});
