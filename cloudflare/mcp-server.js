@@ -100,6 +100,20 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "getUsageDailySeries",
   },
   {
+    name: "billing.plans.list",
+    description: "List active billing plans and their included usage allowance for the authenticated tenant.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "billing:read", service: "listBillingPlans",
+  },
+  {
+    name: "billing.plans.get",
+    description: "Get one active billing plan by plan code.",
+    inputSchema: { type: "object", properties: {
+      planCode: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["planCode"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingPlan",
+  },
+  {
     name: "billing.subscription.events.list",
     description: "List subscription lifecycle events for the authenticated tenant within a bounded 366-day window.",
     inputSchema: { type: "object", properties: {
