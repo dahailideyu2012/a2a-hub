@@ -104,6 +104,16 @@ const TOOL_DEFINITIONS = [
     scope: "keys:admin", service: "revokeApiKeys",
   },
   {
+    name: "api_keys.usage_summary",
+    description: "Read bounded usage aggregates for one API key in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      apiKeyId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 },
+      until: { type: "integer", minimum: 1 },
+    }, required: ["apiKeyId"], additionalProperties: false },
+    scope: "usage:read", service: "getApiKeyUsageSummary",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

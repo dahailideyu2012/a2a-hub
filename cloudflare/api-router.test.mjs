@@ -175,3 +175,12 @@ test("MCP API-key create and revocation use tenant-bound writes and audit actor"
  assert.equal((await revoked.json()).result.structuredContent.status,"revoked");
  assert.ok(db.calls.some(x=>x.batch && x.statements[0].sql.includes("UPDATE api_keys SET status='revoked'") && x.statements[0].args[0]==="tenant-1"));
 });
+
+
+test("API-key usage summary enforces keys:read at the Worker service boundary", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:330,method:"tools/call",params:{name:"api_keys.usage_summary",arguments:{apiKeyId:"key-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys k LEFT JOIN usage_events")),false);
+});

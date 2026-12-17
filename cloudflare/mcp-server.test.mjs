@@ -125,3 +125,25 @@ test("API-key lifecycle rejects malformed arrays and denies scopes before servic
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(called,false);
 });
+
+
+test("API-key usage summary MCP requires usage:read and Worker service enforces keys:read", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{getApiKeyUsageSummary:async(auth,args)=>{seen.push({auth,args});return {apiKeyId:args.apiKeyId,period:{since:100,until:200},usage:{eventCount:2,units:7},byEventType:[]};}}});
+ const scoped={tenantId:"tenant-key-usage",scopes:["usage:read","keys:read"]};
+ const ok=await handle(req({jsonrpc:"2.0",id:311,method:"tools/call",params:{name:"api_keys.usage_summary",arguments:{apiKeyId:"key-1",since:100,until:200}}}),scoped);
+ assert.equal((await ok.json()).result.structuredContent.usage.units,7);
+ assert.equal(seen[0].auth.tenantId,"tenant-key-usage");
+ assert.deepEqual(seen[0].args,{apiKeyId:"key-1",since:100,until:200});
+ assert.equal(seen.length,1);
+});
+test("API-key usage summary MCP rejects tenant injection and invalid time bounds", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getApiKeyUsageSummary:async()=>{called=true;return {};}}});
+ const scoped={tenantId:"tenant-key-usage",scopes:["usage:read","keys:read"]};
+ const extra=await handle(req({jsonrpc:"2.0",id:313,method:"tools/call",params:{name:"api_keys.usage_summary",arguments:{apiKeyId:"key-1",tenantId:"tenant-other"}}}),scoped);
+ assert.equal((await extra.json()).error.code,-32602);
+ const invalid=await handle(req({jsonrpc:"2.0",id:314,method:"tools/call",params:{name:"api_keys.usage_summary",arguments:{apiKeyId:"key-1",until:0}}}),scoped);
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
