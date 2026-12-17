@@ -104,6 +104,19 @@ const TOOL_DEFINITIONS = [
     scope: "keys:admin", service: "revokeApiKeys",
   },
   {
+    name: "api_keys.usage_events.list",
+    description: "List tenant-scoped usage events for one API key with bounded time filters and stable cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      apiKeyId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 },
+      until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      eventType: { type: "string", maxLength: 64 },
+    }, required: ["apiKeyId"], additionalProperties: false },
+    scope: "usage:read", service: "listApiKeyUsageEvents",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

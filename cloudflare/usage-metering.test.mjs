@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, getApiKeyUsageSummary, handleApiKeyUsageSummaryRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, getApiKeyUsageSummary, handleApiKeyUsageSummaryRequest, listApiKeyUsageEvents, handleApiKeyUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -289,4 +289,38 @@ test("API key usage summary route enforces both scopes before DB and validates q
   const missing = await handleApiKeyUsageSummaryRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["keys:read", "usage:read"] }, "key-1");
   assert.equal(missing.status, 404);
   assert.equal(calls, 1);
+});
+
+
+test("API-key usage events are tenant/key/time bound with stable cursor pagination", async () => {
+ const calls=[];
+ const db={prepare(sql){return{bind(...args){return{
+  async first(){calls.push({sql,args});return calls.length===1?{id:"key-1"}:{id:"evt-b",occurred_at:123};},
+  async all(){calls.push({sql,args});return{results:[{id:"evt-c",event_type:"task.completed",units:3,agent_id:"agent-1",occurred_at:123},{id:"evt-d",event_type:"task.completed",units:2,agent_id:"agent-1",occurred_at:124}]};}
+ };}};}};
+ const out=await listApiKeyUsageEvents(db,"tenant-1","key-1",{since:100,until:200,after:"evt-b",limit:2,eventType:"task.completed",now:100});
+ assert.equal(out.items[0].id,"evt-c");
+ assert.deepEqual(out.items[0],{id:"evt-c",eventType:"task.completed",units:3,agentId:"agent-1",occurredAt:123});
+ assert.match(calls[1].sql,/u\.tenant_id=k\.tenant_id AND u\.api_key_id=k\.id/);
+ assert.match(calls[1].sql,/k\.tenant_id=\? AND k\.id=\?/);
+ assert.match(calls[2].sql,/occurred_at>\? OR \(u\.occurred_at=\? AND u\.id>\?\)/);
+ assert.match(calls[2].sql,/ORDER BY u\.occurred_at ASC,u\.id ASC/);
+ assert.deepEqual(calls[2].args,["tenant-1","key-1",100,200,123,123,"evt-b","task.completed","task.completed",3]);
+});
+test("API-key usage events reject foreign cursors, invalid filters and missing tenant keys", async () => {
+ const db={prepare(sql){return{bind(){return{async first(){return sql.includes("SELECT id FROM api_keys")?{id:"key-1"}:null;},async all(){return{results:[]};}};}};}};
+ await assert.rejects(()=>listApiKeyUsageEvents(db,"tenant-1","key-1",{since:100,until:200,after:"foreign"}),/cursor is invalid/);
+ await assert.rejects(()=>listApiKeyUsageEvents(db,"tenant-1","key-1",{since:1,until:40000000}),/366 days/);
+ const missing={prepare(){return{bind(){return{async first(){return null;}};}};}};
+ assert.equal(await listApiKeyUsageEvents(missing,"tenant-1","foreign",{since:1,until:2}),null);
+});
+test("API-key usage event HTTP route enforces both scopes and rejects malformed filters before DB", async () => {
+ let calls=0;
+ const db={prepare(){calls++;return{bind(){return{async first(){return null;},async all(){return{results:[]};}};}};}};
+ const url="https://hub/v1/api-keys/key-1/usage/events?since=1&until=2";
+ const denied=await handleApiKeyUsageEventsRequest(new Request(url),db,{tenantId:"tenant-1",scopes:["usage:read"]},"key-1");
+ assert.equal(denied.status,403);
+ const invalid=await handleApiKeyUsageEventsRequest(new Request(url+"&unknown=x"),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
+ assert.equal(invalid.status,400);
+ assert.equal(calls,0);
 });
