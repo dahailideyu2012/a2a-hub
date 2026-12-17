@@ -170,3 +170,14 @@ test("MCP agents.get is wired to tenant-scoped Agent lookup", async () => {
  assert.equal(body.result.structuredContent.tenantId,"tenant-1");
  assert.ok(db.calls.some(x=>x.sql.includes("FROM agents WHERE tenant_id=? AND id=?")));
 });
+
+
+test("MCP messages.get and messages.list use authenticated tenant message queries", async () => {
+ const db=dbMock({keyScopes:[...scopes,"messages:read"]});
+ const one=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:113,method:"tools/call",params:{name:"messages.get",arguments:{messageId:"msg-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await one.json()).result.structuredContent,null);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM messages WHERE tenant_id=? AND id=?") && x.args[0]==="tenant-1" && x.args[1]==="msg-1"));
+ const many=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:114,method:"tools/call",params:{name:"messages.list",arguments:{conversationId:"conv-1"}}}}),{A2A_HUB_DB:db});
+ assert.deepEqual((await many.json()).result.structuredContent,{items:[],nextCursor:null});
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM messages WHERE tenant_id=? AND conversation_id=?") && x.args[0]==="tenant-1" && x.args[1]==="conv-1"));
+});
