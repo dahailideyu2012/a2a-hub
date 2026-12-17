@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, getApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null, changes = 1) {
   const calls = [];
@@ -355,4 +355,41 @@ test("bulk API-key HTTP revocation returns counts without disclosing requested i
  assert.deepEqual(await response.json(),{revokedCount:1,notFoundCount:0,reasonCode:"owner_request"});
  assert.equal(db.calls.length,2);
  assert.doesNotMatch(JSON.stringify(db.calls),/rawKey|key_hash/);
+});
+
+test("API key detail returns tenant-scoped safe metadata without hashes", async () => {
+ const calls=[];
+ const row={id:"key-1",label:"Production",key_prefix:"a2a_live_abc",scopes_json:'["tasks:read"]',status:"active",created_at:10,expires_at:900,last_used_at:20};
+ const db={prepare(sql){return {bind(...args){return {async first(){calls.push({sql,args});return row;}};}};}};
+ const item=await getApiKey(db,"tenant-1","key-1");
+ assert.deepEqual(item,{id:"key-1",label:"Production",prefix:"a2a_live_abc",scopes:["tasks:read"],status:"active",createdAt:10,expiresAt:900,lastUsedAt:20});
+ assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
+ assert.deepEqual(calls[0].args,["tenant-1","key-1"]);
+ assert.doesNotMatch(calls[0].sql,/key_hash/);
+ assert.doesNotMatch(JSON.stringify(item),/key_hash|rawKey|secret/);
+});
+
+test("API key detail returns null for a tenant miss and validates identifiers", async () => {
+ const db={prepare(sql){return {bind(...args){return {async first(){return null;}};}};}};
+ assert.equal(await getApiKey(db,"tenant-1","foreign-key"),null);
+ await assert.rejects(()=>getApiKey(db,"tenant-1","../foreign"),/keyId/);
+});
+
+test("API key detail HTTP route enforces keys:read before DB and hides foreign keys", async () => {
+ const deniedDb=fakeDb();
+ const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/key-1"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const missingDb=fakeDb(null);
+ const missing=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/foreign-key"),missingDb,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(missing.status,404);
+ assert.equal((await missing.json()).error,"api_key_not_found");
+ assert.deepEqual(missingDb.calls[0].args,["tenant-1","foreign-key"]);
+});
+
+test("API key detail rejects query parameters before DB access", async () => {
+ const db=fakeDb();
+ const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/key-1?includeSecret=true"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(response.status,400);
+ assert.equal(db.calls.length,0);
 });
