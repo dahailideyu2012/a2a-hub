@@ -39,6 +39,8 @@ function validateArguments(schema, value) {
     const actual = value[key];
     if (spec.type === "string" && (typeof actual !== "string" || (spec.minLength && actual.length < spec.minLength) || (spec.maxLength && actual.length > spec.maxLength))) return "invalid string argument: " + key;
     if (spec.type === "object" && (!actual || typeof actual !== "object" || Array.isArray(actual))) return "invalid object argument: " + key;
+    if (spec.type === "integer" && (!Number.isSafeInteger(actual) || (spec.minimum !== undefined && actual < spec.minimum) || (spec.maximum !== undefined && actual > spec.maximum))) return "invalid integer argument: " + key;
+    if (spec.enum && !spec.enum.includes(actual)) return "invalid enum argument: " + key;
   }
   return null;
 }
@@ -73,6 +75,25 @@ const TOOL_DEFINITIONS = [
       task: { type: "object" },
     }, required: ["contextId", "initiatorAgentId", "idempotencyKey", "task"], additionalProperties: false },
     scope: "tasks:write", service: "submitTask",
+  },
+  {
+    name: "tasks.get",
+    description: "Read one A2A task owned by the authenticated tenant.",
+    inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:read", service: "getTask",
+  },
+  {
+    name: "tasks.list",
+    description: "Poll tenant-owned A2A tasks with bounded incremental update filters.",
+    inputSchema: { type: "object", properties: {
+      contextId: { type: "string", minLength: 1, maxLength: 128 },
+      status: { type: "string", enum: ["submitted", "working", "input_required", "completed", "failed", "canceled"] },
+      updatedSince: { type: "integer", minimum: 0 },
+      updatedUntil: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", minLength: 1, maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "tasks:read", service: "listTasks",
   },
   {
     name: "usage.summary",
