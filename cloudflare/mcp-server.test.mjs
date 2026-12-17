@@ -97,3 +97,20 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+test("MCP agents.discover forwards protocol and bounded pagination filters", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{discoverAgents:async(auth,args)=>{seen={auth,args};return {items:[{id:"agent-2"}],nextCursor:null};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:70,method:"tools/call",params:{name:"agents.discover",arguments:{capability:"code-review",protocol:"a2a",limit:10,after:"agent-1"}}}),identity);
+ const body=await response.json();
+ assert.equal(body.result.structuredContent.items[0].id,"agent-2");
+ assert.equal(seen.auth.tenantId,"tenant-1");
+ assert.deepEqual(seen.args,{capability:"code-review",protocol:"a2a",limit:10,after:"agent-1"});
+});
+test("MCP agents.discover rejects invalid page bounds before service", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{discoverAgents:async()=>{called=true;return {};}}});
+ const invalid=await handle(req({jsonrpc:"2.0",id:71,method:"tools/call",params:{name:"agents.discover",arguments:{capability:"code-review",limit:101}}}),identity);
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
