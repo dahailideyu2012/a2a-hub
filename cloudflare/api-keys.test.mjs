@@ -356,3 +356,21 @@ test("bulk API-key HTTP revocation returns counts without disclosing requested i
  assert.equal(db.calls.length,2);
  assert.doesNotMatch(JSON.stringify(db.calls),/rawKey|key_hash/);
 });
+
+test("API key scope catalog is scope-first and only exposes assignable scopes", async () => {
+ const db=mockDb();
+ const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/scopes"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(denied.status,403);
+ assert.equal(db.calls.length,0);
+ const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/scopes"),db,{tenantId:"tenant-1",scopes:["keys:write","agents:read"]});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.deepEqual(body.items.map(x=>x.scope),["agents:read","keys:write"]);
+ assert.equal(body.wildcardAssignable,false);
+ assert.equal(db.calls.length,0);
+ const admin=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/scopes"),db,{tenantId:"tenant-1",scopes:["keys:write","keys:admin"]});
+ assert.equal(admin.status,200);
+ const adminBody=await admin.json();
+ assert.ok(adminBody.items.length>=15);
+ assert.equal(adminBody.wildcardAssignable,true);
+});
