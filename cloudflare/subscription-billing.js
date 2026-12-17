@@ -276,7 +276,7 @@ export async function handleBillingReadRequest(request,db,identity){
       }));
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
-    const providerEventMatch = /^\\/v1\\/billing\\/events\\/([^/]+)$/.exec(url.pathname);
+    const providerEventMatch = /^\/v1\/billing\/events\/([^/]+)$/.exec(url.pathname);
     if (providerEventMatch) {
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
       if (url.search) return json({ error: "invalid_billing_parameter" }, 400);
