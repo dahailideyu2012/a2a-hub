@@ -45,7 +45,6 @@ function validateArguments(schema, value) {
 
 const TOOL_DEFINITIONS = [
   {
-  {
     name: "agents.get",
     description: "Get one Agent registered in the authenticated tenant by its tenant-scoped Agent ID.",
     inputSchema: { type: "object", properties: { agentId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["agentId"], additionalProperties: false },
