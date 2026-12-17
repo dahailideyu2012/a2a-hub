@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scheduleSubscriptionCancellation, handleSubscriptionLifecycleRequest, listSubscriptionEvents, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
+import { scheduleSubscriptionCancellation, resumeSubscriptionCancellation, handleSubscriptionLifecycleRequest, listSubscriptionEvents, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
 
 function mockDb({ prior = null, current = { id: "sub-1", status: "active", cancel_at_period_end: 0 }, allRows = [], results = [{ meta: { changes: 1 } }, { meta: { changes: 1 } }] } = {}) {
   const calls = [];
@@ -222,4 +222,43 @@ test("subscription event status filters reject malformed values before DB access
   assert.equal(response.status,400,query);
  }
  assert.equal(db.calls.length,0);
+});
+
+test("resuming a scheduled cancellation is tenant-fenced and atomically appends an event", async () => {
+ const db=mockDb({current:{id:"sub-1",status:"active",cancel_at_period_end:1}});
+ const result=await resumeSubscriptionCancellation(db,{tenantId:"tenant-1",subscriptionId:"sub-1",idempotencyKey:"resume-1",now:60});
+ assert.equal(result.resumed,true);
+ assert.equal(result.replayed,false);
+ assert.equal(db.calls.length,4);
+ assert.match(db.calls[2].sql,/UPDATE subscriptions SET cancel_at_period_end=0/);
+ assert.deepEqual(db.calls[2].args,[60,"tenant-1","sub-1"]);
+ assert.match(db.calls[3].sql,/subscription\.cancellation_unscheduled/);
+ assert.deepEqual(db.calls[3].args,[result.eventId,"resume-1",60,"tenant-1","sub-1"]);
+});
+test("resuming a cancellation is idempotent and rejects mismatched replay keys", async () => {
+ const replay=mockDb({prior:{subscription_id:"sub-1",event_type:"subscription.cancellation_unscheduled"}});
+ assert.deepEqual(await resumeSubscriptionCancellation(replay,{tenantId:"tenant-1",subscriptionId:"sub-1",idempotencyKey:"resume-1",now:60}),{resumed:true,replayed:true});
+ assert.equal(replay.calls.length,1);
+ const conflict=mockDb({prior:{subscription_id:"sub-2",event_type:"subscription.cancellation_unscheduled"}});
+ await assert.rejects(()=>resumeSubscriptionCancellation(conflict,{tenantId:"tenant-1",subscriptionId:"sub-1",idempotencyKey:"resume-1",now:60}),e=>e.code==="idempotency_conflict");
+ assert.equal(conflict.calls.length,1);
+});
+test("resuming requires an active scheduled cancellation", async () => {
+ const db=mockDb({current:{id:"sub-1",status:"active",cancel_at_period_end:0}});
+ await assert.rejects(()=>resumeSubscriptionCancellation(db,{tenantId:"tenant-1",subscriptionId:"sub-1",idempotencyKey:"resume-1",now:60}),e=>e.code==="subscription_not_resumable");
+ assert.equal(db.calls.length,2);
+});
+test("resume-cancellation HTTP route enforces billing:write before body or DB", async () => {
+ const db=mockDb();
+ const denied=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/sub-1/resume-cancellation",{method:"POST",body:"not-json"}),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(denied.status,403);
+ assert.equal(db.calls.length,0);
+});
+test("resume-cancellation HTTP route returns accepted transition result", async () => {
+ const db=mockDb({current:{id:"sub-1",status:"active",cancel_at_period_end:1}});
+ const response=await handleSubscriptionLifecycleRequest(new Request("https://hub/v1/billing/subscriptions/sub-1/resume-cancellation",{
+  method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({idempotencyKey:"resume-1"}),
+ }),db,{tenantId:"tenant-1",scopes:["billing:write"]});
+ assert.equal(response.status,202);
+ assert.equal((await response.json()).resumed,true);
 });
