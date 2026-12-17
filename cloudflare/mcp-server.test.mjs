@@ -97,3 +97,16 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+
+test("audit.events.list requires audit:read and passes only safe filter arguments", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{listAuditEvents:async(auth,args)=>{seen={auth,args};return {items:[{id:"evt-1",action:"api_key.revoked",metadata:{reasonCode:"rotation"}}],nextCursor:null};}}});
+ const scoped={tenantId:"tenant-6",scopes:["audit:read"]};
+ const allowed=await handle(req({jsonrpc:"2.0",id:120,method:"tools/call",params:{name:"audit.events.list",arguments:{action:"api_key.revoked",resourceType:"api_key",outcome:"success"}}}),scoped);
+ assert.deepEqual((await allowed.json()).result.structuredContent,{items:[{id:"evt-1",action:"api_key.revoked",metadata:{reasonCode:"rotation"}}],nextCursor:null});
+ assert.equal(seen.auth.tenantId,"tenant-6");
+ assert.deepEqual(seen.args,{action:"api_key.revoked",resourceType:"api_key",outcome:"success"});
+ const denied=await handle(req({jsonrpc:"2.0",id:121,method:"tools/call",params:{name:"audit.events.list",arguments:{}}}),{tenantId:"tenant-6",scopes:[]});
+ assert.equal((await denied.json()).result.isError,true);
+});
