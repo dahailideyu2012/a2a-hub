@@ -188,3 +188,14 @@ test("tenant monthly usage forecast is routed through the authenticated tenant g
  assert.equal((await response.json()).error,"tenant_not_found");
  assert.ok(db.calls.some(x=>x.sql?.includes("SUM(u.units)") && x.sql?.includes("WHERE t.id=?")));
 });
+
+
+test("MCP billing.invoices.summary uses authenticated tenant aggregation", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:102,method:"tools/call",params:{name:"billing.invoices.summary",arguments:{}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).result.structuredContent,{groups:[]});
+ const query=db.calls.find(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=? GROUP BY currency,status"));
+ assert.ok(query);
+ assert.deepEqual(query.args,["tenant-1"]);
+});
