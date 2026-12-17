@@ -89,8 +89,6 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:read", service: "listTasks",
   },
   {
-
-  {
     name: "tasks.cancel",
     description: "Cancel a pending A2A task in the authenticated tenant.",
     inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
