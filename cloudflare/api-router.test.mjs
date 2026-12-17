@@ -188,3 +188,14 @@ test("tenant monthly usage forecast is routed through the authenticated tenant g
  assert.equal((await response.json()).error,"tenant_not_found");
  assert.ok(db.calls.some(x=>x.sql?.includes("SUM(u.units)") && x.sql?.includes("WHERE t.id=?")));
 });
+
+
+test("MCP billing subscription list and summary use authenticated tenant queries", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+ const list=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:133,method:"tools/call",params:{name:"billing.subscriptions.list",arguments:{status:"active"}}}}),{A2A_HUB_DB:db});
+ assert.deepEqual((await list.json()).result.structuredContent,{items:[],nextCursor:null});
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=?") && x.args[0]==="tenant-1"));
+ const summary=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:134,method:"tools/call",params:{name:"billing.subscriptions.summary",arguments:{}}}}),{A2A_HUB_DB:db});
+ assert.deepEqual((await summary.json()).result.structuredContent,{groups:[]});
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscriptions WHERE tenant_id=? GROUP BY status,plan_code") && x.args[0]==="tenant-1"));
+});

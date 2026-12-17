@@ -97,3 +97,18 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+
+test("billing.subscriptions.list and summary require billing:read and remain tenant-scoped", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{listBillingSubscriptions:async(auth,args)=>{seen={auth,args};return {items:[],nextCursor:null};},getBillingSubscriptionSummary:async(auth)=>({tenantId:auth.tenantId,groups:[]})}});
+ const scoped={tenantId:"tenant-4",scopes:["billing:read"]};
+ const list=await handle(req({jsonrpc:"2.0",id:130,method:"tools/call",params:{name:"billing.subscriptions.list",arguments:{status:"active",planCode:"pro",provider:"stripe",after:"sub-0"}}}),scoped);
+ assert.deepEqual((await list.json()).result.structuredContent,{items:[],nextCursor:null});
+ assert.equal(seen.auth.tenantId,"tenant-4");
+ assert.deepEqual(seen.args,{status:"active",planCode:"pro",provider:"stripe",after:"sub-0"});
+ const summary=await handle(req({jsonrpc:"2.0",id:131,method:"tools/call",params:{name:"billing.subscriptions.summary",arguments:{}}}),scoped);
+ assert.deepEqual((await summary.json()).result.structuredContent,{tenantId:"tenant-4",groups:[]});
+ const denied=await handle(req({jsonrpc:"2.0",id:132,method:"tools/call",params:{name:"billing.subscriptions.summary",arguments:{}}}),{tenantId:"tenant-4",scopes:[]});
+ assert.equal((await denied.json()).result.isError,true);
+});

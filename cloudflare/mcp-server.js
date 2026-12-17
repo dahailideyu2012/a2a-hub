@@ -75,6 +75,18 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "billing.subscriptions.list",
+    description: "List subscriptions for the authenticated tenant with optional status, plan, provider and cursor filters.",
+    inputSchema: { type: "object", properties: { after: { type: "string", maxLength: 128 }, status: { type: "string", maxLength: 24 }, planCode: { type: "string", maxLength: 128 }, provider: { type: "string", maxLength: 128 } }, additionalProperties: false },
+    scope: "billing:read", service: "listBillingSubscriptions",
+  },
+  {
+    name: "billing.subscriptions.summary",
+    description: "Summarize subscription counts and scheduled cancellations by status and plan for the authenticated tenant.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "billing:read", service: "getBillingSubscriptionSummary",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
