@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMcpHandler, TOOL_DEFINITIONS } from "./mcp-server.js";
 
-const identity = { tenantId: "tenant-1", scopes: ["agents:read", "messages:send", "tasks:write", "usage:read"] };
+const identity = { tenantId: "tenant-1", scopes: ["agents:read", "messages:send", "tasks:write", "tasks:read", "usage:read"] };
 function req(body, headers = {}) {
  return new Request("https://hub/mcp", { method:"POST", headers:{"content-type":"application/json","accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-06-18",...headers}, body:JSON.stringify(body) });
 }
@@ -96,4 +96,29 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  assert.equal(eventStreamExcluded.status,406);
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
+});
+
+test("MCP task get and incremental list tools use the authenticated tenant", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{
+  getTask:async(auth,args)=>{seen.push({name:"get",auth,args});return {id:args.taskId,status:"working"};},
+  listTasks:async(auth,args)=>{seen.push({name:"list",auth,args});return {items:[],nextCursor:null};},
+ }});
+ const one=await handle(req({jsonrpc:"2.0",id:50,method:"tools/call",params:{name:"tasks.get",arguments:{taskId:"task-1"}}}),identity);
+ const many=await handle(req({jsonrpc:"2.0",id:51,method:"tools/call",params:{name:"tasks.list",arguments:{updatedSince:100,updatedUntil:200,limit:20}}}),identity);
+ assert.equal((await one.json()).result.structuredContent.status,"working");
+ assert.deepEqual((await many.json()).result.structuredContent.items,[]);
+ assert.equal(seen[0].auth.tenantId,"tenant-1");
+ assert.deepEqual(seen[1].args,{updatedSince:100,updatedUntil:200,limit:20});
+});
+test("MCP task polling enforces tasks:read and rejects invalid filter arguments", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{listTasks:async()=>{called=true;return {};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:52,method:"tools/call",params:{name:"tasks.list",arguments:{}}}),{tenantId:"tenant-1",scopes:["tasks:write"]});
+ assert.equal((await denied.json()).result.isError,true);
+ const invalid=await handle(req({jsonrpc:"2.0",id:53,method:"tools/call",params:{name:"tasks.list",arguments:{limit:101}}}),identity);
+ assert.equal((await invalid.json()).error.code,-32602);
+ const badStatus=await handle(req({jsonrpc:"2.0",id:54,method:"tools/call",params:{name:"tasks.list",arguments:{status:"unknown"}}}),identity);
+ assert.equal((await badStatus.json()).error.code,-32602);
+ assert.equal(called,false);
 });
