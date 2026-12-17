@@ -132,6 +132,7 @@ export async function routeApiRequest(request, env) {
       const handler = createMcpHandler({
         services: {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
+          getAgent: (authIdentity, args) => getAgent(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
