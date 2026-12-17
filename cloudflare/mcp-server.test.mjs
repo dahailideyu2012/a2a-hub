@@ -97,3 +97,12 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+
+test("billing.invoices.summary requires billing:read and returns structured aggregates", async () => {
+ const handle=createMcpHandler({services:{getBillingInvoiceSummary:async(auth)=>({tenantId:auth.tenantId,groups:[]})}});
+ const allowed=await handle(req({jsonrpc:"2.0",id:100,method:"tools/call",params:{name:"billing.invoices.summary",arguments:{}}}),{tenantId:"tenant-5",scopes:["billing:read"]});
+ assert.deepEqual((await allowed.json()).result.structuredContent,{tenantId:"tenant-5",groups:[]});
+ const denied=await handle(req({jsonrpc:"2.0",id:101,method:"tools/call",params:{name:"billing.invoices.summary",arguments:{}}}),{tenantId:"tenant-5",scopes:[]});
+ assert.equal((await denied.json()).result.isError,true);
+});
