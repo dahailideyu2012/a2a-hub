@@ -204,11 +204,27 @@ export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",s
   };
 }
 
+export async function listBillingPlans(db) {
+  const result = await db.prepare(
+    "SELECT plan_code,included_units FROM plan_catalog WHERE active=1 ORDER BY included_units ASC,plan_code ASC",
+  ).all();
+  return {
+    items: (result.results || []).map((row) => ({
+      planCode: row.plan_code,
+      includedUnits: Number(row.included_units),
+    })),
+  };
+}
+
 export async function handleBillingReadRequest(request,db,identity){
   if(!identity?.tenantId)return json({error:"unauthorized"},401);
   if(!(identity.scopes||[]).some(s=>s==="*"||s==="billing:read"))return json({error:"insufficient_scope"},403);
   const url=new URL(request.url);
   try{
+    if(request.method==="GET"&&url.pathname==="/v1/billing/plans"){
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      return json(await listBillingPlans(db));
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions/summary"){
       if(url.search)return json({error:"invalid_billing_parameter"},400);
       return json(await getBillingSubscriptionSummary(db,identity.tenantId));
