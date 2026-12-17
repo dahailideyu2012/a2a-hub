@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary,listBillingSubscriptionEvents} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,getBillingProviderEvent,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary,listBillingSubscriptionEvents} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -476,4 +476,30 @@ test("subscription event timeline route checks scope before DB and validates que
  const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/sub-1/events?tenantId=tenant-2"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(invalid.status,400);
  assert.equal(invalidDb.calls.length,0);
+});
+
+test("provider event detail is tenant-scoped and exposes metadata only", async () => {
+ const db=dbMock({firstRows:[{id:"event-1",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:100,processed_at:110,rejection_code:null}]});
+ const out=await getBillingProviderEvent(db,"tenant-1","event-1");
+ assert.deepEqual(out,{id:"event-1",provider:"stripe",providerEventId:"evt_1",type:"invoice.paid",status:"applied",receivedAt:100,processedAt:110,rejectionCode:null});
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","event-1"]);
+ assert.doesNotMatch(JSON.stringify(out),/payload|digest|secret|signature/i);
+});
+test("provider event detail returns null for foreign or missing identifiers",async()=>{
+ const db=dbMock({firstRows:[null]});
+ assert.equal(await getBillingProviderEvent(db,"tenant-1","foreign-event"),null);
+ assert.equal(db.calls.length,1);
+});
+test("provider event detail HTTP route is read-only, tenant-scoped and rejects query overrides",async()=>{
+ const db=dbMock({firstRows:[{id:"event-1",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:100,processed_at:110,rejection_code:null}]});
+ const ok=await handleBillingReadRequest(new Request("https://hub/v1/billing/events/event-1"),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(ok.status,200);
+ assert.equal((await ok.json()).event.id,"event-1");
+ const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/events/event-1?tenantId=tenant-2"),db,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(invalid.status,400);
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/events/event-1"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
 });
