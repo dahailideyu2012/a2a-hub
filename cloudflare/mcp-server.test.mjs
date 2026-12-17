@@ -125,3 +125,26 @@ test("API-key lifecycle rejects malformed arrays and denies scopes before servic
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(called,false);
 });
+
+test("api_keys.usage_daily requires usage:read and keys:read before querying", async () => {
+ let seen;
+ const handle = createMcpHandler({ services: {
+  getApiKeyUsageDailySeries: async (auth, args) => { seen = { auth, args }; return { apiKeyId: args.apiKeyId, days: [] }; },
+ }});
+ const allowed = await handle(req({jsonrpc:"2.0",id:220,method:"tools/call",params:{name:"api_keys.usage_daily",arguments:{apiKeyId:"key-1",since:100,until:200,eventType:"task.completed"}}}),{tenantId:"tenant-9",scopes:["usage:read","keys:read"]});
+ assert.deepEqual((await allowed.json()).result.structuredContent,{apiKeyId:"key-1",days:[]});
+ assert.equal(seen.auth.tenantId,"tenant-9");
+ assert.equal(seen.args.apiKeyId,"key-1");
+ const denied = await handle(req({jsonrpc:"2.0",id:221,method:"tools/call",params:{name:"api_keys.usage_daily",arguments:{apiKeyId:"key-1"}}}),{tenantId:"tenant-9",scopes:["keys:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(seen.args.apiKeyId,"key-1");
+});
+test("api_keys.usage_daily rejects caller-supplied tenant and invalid bounds", async () => {
+ let called = false;
+ const handle = createMcpHandler({ services: { getApiKeyUsageDailySeries: async () => { called = true; return {}; } }});
+ const extra = await handle(req({jsonrpc:"2.0",id:222,method:"tools/call",params:{name:"api_keys.usage_daily",arguments:{apiKeyId:"key-1",tenantId:"tenant-other"}}}),{tenantId:"tenant-9",scopes:["usage:read","keys:read"]});
+ assert.equal((await extra.json()).error.code,-32602);
+ const invalid = await handle(req({jsonrpc:"2.0",id:223,method:"tools/call",params:{name:"api_keys.usage_daily",arguments:{apiKeyId:"key-1",since:-1}}}),{tenantId:"tenant-9",scopes:["usage:read","keys:read"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
