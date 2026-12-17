@@ -6,7 +6,7 @@ import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary, listUsageEvents, getUsageDailySeries } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
-import { handleBillingReadRequest, listBillingProviderEvents } from "./subscription-billing.js";
+import { handleBillingReadRequest, listBillingProviderEvents, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, listSubscriptionEvents, scheduleSubscriptionCancellation } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
@@ -143,6 +143,9 @@ export async function routeApiRequest(request, env) {
             tenantId: authIdentity.tenantId, subscriptionId: args.subscriptionId, idempotencyKey: args.idempotencyKey,
           }),
           listBillingProviderEvents: (authIdentity, args) => listBillingProviderEvents(env.A2A_HUB_DB, authIdentity.tenantId, args),
+          listBillingInvoices: (authIdentity, args) => listBillingInvoices(env.A2A_HUB_DB, authIdentity.tenantId, args),
+          getBillingInvoice: (authIdentity, args) => getBillingInvoice(env.A2A_HUB_DB, authIdentity.tenantId, args.invoiceId),
+          getBillingInvoiceSummary: (authIdentity) => getBillingInvoiceSummary(env.A2A_HUB_DB, authIdentity.tenantId),
         },
       });
       return handler(request, identity);
