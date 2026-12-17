@@ -160,3 +160,12 @@ test("subscription inventory endpoint is routed through the authenticated billin
  assert.deepEqual(await response.json(),{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscriptions s JOIN plan_catalog p") && x.sql?.includes("s.tenant_id=?")));
 });
+
+test("API-key audit history is routed through the authenticated tenant gateway", async () => {
+ const db=dbMock({keyScopes:[...scopes,"audit:read"]});
+ const response=await routeApiRequest(authorized("/v1/api-keys/key-1/events?since=1&until=200"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.deepEqual(body,{items:[],nextCursor:null});
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM audit_events") && x.sql.includes("resource_id=?")));
+});
