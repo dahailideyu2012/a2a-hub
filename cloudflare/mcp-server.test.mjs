@@ -117,3 +117,12 @@ test("agents.get enforces agents:read and strict required/extra arguments before
  assert.equal((await extra.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+
+test("agents.list passes only supported filters to the tenant-scoped service", async () => {
+ const handle=createMcpHandler({services:{listAgents:async(auth,args)=>({tenantId:auth.tenantId,args,items:[]})}});
+ const body=await (await handle(req({jsonrpc:"2.0",id:50,method:"tools/call",params:{name:"agents.list",arguments:{status:"active",protocol:"a2a",after:"agent-1"}}}),identity)).json();
+ assert.deepEqual(body.result.structuredContent,{tenantId:"tenant-1",args:{status:"active",protocol:"a2a",after:"agent-1"},items:[]});
+ const denied=await handle(req({jsonrpc:"2.0",id:51,method:"tools/call",params:{name:"agents.list",arguments:{unexpected:true}}}),identity);
+ assert.equal((await denied.json()).error.code,-32602);
+});
