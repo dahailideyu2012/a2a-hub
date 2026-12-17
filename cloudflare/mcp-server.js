@@ -83,6 +83,18 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:read", service: "listTasks",
   },
   {
+    name: "tasks.get",
+    description: "Get one A2A task by ID within the authenticated tenant.",
+    inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:read", service: "getTask",
+  },
+  {
+    name: "tasks.list",
+    description: "List A2A tasks in the authenticated tenant with optional context, status and cursor filters.",
+    inputSchema: { type: "object", properties: { contextId: { type: "string", maxLength: 128 }, status: { type: "string", maxLength: 24 }, after: { type: "string", maxLength: 128 } }, additionalProperties: false },
+    scope: "tasks:read", service: "listTasks",
+  },
+  {
     name: "tasks.submit",
     description: "Submit a tenant-scoped A2A task.",
     inputSchema: { type: "object", properties: {
