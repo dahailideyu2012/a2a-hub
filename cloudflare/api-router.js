@@ -4,7 +4,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, getUsageSummary } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
@@ -105,6 +105,8 @@ export async function routeApiRequest(request, env) {
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
+    const apiKeyUsageSummaryMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/summary$/.exec(path);
+    if (apiKeyUsageSummaryMatch) return handleApiKeyUsageSummaryRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageSummaryMatch[1]);
     const apiKeyDailyCsvMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/daily\/export\.csv$/.exec(path);
     if (apiKeyDailyCsvMatch) return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "api_key", apiKeyDailyCsvMatch[1]);
     const apiKeyUsageDailyMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/daily$/.exec(path);

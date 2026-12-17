@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, getApiKeyUsageSummary, handleApiKeyUsageSummaryRequest, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null } = {}) {
   const calls = [];
@@ -249,4 +249,44 @@ test("API key daily usage route requires both scopes and validates before DB",as
  const invalid=await handleApiKeyUsageDailyRequest(new Request(url+"&unknown=x"),db,{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1");
  assert.equal(invalid.status,400);
  assert.equal(db.calls.length,0);
+});
+
+test("API key usage summary aggregates tenant-bound history by event type", async () => {
+  const calls = [];
+  const db = { prepare(sql) { return { bind(...args) { return {
+    async first() { calls.push({ sql, args }); return { id: "key-1", event_count: 3, units: 11, first_event_at: 100, last_event_at: 190 }; },
+    async all() { calls.push({ sql, args }); return { results: [
+      { event_type: "message.accepted", event_count: 2, units: 7 },
+      { event_type: "task.completed", event_count: 1, units: 4 },
+    ] }; },
+  }; } }; } };
+  const result = await getApiKeyUsageSummary(db, "tenant-1", "key-1", { since: 100, until: 200, now: 150 });
+  assert.deepEqual(result, {
+    apiKeyId: "key-1", period: { since: 100, until: 200 },
+    usage: { eventCount: 3, units: 11, firstEventAt: 100, lastEventAt: 190 },
+    byEventType: [
+      { eventType: "message.accepted", eventCount: 2, units: 7 },
+      { eventType: "task.completed", eventCount: 1, units: 4 },
+    ],
+  });
+  assert.ok(calls[0].sql.includes("u.tenant_id=k.tenant_id AND u.api_key_id=k.id"));
+  assert.ok(calls[0].sql.includes("WHERE k.tenant_id=? AND k.id=?"));
+  assert.deepEqual(calls[0].args, [100, 200, "tenant-1", "key-1"]);
+  assert.ok(calls[1].sql.includes("GROUP BY u.event_type ORDER BY u.event_type ASC"));
+  assert.deepEqual(calls[1].args, ["tenant-1", "key-1", 100, 200]);
+  await assert.rejects(() => getApiKeyUsageSummary(db, "tenant-1", "key-1", { since: 1, until: 40000000 }), /366 days/);
+});
+
+test("API key usage summary route enforces both scopes before DB and validates query", async () => {
+  let calls = 0;
+  const db = { prepare() { calls += 1; return { bind() { return { async first() { return null; }, async all() { return { results: [] }; } }; } }; } };
+  const url = "https://hub/v1/api-keys/key-1/usage/summary";
+  const denied = await handleApiKeyUsageSummaryRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["keys:read"] }, "key-1");
+  assert.equal(denied.status, 403);
+  const invalid = await handleApiKeyUsageSummaryRequest(new Request(url + "?since=1&since=2"), db, { tenantId: "tenant-1", scopes: ["keys:read", "usage:read"] }, "key-1");
+  assert.equal(invalid.status, 400);
+  assert.equal(calls, 0);
+  const missing = await handleApiKeyUsageSummaryRequest(new Request(url), db, { tenantId: "tenant-1", scopes: ["keys:read", "usage:read"] }, "key-1");
+  assert.equal(missing.status, 404);
+  assert.equal(calls, 1);
 });
