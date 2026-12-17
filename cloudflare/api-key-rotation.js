@@ -51,7 +51,7 @@ export async function rotateApiKey(db, { tenantId, keyId, actorKeyId = null, sco
     error.code = "api_key_not_rotatable";
     throw error;
   }
-  return { id: nextId, key: rawKey, prefix: rawKey.slice(0, 16), rotatedAt: now, previousKeyRevoked: gracePeriodSeconds === 0, ...(gracePeriodSeconds > 0 ? { previousKeyGraceExpiresAt: now + gracePeriodSeconds } : {}) };
+  return { id: nextId, key: rawKey, prefix: rawKey.slice(0, 16), rotatedAt: now, previousKeyRevoked: gracePeriodSeconds === 0, ...(gracePeriodSeconds > 0 ? { previousKeyGracePeriodSeconds: gracePeriodSeconds } : {}) };
 }
 
 export async function handleApiKeyRotationRequest(request, db, identity, keyId) {
