@@ -90,7 +90,7 @@ test("rotation supports a bounded admin-only grace window without extending an e
  const out=await rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",gracePeriodSeconds:120},123);
  assert.equal(out.previousKeyRevoked,false);
  assert.equal(out.previousKeyGracePeriodSeconds,120);
- assert.match(db.calls[1].sql,/SET expires_at=CASE WHEN expires_at>\? THEN \? ELSE expires_at END/);
+ assert.match(db.calls[1].sql,/SET expires_at=CASE WHEN expires_at IS NULL OR expires_at>\? THEN \? ELSE expires_at END/);
  assert.deepEqual(db.calls[1].args,[243,243,"tenant-1","key-old",123,"tenant-1",out.id]);
  const metadata=JSON.parse(db.calls[2].args[3]);
  assert.equal(metadata.gracePeriodSeconds,120);
