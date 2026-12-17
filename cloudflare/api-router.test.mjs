@@ -10,7 +10,7 @@ function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agen
   async first(){
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
-   if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"}; if(sql.includes("FROM api_keys WHERE tenant_id=? AND id=? AND status='active' LIMIT 1")) return {scopes_json:JSON.stringify(["keys:admin","tasks:read","usage:read"])};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
@@ -190,4 +190,30 @@ test("MCP API-key rotation prevents delegated scope escalation before D1 write",
  assert.equal(response.status,200);
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.batch),false);
+});
+
+
+test("MCP API-key rotation without scopes cannot inherit privileges beyond the caller", async () => {
+ const db=dbMock({keyScopes:["keys:write","usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{
+   jsonrpc:"2.0",id:346,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-target"}},
+ }}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).result.isError,false);
+ assert.ok(db.calls.some(x=>x.sql?.includes("SELECT scopes_json FROM api_keys WHERE tenant_id=? AND id=? AND status='active' LIMIT 1") &&
+   x.args[0]==="tenant-1" && x.args[1]==="key-target"));
+ const insert=db.calls.find(x=>x.batch)?.statements?.[0];
+ assert.ok(insert);
+ assert.equal(insert.args[3],JSON.stringify(["usage:read"]));
+});
+
+test("MCP API-key rotation with omitted scopes fails closed for missing target before any write", async () => {
+ const base=dbMock({keyScopes:["keys:write","usage:read"]});
+ const db={...base,prepare(sql){const stmt=base.prepare(sql);return {bind(...args){const bound=stmt.bind(...args);if(sql.includes("SELECT scopes_json FROM api_keys WHERE tenant_id=?"))return {...bound,async first(){base.calls.push({sql,args});return null;}};return bound;}};}};
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{
+   jsonrpc:"2.0",id:347,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"missing-key"}},
+ }}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(base.calls.some(x=>x.batch),false);
 });
