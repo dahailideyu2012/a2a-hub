@@ -39,6 +39,7 @@ function validateArguments(schema, value) {
     const actual = value[key];
     if (spec.type === "string" && (typeof actual !== "string" || (spec.minLength && actual.length < spec.minLength) || (spec.maxLength && actual.length > spec.maxLength))) return "invalid string argument: " + key;
     if (spec.type === "object" && (!actual || typeof actual !== "object" || Array.isArray(actual))) return "invalid object argument: " + key;
+    if (spec.type === "integer" && (!Number.isSafeInteger(actual) || (spec.minimum !== undefined && actual < spec.minimum) || (spec.maximum !== undefined && actual > spec.maximum))) return "invalid integer argument: " + key;
   }
   return null;
 }
@@ -47,7 +48,12 @@ const TOOL_DEFINITIONS = [
   {
     name: "agents.discover",
     description: "Find active Agents registered in the authenticated tenant by capability.",
-    inputSchema: { type: "object", properties: { capability: { type: "string", minLength: 1, maxLength: 80 } }, required: ["capability"], additionalProperties: false },
+    inputSchema: { type: "object", properties: {
+      capability: { type: "string", minLength: 1, maxLength: 80 },
+      protocol: { type: "string", minLength: 2, maxLength: 32 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["capability"], additionalProperties: false },
     scope: "agents:read", service: "discoverAgents",
   },
   {
