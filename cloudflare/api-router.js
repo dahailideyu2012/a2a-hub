@@ -24,7 +24,7 @@ function json(body, status = 200, extraHeaders = {}) {
 }
 function parseMcpInteger(value, name) {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || !/^\\d+$/.test(value)) throw new TypeError(name + " must be an integer");
+  if (typeof value !== "string" || !/^\d+$/.test(value)) throw new TypeError(name + " must be an integer");
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed)) throw new TypeError(name + " must be a safe integer");
   return parsed;
