@@ -130,6 +130,34 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "billing.subscriptions.list",
+    description: "List subscriptions for the authenticated tenant with bounded filters and cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      status: { type: "string", maxLength: 32 },
+      planCode: { type: "string", maxLength: 128 },
+      provider: { type: "string", maxLength: 128 },
+      since: { type: "integer", minimum: 0 },
+      until: { type: "integer", minimum: 0 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listBillingSubscriptions",
+  },
+  {
+    name: "billing.subscriptions.get",
+    description: "Get one subscription belonging to the authenticated tenant by its tenant-scoped subscription ID.",
+    inputSchema: { type: "object", properties: {
+      subscriptionId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["subscriptionId"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingSubscription",
+  },
+  {
+    name: "billing.subscriptions.summary",
+    description: "Read aggregate subscription counts grouped by status and plan for the authenticated tenant.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "billing:read", service: "getBillingSubscriptionSummary",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
