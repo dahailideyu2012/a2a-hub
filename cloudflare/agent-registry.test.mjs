@@ -171,3 +171,32 @@ test("Agent inventory HTTP validates protocol filters before database access", a
   assert.equal(response.status, 200);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", "", 51]);
 });
+
+test("capability discovery fences cursor by tenant, capability and protocol", async () => {
+  const db = mockDb({ row: dbRow, rows: [{ ...dbRow, protocol: "a2a" }] });
+  const result = await discoverAgents(db, "tenant-1", "code-review", { protocol: "a2a", after: "agent-0", limit: 7 });
+  assert.equal(result.items.length, 1);
+  assert.match(db.calls[0].sql, /tenant_id=\\? AND status='active'.*protocol=\\?.*id=\\?/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "a2a", "agent-0"]);
+  assert.match(db.calls[1].sql, /tenant_id=\\? AND status='active'.*protocol=\\?.*id>\\?/);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "code-review", "code-review", "a2a", "agent-0", 8]);
+});
+test("capability discovery rejects malformed cursors and protocol filters before database access", async () => {
+  const db = mockDb({ rows: [dbRow] });
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { after: "../foreign" }), /cursor is invalid/);
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { protocol: "bad protocol" }), /protocol is invalid/);
+  assert.equal(db.calls.length, 0);
+});
+test("HTTP capability discovery validates filters and supports protocol pagination", async () => {
+  const db = mockDb({ row: dbRow, rows: [dbRow] });
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&protocol=a2a&limit=5&after=agent-0"), db, identity);
+  assert.equal(response.status, 200);
+  assert.equal(db.calls.length, 2);
+  for (const query of ["?capability=code-review&capability=vision", "?capability=", "?unknown=1", "?capability=code-review&limit=101"]) {
+    const invalidDb = mockDb();
+    const invalid = await handleAgentRequest(new Request("https://hub/v1/agents/discover" + query), invalidDb, identity);
+    assert.equal(invalid.status, 400, query);
+    assert.equal(invalidDb.calls.length, 0, query);
+  }
+});
