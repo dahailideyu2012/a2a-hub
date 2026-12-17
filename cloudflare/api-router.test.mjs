@@ -160,3 +160,13 @@ test("subscription inventory endpoint is routed through the authenticated billin
  assert.deepEqual(await response.json(),{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscriptions s JOIN plan_catalog p") && x.sql?.includes("s.tenant_id=?")));
 });
+
+test("MCP agents.get is wired to tenant-scoped Agent lookup", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:91,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.result.structuredContent.id,"agent-1");
+ assert.equal(body.result.structuredContent.tenantId,"tenant-1");
+ assert.ok(db.calls.some(x=>x.sql.includes("FROM agents WHERE tenant_id=? AND id=?")));
+});
