@@ -182,3 +182,46 @@ test("billing lifecycle MCP tools enforce scopes and reject malformed or caller-
   assert.equal((await invalid.json()).error.code,-32602);
   assert.equal(called,false);
 });
+
+
+test("billing subscription read MCP tools preserve authenticated tenant scope and bounded arguments", async () => {
+  const seen = [];
+  const handle = createMcpHandler({ services: {
+    listBillingSubscriptions: async (auth,args) => { seen.push({kind:"list",auth,args}); return {items:[{id:"sub-1",status:"active"}],nextCursor:null}; },
+    getBillingSubscription: async (auth,args) => { seen.push({kind:"get",auth,args}); return {id:"sub-1",status:"active"}; },
+    getBillingSubscriptionSummary: async (auth) => { seen.push({kind:"summary",auth}); return {groups:[{status:"active",plan:"pro",subscriptionCount:2,scheduledToCancelCount:1}]}; },
+  }});
+  const billingIdentity = {tenantId:"tenant-subscriptions",scopes:["billing:read"]};
+  const calls = [
+    ["billing.subscriptions.list",{limit:30,status:"active",planCode:"pro",provider:"stripe",since:100,until:200,after:"sub-cursor"}],
+    ["billing.subscriptions.get",{subscriptionId:"sub-1"}],
+    ["billing.subscriptions.summary",{}],
+  ];
+  const responses=[];
+  for(let i=0;i<calls.length;i++){
+    const response=await handle(req({jsonrpc:"2.0",id:500+i,method:"tools/call",params:{name:calls[i][0],arguments:calls[i][1]}}),billingIdentity);
+    responses.push(await response.json());
+  }
+  assert.equal(responses[0].result.structuredContent.items[0].id,"sub-1");
+  assert.equal(responses[1].result.structuredContent.status,"active");
+  assert.equal(responses[2].result.structuredContent.groups[0].subscriptionCount,2);
+  assert.deepEqual(seen.map(x=>x.auth.tenantId),["tenant-subscriptions","tenant-subscriptions","tenant-subscriptions"]);
+  assert.deepEqual(seen[0].args,calls[0][1]);
+  assert.deepEqual(seen[1].args,calls[1][1]);
+});
+
+test("billing subscription read MCP tools enforce billing:read and reject invalid or tenant-injected arguments", async () => {
+  let called=false;
+  const handle=createMcpHandler({services:{
+    listBillingSubscriptions:async()=>{called=true;return {};},
+    getBillingSubscription:async()=>{called=true;return {};},
+    getBillingSubscriptionSummary:async()=>{called=true;return {};},
+  }});
+  const denied=await handle(req({jsonrpc:"2.0",id:510,method:"tools/call",params:{name:"billing.subscriptions.summary",arguments:{}}}),{tenantId:"tenant-1",scopes:[]});
+  assert.equal((await denied.json()).result.isError,true);
+  const extra=await handle(req({jsonrpc:"2.0",id:511,method:"tools/call",params:{name:"billing.subscriptions.get",arguments:{subscriptionId:"sub-1",tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await extra.json()).error.code,-32602);
+  const invalid=await handle(req({jsonrpc:"2.0",id:512,method:"tools/call",params:{name:"billing.subscriptions.list",arguments:{limit:101}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await invalid.json()).error.code,-32602);
+  assert.equal(called,false);
+});
