@@ -182,3 +182,28 @@ test("billing lifecycle MCP tools enforce scopes and reject malformed or caller-
   assert.equal((await invalid.json()).error.code,-32602);
   assert.equal(called,false);
 });
+
+test("audit.events.get returns one safe structured event for the authenticated tenant", async () => {
+  let seen;
+  const handle=createMcpHandler({services:{
+    getAuditEvent:async(auth,args)=>{seen={auth,args};return {id:"audit-1",action:"api_key.created",resourceType:"api_key",resourceId:"key-1",outcome:"success",metadata:{label:"service"},occurredAt:100};},
+  }});
+  const scoped={tenantId:"tenant-audit",scopes:["audit:read"]};
+  const response=await handle(req({jsonrpc:"2.0",id:340,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"audit-1"}}}),scoped);
+  const body=await response.json();
+  assert.equal(body.result.isError,false);
+  assert.equal(body.result.structuredContent.resourceId,"key-1");
+  assert.deepEqual(seen,{auth:{tenantId:"tenant-audit",scopes:["audit:read"]},args:{eventId:"audit-1"}});
+});
+
+test("audit.events.get enforces audit:read and rejects missing or extra arguments before service invocation", async () => {
+  let called=false;
+  const handle=createMcpHandler({services:{getAuditEvent:async()=>{called=true;return {};}}});
+  const denied=await handle(req({jsonrpc:"2.0",id:341,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"audit-1"}}}),{tenantId:"tenant-1",scopes:[]});
+  assert.equal((await denied.json()).result.isError,true);
+  const missing=await handle(req({jsonrpc:"2.0",id:342,method:"tools/call",params:{name:"audit.events.get",arguments:{}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
+  assert.equal((await missing.json()).error.code,-32602);
+  const extra=await handle(req({jsonrpc:"2.0",id:343,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"audit-1",tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
+  assert.equal((await extra.json()).error.code,-32602);
+  assert.equal(called,false);
+});
