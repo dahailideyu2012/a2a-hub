@@ -230,7 +230,7 @@ test("audit.events.list enforces audit:read and rejects invalid bounds and tenan
   const handle=createMcpHandler({services:{listAuditEvents:async()=>{called=true;return {};}}});
   const denied=await handle(req({jsonrpc:"2.0",id:371,method:"tools/call",params:{name:"audit.events.list",arguments:{}}}),{tenantId:"tenant-1",scopes:[]});
   assert.equal((await denied.json()).result.isError,true);
-  const invalid=await handle(req({jsonrpc:"2.0",id:372,method:"tools/call",params:{name:"audit.events.list",arguments:{since:10,until:9}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
+  const invalid=await handle(req({jsonrpc:"2.0",id:372,method:"tools/call",params:{name:"audit.events.list",arguments:{since:-1,until:9}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
   assert.equal((await invalid.json()).error.code,-32602);
   const extra=await handle(req({jsonrpc:"2.0",id:373,method:"tools/call",params:{name:"audit.events.list",arguments:{tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
   assert.equal((await extra.json()).error.code,-32602);
