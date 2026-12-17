@@ -123,6 +123,7 @@ export async function routeApiRequest(request, env) {
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
+          listUsageEvents: (authIdentity, args) => listUsageEvents(env.A2A_HUB_DB, authIdentity.tenantId, args),
         },
       });
       return handler(request, identity);
