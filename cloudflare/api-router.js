@@ -2,7 +2,7 @@ import { authenticateRequest, handleApiKeyRequest } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
-import { handleMessageRequest, createMessage } from "./message-api.js";
+import { handleMessageRequest, createMessage, getMessage, listMessages } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
@@ -134,6 +134,8 @@ export async function routeApiRequest(request, env) {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           getAgent: (authIdentity, args) => getAgent(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
+          getMessage: (authIdentity, args) => getMessage(env.A2A_HUB_DB, authIdentity.tenantId, args.messageId),
+          listMessages: (authIdentity, args) => listMessages(env.A2A_HUB_DB, authIdentity.tenantId, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
         },

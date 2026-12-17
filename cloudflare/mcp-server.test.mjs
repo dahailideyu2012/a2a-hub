@@ -117,3 +117,18 @@ test("agents.get enforces agents:read and strict required/extra arguments before
  assert.equal((await extra.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+
+test("messages.get and messages.list require messages:read and pass tenant-scoped arguments", async () => {
+ let seen=[];
+ const handle=createMcpHandler({services:{getMessage:async(auth,args)=>{seen.push({auth,args});return {id:args.messageId};},listMessages:async(auth,args)=>{seen.push({auth,args});return {items:[],nextCursor:null};}}});
+ const scoped={tenantId:"tenant-8",scopes:["messages:read"]};
+ const one=await handle(req({jsonrpc:"2.0",id:110,method:"tools/call",params:{name:"messages.get",arguments:{messageId:"msg-1"}}}),scoped);
+ assert.equal((await one.json()).result.structuredContent.id,"msg-1");
+ const many=await handle(req({jsonrpc:"2.0",id:111,method:"tools/call",params:{name:"messages.list",arguments:{conversationId:"conv-1",cursor:"eyJpZCI6Im0iLCJjcmVhdGVkQXQiOjF9"}}}),scoped);
+ assert.deepEqual((await many.json()).result.structuredContent,{items:[],nextCursor:null});
+ assert.equal(seen[0].auth.tenantId,"tenant-8");
+ assert.deepEqual(seen[1].args,{conversationId:"conv-1",cursor:"eyJpZCI6Im0iLCJjcmVhdGVkQXQiOjF9"});
+ const denied=await handle(req({jsonrpc:"2.0",id:112,method:"tools/call",params:{name:"messages.list",arguments:{}}}),{tenantId:"tenant-8",scopes:[]});
+ assert.equal((await denied.json()).result.isError,true);
+});
