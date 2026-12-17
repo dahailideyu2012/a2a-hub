@@ -125,3 +125,30 @@ test("API-key lifecycle rejects malformed arrays and denies scopes before servic
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(called,false);
 });
+
+
+test("tenant usage event and daily series MCP tools preserve authenticated tenant scope", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{
+  listUsageEvents:async(auth,args)=>{seen.push({kind:"events",auth,args});return {items:[{id:"evt-1",eventType:"task.completed",units:3}],nextCursor:null,period:{since:100,until:200}};},
+  getUsageDailySeries:async(auth,args)=>{seen.push({kind:"daily",auth,args});return {period:{since:100,until:200},days:[{date:"2026-12-01",eventCount:2,units:5}]};},
+ }});
+ const scoped={tenantId:"tenant-usage",scopes:["usage:read"]};
+ const events=await handle(req({jsonrpc:"2.0",id:301,method:"tools/call",params:{name:"usage.events.list",arguments:{since:100,until:200,limit:20,eventType:"task.completed"}}}),scoped);
+ assert.equal((await events.json()).result.structuredContent.items[0].id,"evt-1");
+ const daily=await handle(req({jsonrpc:"2.0",id:302,method:"tools/call",params:{name:"usage.daily.series",arguments:{since:100,until:200,eventType:"task.completed"}}}),scoped);
+ assert.equal((await daily.json()).result.structuredContent.days[0].units,5);
+ assert.equal(seen.length,2);
+ assert.ok(seen.every(item=>item.auth.tenantId==="tenant-usage"));
+ assert.deepEqual(seen[0].args,{since:100,until:200,limit:20,eventType:"task.completed"});
+});
+test("tenant usage MCP tools reject caller tenant overrides and invalid bounds before service", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{listUsageEvents:async()=>{called=true;},getUsageDailySeries:async()=>{called=true;}}});
+ const scoped={tenantId:"tenant-usage",scopes:["usage:read"]};
+ const extra=await handle(req({jsonrpc:"2.0",id:303,method:"tools/call",params:{name:"usage.events.list",arguments:{tenantId:"tenant-other"}}}),scoped);
+ assert.equal((await extra.json()).error.code,-32602);
+ const invalid=await handle(req({jsonrpc:"2.0",id:304,method:"tools/call",params:{name:"usage.daily.series",arguments:{since:-1}}}),scoped);
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
