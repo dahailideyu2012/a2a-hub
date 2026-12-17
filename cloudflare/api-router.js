@@ -164,9 +164,22 @@ export async function routeApiRequest(request, env) {
             if (args.scopes !== undefined && !isAdmin && args.scopes.some(scope => scope === "*" || !actorScopes.includes(scope))) {
               throw new Error("scope_escalation_denied");
             }
+            let effectiveScopes = args.scopes;
+            if (!isAdmin && effectiveScopes === undefined) {
+              // Never inherit privileges from a different key when a delegated caller omits scopes.
+              // The lookup is tenant-bound and occurs only after the MCP keys:write gate.
+              const target = await env.A2A_HUB_DB.prepare(
+                "SELECT scopes_json FROM api_keys WHERE tenant_id=? AND id=? AND status='active' LIMIT 1"
+              ).bind(authIdentity.tenantId, args.keyId).first();
+              if (!target) throw new Error("api_key_not_rotatable");
+              let targetScopes;
+              try { targetScopes = JSON.parse(target.scopes_json || "[]"); } catch { throw new Error("api_key_scope_state_invalid"); }
+              if (!Array.isArray(targetScopes) || targetScopes.some(scope => typeof scope !== "string")) throw new Error("api_key_scope_state_invalid");
+              effectiveScopes = targetScopes.filter(scope => scope !== "*" && actorScopes.includes(scope));
+            }
             return rotateApiKey(env.A2A_HUB_DB, {
               tenantId: authIdentity.tenantId, keyId: args.keyId, actorKeyId: authIdentity.keyId ?? null,
-              scopes: args.scopes, gracePeriodSeconds,
+              scopes: effectiveScopes, gracePeriodSeconds,
             });
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
