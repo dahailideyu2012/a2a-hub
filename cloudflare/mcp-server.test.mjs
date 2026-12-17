@@ -97,3 +97,31 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+ 
+test("API-key lifecycle tools enforce key scopes and preserve actor identity", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{
+  createApiKey:async(auth,args)=>{seen.push({kind:"create",auth,args});return {id:"key-new",key:"a2a_live_one_time",scopes:args.scopes};},
+  revokeApiKey:async(auth,args)=>{seen.push({kind:"revoke",auth,args});return {status:"revoked"};},
+  revokeApiKeys:async(auth,args)=>{seen.push({kind:"batch",auth,args});return {revokedCount:args.keyIds.length};},
+ }});
+ const scoped={tenantId:"tenant-30",keyId:"actor-key-1",scopes:["keys:write","keys:admin"]};
+ const created=await handle(req({jsonrpc:"2.0",id:210,method:"tools/call",params:{name:"api_keys.create",arguments:{label:"CI key",scopes:["usage:read"],expiresAt:2000000000}}}),scoped);
+ assert.equal((await created.json()).result.structuredContent.key,"a2a_live_one_time");
+ const revoked=await handle(req({jsonrpc:"2.0",id:211,method:"tools/call",params:{name:"api_keys.revoke",arguments:{keyId:"key-2",reasonCode:"compromised"}}}),scoped);
+ assert.equal((await revoked.json()).result.structuredContent.status,"revoked");
+ const batch=await handle(req({jsonrpc:"2.0",id:212,method:"tools/call",params:{name:"api_keys.revoke_batch",arguments:{keyIds:["key-3","key-4"]}}}),scoped);
+ assert.equal((await batch.json()).result.structuredContent.revokedCount,2);
+ assert.deepEqual(seen.map(x=>x.auth.keyId),["actor-key-1","actor-key-1","actor-key-1"]);
+});
+
+test("API-key lifecycle rejects malformed arrays and denies scopes before service invocation", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{createApiKey:async()=>{called=true;},revokeApiKey:async()=>{called=true;},revokeApiKeys:async()=>{called=true;}}});
+ const invalid=await handle(req({jsonrpc:"2.0",id:213,method:"tools/call",params:{name:"api_keys.revoke_batch",arguments:{keyIds:["key-1","key-1"]}}}),{tenantId:"tenant-1",scopes:["keys:admin"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ const denied=await handle(req({jsonrpc:"2.0",id:214,method:"tools/call",params:{name:"api_keys.revoke",arguments:{keyId:"key-1"}}}),{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(called,false);
+});

@@ -6,7 +6,7 @@ const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","agents:read","usage:read"];
 function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
- return {calls,prepare(sql){return {bind(...args){return {
+ return {calls,async batch(statements){calls.push({batch:true,statements:statements.map((statement)=>({sql:statement.sql,args:statement.args}))});return statements.map(()=>({meta:{changes:1}}));},prepare(sql){return {bind(...args){return {sql,args,
   async first(){
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
@@ -159,4 +159,19 @@ test("subscription inventory endpoint is routed through the authenticated billin
  assert.equal(response.status,200);
  assert.deepEqual(await response.json(),{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscriptions s JOIN plan_catalog p") && x.sql?.includes("s.tenant_id=?")));
+});
+
+ 
+test("MCP API-key create and revocation use tenant-bound writes and audit actor", async () => {
+ const db=dbMock();
+ const created=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:220,method:"tools/call",params:{name:"api_keys.create",arguments:{label:"automation",scopes:["usage:read"]}}}}),{A2A_HUB_DB:db});
+ assert.equal(created.status,200);
+ const createdKey=(await created.json()).result.structuredContent;
+ assert.ok(createdKey.key.startsWith("a2a_live_"));
+ assert.ok(db.calls.some(x=>x.batch && x.statements[0].sql.includes("INSERT INTO api_keys") && x.statements[0].args[7]==="tenant-1"));
+ const escalated=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:221,method:"tools/call",params:{name:"api_keys.create",arguments:{label:"admin",scopes:["*"]}}}}),{A2A_HUB_DB:db});
+ assert.equal((await escalated.json()).result.isError,true);
+ const revoked=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:222,method:"tools/call",params:{name:"api_keys.revoke",arguments:{keyId:"key-9",reasonCode:"compromised"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await revoked.json()).result.structuredContent.status,"revoked");
+ assert.ok(db.calls.some(x=>x.batch && x.statements[0].sql.includes("UPDATE api_keys SET status='revoked'") && x.statements[0].args[0]==="tenant-1"));
 });

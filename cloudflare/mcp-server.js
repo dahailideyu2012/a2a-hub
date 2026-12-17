@@ -39,6 +39,8 @@ function validateArguments(schema, value) {
     const actual = value[key];
     if (spec.type === "string" && (typeof actual !== "string" || (spec.minLength && actual.length < spec.minLength) || (spec.maxLength && actual.length > spec.maxLength))) return "invalid string argument: " + key;
     if (spec.type === "object" && (!actual || typeof actual !== "object" || Array.isArray(actual))) return "invalid object argument: " + key;
+    if (spec.type === "integer" && (!Number.isSafeInteger(actual) || (spec.minimum !== undefined && actual < spec.minimum) || (spec.maximum !== undefined && actual > spec.maximum))) return "invalid integer argument: " + key;
+    if (spec.type === "array" && (!Array.isArray(actual) || (spec.maxItems !== undefined && actual.length > spec.maxItems) || (spec.minItems !== undefined && actual.length < spec.minItems) || (spec.uniqueItems && new Set(actual).size !== actual.length) || (spec.items?.type === "string" && actual.some((item) => typeof item !== "string" || (spec.items.maxLength && item.length > spec.items.maxLength) || (spec.items.minLength && item.length < spec.items.minLength))))) return "invalid array argument: " + key;
   }
   return null;
 }
@@ -73,6 +75,33 @@ const TOOL_DEFINITIONS = [
       task: { type: "object" },
     }, required: ["contextId", "initiatorAgentId", "idempotencyKey", "task"], additionalProperties: false },
     scope: "tasks:write", service: "submitTask",
+  },
+  {
+    name: "api_keys.create",
+    description: "Create a tenant API key. The raw key is returned once; store it securely and never log it.",
+    inputSchema: { type: "object", properties: {
+      label: { type: "string", minLength: 1, maxLength: 100 },
+      scopes: { type: "array", maxItems: 32, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 64 } },
+      expiresAt: { type: "integer", minimum: 1 },
+    }, required: ["label"], additionalProperties: false },
+    scope: "keys:write", service: "createApiKey",
+  },
+  {
+    name: "api_keys.revoke",
+    description: "Revoke one API key in the authenticated tenant and record the audit event.",
+    inputSchema: { type: "object", properties: {
+      keyId: { type: "string", minLength: 1, maxLength: 128 }, reasonCode: { type: "string", maxLength: 64 },
+    }, required: ["keyId"], additionalProperties: false },
+    scope: "keys:write", service: "revokeApiKey",
+  },
+  {
+    name: "api_keys.revoke_batch",
+    description: "Revoke up to 50 API keys in the authenticated tenant; requires administrator scope.",
+    inputSchema: { type: "object", properties: {
+      keyIds: { type: "array", minItems: 1, maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 128 } },
+      reasonCode: { type: "string", maxLength: 64 },
+    }, required: ["keyIds"], additionalProperties: false },
+    scope: "keys:admin", service: "revokeApiKeys",
   },
   {
     name: "usage.summary",
@@ -145,7 +174,7 @@ export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub"
         const service = services[tool.service];
         if (typeof service !== "function") return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "tool_unavailable" }] } });
         try {
-          const result = await service({ tenantId: identity.tenantId, scopes: identity.scopes || [] }, args);
+          const result = await service({ tenantId: identity.tenantId, scopes: identity.scopes || [], keyId: identity.keyId ?? null }, args);
           return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: false, content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result } });
         } catch (error) {
           return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: error?.message || "tool_execution_failed" }] } });
