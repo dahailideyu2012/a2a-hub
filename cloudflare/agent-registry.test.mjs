@@ -205,3 +205,31 @@ test("Agent inventory HTTP validates protocol filters before database access", a
   assert.equal(response.status, 200);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", "", 51]);
 });
+
+test("capability discovery binds protocol to cursor and page SQL", async () => {
+  const db = mockDb({ row: dbRow, rows: [{ ...dbRow, protocol: "a2a" }] });
+  const result = await discoverAgents(db, "tenant-1", "code-review", { protocol: "a2a", after: "agent-0", limit: 7 });
+  assert.equal(result.items.length, 1);
+  assert.ok(db.calls[0].sql.includes("AND protocol=? AND id=? LIMIT 1"));
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "a2a", "agent-0"]);
+  assert.ok(db.calls[1].sql.includes("AND protocol=? AND id>? ORDER BY id LIMIT ?"));
+  assert.deepEqual(db.calls[1].args, ["tenant-1", "code-review", "code-review", "a2a", "agent-0", 8]);
+});
+test("capability discovery rejects invalid protocol before database access", async () => {
+  const db = mockDb();
+  await assert.rejects(() => discoverAgents(db, "tenant-1", "code-review", { protocol: "not a protocol" }), /protocol is invalid/);
+  assert.equal(db.calls.length, 0);
+});
+test("HTTP capability discovery supports protocol filter and rejects malformed filters before DB", async () => {
+  const db = mockDb({ row: dbRow, rows: [dbRow] });
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover?capability=code-review&protocol=a2a&limit=5&after=agent-0"), db, identity);
+  assert.equal(response.status, 200);
+  assert.equal(db.calls.length, 2);
+  for (const query of ["?capability=code-review&protocol=", "?capability=code-review&protocol=a2a&protocol=mcp", "?capability=code-review&unknown=1"]) {
+    const invalidDb = mockDb();
+    const invalid = await handleAgentRequest(new Request("https://hub/v1/agents/discover" + query), invalidDb, identity);
+    assert.equal(invalid.status, 400, query);
+    assert.equal(invalidDb.calls.length, 0, query);
+  }
+});
