@@ -130,6 +130,34 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "billing.invoices.list",
+    description: "List invoices for the authenticated tenant with bounded filters and cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      status: { type: "string", maxLength: 32 },
+      subscriptionId: { type: "string", maxLength: 128 },
+      provider: { type: "string", maxLength: 128 },
+      since: { type: "integer", minimum: 0 },
+      until: { type: "integer", minimum: 0 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listBillingInvoices",
+  },
+  {
+    name: "billing.invoices.get",
+    description: "Get one invoice belonging to the authenticated tenant by its tenant-scoped invoice ID.",
+    inputSchema: { type: "object", properties: {
+      invoiceId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["invoiceId"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingInvoice",
+  },
+  {
+    name: "billing.invoices.summary",
+    description: "Read aggregate invoice totals grouped by currency and status for the authenticated tenant.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "billing:read", service: "getBillingInvoiceSummary",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
