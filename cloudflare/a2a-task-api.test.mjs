@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { submitTask, getTask, listTasks, cancelTask, handleA2ATaskRequest } from "./a2a-task-api.js";
+import { submitTask, getTask, listTasks, cancelTask, retryFailedTask, handleA2ATaskRequest } from "./a2a-task-api.js";
 
 const identity = { tenantId: "tenant-1", keyId: "key-1", scopes: ["tasks:write", "tasks:read", "tasks:cancel"] };
 const row = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", initiator_agent_id: "agent-1",
@@ -158,4 +158,37 @@ test("task list HTTP route rejects invalid creation windows before DB access", a
   assert.equal(response.status,400,query);
   assert.equal(db.calls.length,0,query);
  }
+});
+
+
+test("failed task retry atomically requeues only a non-exhausted dead outbox row", async () => {
+ const db=dbMock({task:{...row,status:"failed"}});
+ assert.equal(await retryFailedTask(db,"tenant-1","task-1",30),true);
+ const updates=db.calls.filter(x=>x.inBatch);
+ assert.equal(updates.length,2);
+ assert.match(updates[0].sql,/status='failed' AND execution_attempts</);
+ assert.match(updates[0].sql,/task_outbox WHERE tenant_id=\? AND task_id=\? AND status='dead'/);
+ assert.match(updates[0].sql,/lease_token IS NULL AND lease_until IS NULL/);
+ assert.deepEqual(updates[0].args.slice(0,3),[30,"tenant-1","task-1"]);
+ assert.match(updates[1].sql,/SET status='pending',attempts=0,next_attempt_at=\?/);
+ assert.match(updates[1].sql,/status='dead' AND attempts</);
+ assert.match(updates[1].sql,/status='submitted' AND updated_at=\?/);
+ assert.deepEqual(updates[1].args.slice(0,4),[30,30,"tenant-1","task-1"]);
+});
+
+test("failed task retry returns false when either conditional transition loses its guard", async () => {
+ const db=dbMock({changes:0});
+ assert.equal(await retryFailedTask(db,"tenant-1","task-1",30),false);
+ assert.equal(db.calls.filter(x=>x.inBatch).length,2);
+});
+
+test("retry route requires tasks:write before DB access and rejects non-retryable tasks", async () => {
+ const deniedDb=dbMock();
+ const denied=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks/task-1/retry",{method:"POST"}),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const db=dbMock({changes:0});
+ const rejected=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks/task-1/retry",{method:"POST"}),db,{tenantId:"tenant-1",scopes:["tasks:write"]});
+ assert.equal(rejected.status,409);
+ assert.equal((await rejected.json()).error,"task_not_retryable");
 });

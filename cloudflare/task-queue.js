@@ -1,5 +1,6 @@
 const MAX_BATCH = 100;
 const MAX_ATTEMPTS = 12;
+const MAX_EXECUTION_ATTEMPTS = 8;
 const MAX_BACKOFF_SECONDS = 3600;
 
 async function releaseResponseBody(response) {
@@ -36,7 +37,7 @@ export async function dispatchTaskOutbox(db, queue, { now = Math.floor(Date.now(
   return { scanned: (claimed.results || []).length, results };
 }
 
-export async function recoverStaleTaskExecutions(db, { now = Math.floor(Date.now() / 1000), limit = 50, maxExecutionAttempts = 8 } = {}) {
+export async function recoverStaleTaskExecutions(db, { now = Math.floor(Date.now() / 1000), limit = 50, maxExecutionAttempts = MAX_EXECUTION_ATTEMPTS } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH) throw new RangeError("limit must be between 1 and 100");
   if (!Number.isInteger(maxExecutionAttempts) || maxExecutionAttempts < 1 || maxExecutionAttempts > 32) {
     throw new RangeError("maxExecutionAttempts must be between 1 and 32");
@@ -89,4 +90,4 @@ export async function handleTaskQueue(batch, env) {
   }
 }
 
-export { MAX_ATTEMPTS, MAX_BACKOFF_SECONDS };
+export { MAX_ATTEMPTS, MAX_BACKOFF_SECONDS, MAX_EXECUTION_ATTEMPTS };
