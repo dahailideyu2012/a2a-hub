@@ -11,6 +11,7 @@ function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agen
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
    if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("FROM billing_provider_events WHERE tenant_id=? AND id=?")) return {id:"event-1",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:100,processed_at:110,rejection_code:null};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
@@ -187,4 +188,12 @@ test("tenant monthly usage forecast is routed through the authenticated tenant g
  assert.equal(response.status,404);
  assert.equal((await response.json()).error,"tenant_not_found");
  assert.ok(db.calls.some(x=>x.sql?.includes("SUM(u.units)") && x.sql?.includes("WHERE t.id=?")));
+});
+
+test("billing provider event detail is routed through the authenticated billing gateway", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"],firstRows:[{id:"event-1",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:100,processed_at:110,rejection_code:null}]});
+ const response=await routeApiRequest(authorized("/v1/billing/events/event-1"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).event.id,"event-1");
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=? AND id=?")));
 });

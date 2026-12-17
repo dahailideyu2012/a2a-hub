@@ -204,6 +204,25 @@ export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",s
   };
 }
 
+export async function getBillingProviderEvent(db, tenantId, eventId) {
+  valid(tenantId, "tenantId");
+  valid(eventId, "eventId");
+  const row = await db.prepare(
+    "SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE tenant_id=? AND id=? LIMIT 1"
+  ).bind(tenantId, eventId).first();
+  if (!row) return null;
+  return {
+    id: row.id,
+    provider: row.provider,
+    providerEventId: row.provider_event_id,
+    type: row.event_type,
+    status: row.status,
+    receivedAt: row.received_at,
+    processedAt: row.processed_at,
+    rejectionCode: row.rejection_code,
+  };
+}
+
 export async function handleBillingReadRequest(request,db,identity){
   if(!identity?.tenantId)return json({error:"unauthorized"},401);
   if(!(identity.scopes||[]).some(s=>s==="*"||s==="billing:read"))return json({error:"insufficient_scope"},403);
@@ -257,6 +276,16 @@ export async function handleBillingReadRequest(request,db,identity){
       }));
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
+    const providerEventMatch = /^\/v1\/billing\/events\/([^/]+)$/.exec(url.pathname);
+    if (providerEventMatch) {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      if (url.search) return json({ error: "invalid_billing_parameter" }, 400);
+      let eventId;
+      try { eventId = decodeURIComponent(providerEventMatch[1]); valid(eventId, "eventId"); }
+      catch { return json({ error: "invalid_event_id" }, 400); }
+      const event = await getBillingProviderEvent(db, identity.tenantId, eventId);
+      return event ? json({ event }) : json({ error: "billing_event_not_found" }, 404);
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
       const allowed=new Set(["limit","after","status","type"]);
       const keys=[...url.searchParams.keys()];
