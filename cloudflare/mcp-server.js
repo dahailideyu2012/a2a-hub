@@ -100,6 +100,36 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "getUsageDailySeries",
   },
   {
+    name: "billing.subscription.events.list",
+    description: "List subscription lifecycle events for the authenticated tenant within a bounded 366-day window.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 }, after: { type: "string", maxLength: 128 },
+      subscriptionId: { type: "string", maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listSubscriptionEvents",
+  },
+  {
+    name: "billing.subscriptions.cancel",
+    description: "Schedule cancellation at the end of the current billing period. Requires billing:write and an idempotency key.",
+    inputSchema: { type: "object", properties: {
+      subscriptionId: { type: "string", minLength: 1, maxLength: 128 },
+      idempotencyKey: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["subscriptionId", "idempotencyKey"], additionalProperties: false },
+    scope: "billing:write", service: "scheduleSubscriptionCancellation",
+  },
+  {
+    name: "billing.provider.events.list",
+    description: "List safe metadata for billing provider webhook events in the authenticated tenant; payloads and secrets are never returned.",
+    inputSchema: { type: "object", properties: {
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      status: { type: "string", maxLength: 16 },
+      type: { type: "string", maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listBillingProviderEvents",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
