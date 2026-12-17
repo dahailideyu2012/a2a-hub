@@ -208,3 +208,31 @@ test("billing.provider.events.get enforces billing:read and rejects tenant overr
   assert.equal((await missing.json()).error.code,-32602);
   assert.equal(called,false);
 });
+
+
+test("audit.events.list returns tenant-scoped safe events with bounded filters and cursor", async () => {
+  let seen;
+  const handle=createMcpHandler({services:{
+    listAuditEvents:async(auth,args)=>{seen={auth,args};return {items:[{id:"audit-1",action:"api_key.created",resourceType:"api_key",outcome:"success",metadata:{label:"svc"},occurredAt:150}],nextCursor:"audit-1"};},
+  }});
+  const scoped={tenantId:"tenant-audit",scopes:["audit:read"]};
+  const args={since:100,until:200,limit:25,after:"audit-0",action:"api_key.created",resourceType:"api_key",outcome:"success",actorKeyId:"key-1"};
+  const response=await handle(req({jsonrpc:"2.0",id:370,method:"tools/call",params:{name:"audit.events.list",arguments:args}}),scoped);
+  const body=await response.json();
+  assert.equal(body.result.isError,false);
+  assert.equal(body.result.structuredContent.items[0].id,"audit-1");
+  assert.equal(body.result.structuredContent.nextCursor,"audit-1");
+  assert.deepEqual(seen,{auth:{tenantId:"tenant-audit",scopes:["audit:read"]},args});
+});
+
+test("audit.events.list enforces audit:read and rejects invalid bounds and tenant overrides", async () => {
+  let called=false;
+  const handle=createMcpHandler({services:{listAuditEvents:async()=>{called=true;return {};}}});
+  const denied=await handle(req({jsonrpc:"2.0",id:371,method:"tools/call",params:{name:"audit.events.list",arguments:{}}}),{tenantId:"tenant-1",scopes:[]});
+  assert.equal((await denied.json()).result.isError,true);
+  const invalid=await handle(req({jsonrpc:"2.0",id:372,method:"tools/call",params:{name:"audit.events.list",arguments:{since:10,until:9}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
+  assert.equal((await invalid.json()).error.code,-32602);
+  const extra=await handle(req({jsonrpc:"2.0",id:373,method:"tools/call",params:{name:"audit.events.list",arguments:{tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
+  assert.equal((await extra.json()).error.code,-32602);
+  assert.equal(called,false);
+});
