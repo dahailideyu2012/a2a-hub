@@ -153,6 +153,26 @@ test("subscription event history is routed through the authenticated billing gat
 });
 
 
+test("subscription-scoped event history binds the path subscription id before billing filters", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+ const response=await routeApiRequest(authorized("/v1/billing/subscriptions/sub-1/events"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{items:[],nextCursor:null});
+ const query=db.calls.find(x=>x.sql?.includes("FROM subscription_events WHERE tenant_id=?"));
+ assert.ok(query);
+ assert.ok(query.sql.includes("subscription_id=?"));
+ assert.ok(query.args.includes("sub-1"));
+ assert.equal(response.headers.get("cache-control"),"no-store");
+});
+
+test("subscription-scoped event history rejects a conflicting query subscription id before event queries", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+ const response=await routeApiRequest(authorized("/v1/billing/subscriptions/sub-1/events?subscriptionId=sub-2"),{A2A_HUB_DB:db});
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).error,"subscription_id_conflict");
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM subscription_events")),false);
+});
+
 test("subscription inventory endpoint is routed through the authenticated billing gateway", async () => {
  const db=dbMock({keyScopes:[...scopes,"billing:read"]});
  const response=await routeApiRequest(authorized("/v1/billing/subscriptions"),{A2A_HUB_DB:db});
