@@ -45,6 +45,12 @@ function validateArguments(schema, value) {
 
 const TOOL_DEFINITIONS = [
   {
+    name: "agents.get",
+    description: "Get one Agent registered in the authenticated tenant by its tenant-scoped Agent ID.",
+    inputSchema: { type: "object", properties: { agentId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["agentId"], additionalProperties: false },
+    scope: "agents:read", service: "getAgent",
+  },
+  {
     name: "agents.discover",
     description: "Find active Agents registered in the authenticated tenant by capability.",
     inputSchema: { type: "object", properties: { capability: { type: "string", minLength: 1, maxLength: 80 } }, required: ["capability"], additionalProperties: false },

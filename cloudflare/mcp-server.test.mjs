@@ -97,3 +97,23 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+test("agents.get passes authenticated tenant identity and returns one structured Agent", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{getAgent:async(auth,args)=>{seen={auth,args};return {id:"agent-1",tenantId:auth.tenantId,name:"Worker",status:"active"};}}});
+ const body=await (await handle(req({jsonrpc:"2.0",id:"agent-get",method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1"}}}),identity)).json();
+ assert.deepEqual(seen,{auth:{tenantId:"tenant-1",scopes:identity.scopes},args:{agentId:"agent-1"}});
+ assert.equal(body.result.structuredContent.id,"agent-1");
+});
+
+test("agents.get enforces agents:read and strict required/extra arguments before service invocation", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getAgent:async()=>{called=true;return {id:"agent-1"};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:40,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1"}}}),{tenantId:"tenant-1",scopes:[]});
+ assert.equal((await denied.json()).result.isError,true);
+ const missing=await handle(req({jsonrpc:"2.0",id:41,method:"tools/call",params:{name:"agents.get",arguments:{}}}),identity);
+ assert.equal((await missing.json()).error.code,-32602);
+ const extra=await handle(req({jsonrpc:"2.0",id:42,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1",tenantId:"tenant-2"}}}),identity);
+ assert.equal((await extra.json()).error.code,-32602);
+ assert.equal(called,false);
+});
