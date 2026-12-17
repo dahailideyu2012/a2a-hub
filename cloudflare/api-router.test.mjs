@@ -188,3 +188,11 @@ test("tenant monthly usage forecast is routed through the authenticated tenant g
  assert.equal((await response.json()).error,"tenant_not_found");
  assert.ok(db.calls.some(x=>x.sql?.includes("SUM(u.units)") && x.sql?.includes("WHERE t.id=?")));
 });
+
+test("billing provider event detail is routed through the authenticated billing gateway", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"],firstRows:[{id:"event-1",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:100,processed_at:110,rejection_code:null}]});
+ const response=await routeApiRequest(authorized("/v1/billing/events/event-1"),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).event.id,"event-1");
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=? AND id=?")));
+});
