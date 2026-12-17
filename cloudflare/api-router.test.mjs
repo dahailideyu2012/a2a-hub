@@ -6,7 +6,7 @@ const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","agents:read","usage:read"];
 function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
- return {calls,prepare(sql){return {bind(...args){return {
+ return {calls,async batch(statements){calls.push({batch:true,count:statements.length});return statements.map(()=>({meta:{changes:1}}));},prepare(sql){return {bind(...args){return {sql,args,
   async first(){
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
@@ -191,4 +191,16 @@ test("MCP tasks.get and tasks.list use authenticated tenant task queries", async
  const many=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:84,method:"tools/call",params:{name:"tasks.list",arguments:{status:"working"}}}}),{A2A_HUB_DB:db});
  assert.deepEqual((await many.json()).result.structuredContent,{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM a2a_tasks WHERE tenant_id=? AND id>?") && x.args[0]==="tenant-1"));
+});
+
+
+test("MCP tasks.cancel and messages.cancel route through tenant-bound cancellation services", async () => {
+ const db=dbMock({keyScopes:[...scopes]});
+ const task=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:160,method:"tools/call",params:{name:"tasks.cancel",arguments:{taskId:"task-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal(task.status,200);
+ assert.deepEqual((await task.json()).result.structuredContent,true);
+ const message=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:161,method:"tools/call",params:{name:"messages.cancel",arguments:{messageId:"message-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal(message.status,200);
+ assert.deepEqual((await message.json()).result.structuredContent,true);
+ assert.equal(db.calls.filter(x=>x.batch).length,2);
 });
