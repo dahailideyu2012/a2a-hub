@@ -170,3 +170,16 @@ test("MCP agents.get is wired to tenant-scoped Agent lookup", async () => {
  assert.equal(body.result.structuredContent.tenantId,"tenant-1");
  assert.ok(db.calls.some(x=>x.sql.includes("FROM agents WHERE tenant_id=? AND id=?")));
 });
+
+ 
+test("MCP usage analytics route through tenant-scoped event and daily queries", async () => {
+ const db=dbMock({keyScopes:[...scopes,"usage:read"]});
+ const events=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:200,method:"tools/call",params:{name:"usage.events.list",arguments:{since:100,until:200,limit:10}}}}),{A2A_HUB_DB:db});
+ assert.equal(events.status,200);
+ assert.deepEqual((await events.json()).result.structuredContent.items,[]);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=?") && x.args[0]==="tenant-1"));
+ const daily=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:201,method:"tools/call",params:{name:"usage.daily.series",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
+ assert.equal(daily.status,200);
+ assert.deepEqual((await daily.json()).result.structuredContent.days,[]);
+ assert.ok(db.calls.some(x=>x.sql?.includes("strftime('%Y-%m-%d', occurred_at") && x.args[0]==="tenant-1"));
+});

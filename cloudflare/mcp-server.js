@@ -39,6 +39,7 @@ function validateArguments(schema, value) {
     const actual = value[key];
     if (spec.type === "string" && (typeof actual !== "string" || (spec.minLength && actual.length < spec.minLength) || (spec.maxLength && actual.length > spec.maxLength))) return "invalid string argument: " + key;
     if (spec.type === "object" && (!actual || typeof actual !== "object" || Array.isArray(actual))) return "invalid object argument: " + key;
+    if (spec.type === "integer" && (!Number.isSafeInteger(actual) || (spec.minimum !== undefined && actual < spec.minimum) || (spec.maximum !== undefined && actual > spec.maximum))) return "invalid integer argument: " + key;
   }
   return null;
 }
@@ -79,6 +80,24 @@ const TOOL_DEFINITIONS = [
       task: { type: "object" },
     }, required: ["contextId", "initiatorAgentId", "idempotencyKey", "task"], additionalProperties: false },
     scope: "tasks:write", service: "submitTask",
+  },
+  {
+    name: "usage.events.list",
+    description: "List usage events for the authenticated tenant within a bounded time window.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 }, after: { type: "string", maxLength: 128 },
+      eventType: { type: "string", maxLength: 64 },
+    }, additionalProperties: false },
+    scope: "usage:read", service: "listUsageEvents",
+  },
+  {
+    name: "usage.daily.series",
+    description: "Read daily usage event and unit aggregates for the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, eventType: { type: "string", maxLength: 64 },
+    }, additionalProperties: false },
+    scope: "usage:read", service: "getUsageDailySeries",
   },
   {
     name: "usage.summary",
