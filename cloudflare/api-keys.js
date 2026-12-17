@@ -239,7 +239,7 @@ export async function handleApiKeyRequest(request, db, identity) {
   const has = (scope) => scopes.includes("*") || scopes.includes(scope);
   try {
     if (path === "/v1/api-keys/scopes" && request.method === "GET") {
-      if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      if (!has("keys:write") && !has("keys:admin")) return apiKeyJson({ error: "insufficient_scope" }, 403);
       const admin = has("keys:admin");
       const items = SCOPE_CATALOG.filter((item) => admin || scopes.includes(item.scope));
       return apiKeyJson({ items, wildcardAssignable: admin });
