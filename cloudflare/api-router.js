@@ -6,7 +6,7 @@ import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
-import { handleBillingReadRequest } from "./subscription-billing.js";
+import { handleBillingReadRequest, getBillingInvoiceSummary } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
@@ -148,6 +148,7 @@ export async function routeApiRequest(request, env) {
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
+          getBillingInvoiceSummary: (authIdentity) => getBillingInvoiceSummary(env.A2A_HUB_DB, authIdentity.tenantId),
         },
       });
       return handler(request, identity);
