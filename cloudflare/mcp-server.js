@@ -57,6 +57,12 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "discoverAgents",
   },
   {
+    name: "messages.cancel",
+    description: "Cancel a pending message delivery in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { messageId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["messageId"], additionalProperties: false },
+    scope: "messages:cancel", service: "cancelMessage",
+  },
+  {
     name: "messages.send",
     description: "Submit a tenant-scoped message using an idempotency key.",
     inputSchema: { type: "object", properties: {
@@ -83,16 +89,12 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:read", service: "listTasks",
   },
   {
-    name: "tasks.get",
-    description: "Get one A2A task by ID within the authenticated tenant.",
-    inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
-    scope: "tasks:read", service: "getTask",
-  },
+
   {
-    name: "tasks.list",
-    description: "List A2A tasks in the authenticated tenant with optional context, status and cursor filters.",
-    inputSchema: { type: "object", properties: { contextId: { type: "string", maxLength: 128 }, status: { type: "string", maxLength: 24 }, after: { type: "string", maxLength: 128 } }, additionalProperties: false },
-    scope: "tasks:read", service: "listTasks",
+    name: "tasks.cancel",
+    description: "Cancel a pending A2A task in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:cancel", service: "cancelTask",
   },
   {
     name: "tasks.submit",
