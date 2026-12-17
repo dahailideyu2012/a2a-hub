@@ -81,12 +81,6 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getBillingInvoiceSummary",
   },
   {
-    name: "billing.invoices.summary",
-    description: "Summarize invoice counts and due/paid amounts by currency and status for the authenticated tenant.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    scope: "billing:read", service: "getBillingInvoiceSummary",
-  },
-  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
