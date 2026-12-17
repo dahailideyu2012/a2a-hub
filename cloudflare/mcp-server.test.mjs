@@ -125,3 +125,28 @@ test("API-key lifecycle rejects malformed arrays and denies scopes before servic
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(called,false);
 });
+
+
+test("API-key usage events MCP requires usage:read and Worker service enforces keys:read", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{listApiKeyUsageEvents:async(auth,args)=>{seen.push({auth,args});return {items:[{id:"evt-1",eventType:"task.completed",units:2}],nextCursor:null,period:{since:100,until:200}};}}});
+ const scoped={tenantId:"tenant-key-events",scopes:["usage:read","keys:read"]};
+ const ok=await handle(req({jsonrpc:"2.0",id:321,method:"tools/call",params:{name:"api_keys.usage_events.list",arguments:{apiKeyId:"key-1",since:100,until:200,limit:10}}}),scoped);
+ assert.equal((await ok.json()).result.structuredContent.items[0].id,"evt-1");
+ assert.equal(seen[0].auth.tenantId,"tenant-key-events");
+ let called=false;
+ const guarded=createMcpHandler({services:{listApiKeyUsageEvents:async()=>{called=true;return {};}}});
+ const denied=await guarded(req({jsonrpc:"2.0",id:322,method:"tools/call",params:{name:"api_keys.usage_events.list",arguments:{apiKeyId:"key-1"}}}),{tenantId:"tenant-key-events",scopes:["usage:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(called,false);
+});
+test("API-key usage events MCP rejects tenant overrides and invalid cursors/limits", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{listApiKeyUsageEvents:async()=>{called=true;return {};}}});
+ const scoped={tenantId:"tenant-key-events",scopes:["usage:read","keys:read"]};
+ const extra=await handle(req({jsonrpc:"2.0",id:323,method:"tools/call",params:{name:"api_keys.usage_events.list",arguments:{apiKeyId:"key-1",tenantId:"tenant-other"}}}),scoped);
+ assert.equal((await extra.json()).error.code,-32602);
+ const invalid=await handle(req({jsonrpc:"2.0",id:324,method:"tools/call",params:{name:"api_keys.usage_events.list",arguments:{apiKeyId:"key-1",limit:101}}}),scoped);
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});

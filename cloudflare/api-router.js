@@ -4,7 +4,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, getUsageSummary } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, getUsageSummary, listApiKeyUsageEvents } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
@@ -105,6 +105,8 @@ export async function routeApiRequest(request, env) {
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
+    const apiKeyUsageEventsMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/events$/.exec(path);
+    if (apiKeyUsageEventsMatch) return handleApiKeyUsageEventsRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageEventsMatch[1]);
     const apiKeyUsageSummaryMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/summary$/.exec(path);
     if (apiKeyUsageSummaryMatch) return handleApiKeyUsageSummaryRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageSummaryMatch[1]);
     const apiKeyDailyCsvMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/daily\/export\.csv$/.exec(path);
@@ -157,6 +159,12 @@ export async function routeApiRequest(request, env) {
             return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
+          listApiKeyUsageEvents: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return listApiKeyUsageEvents(env.A2A_HUB_DB, authIdentity.tenantId, args.apiKeyId, {
+              since: args.since, until: args.until, limit: args.limit, after: args.after ?? "", eventType: args.eventType ?? "",
+            });
+          },
         },
       });
       return handler(request, identity);
