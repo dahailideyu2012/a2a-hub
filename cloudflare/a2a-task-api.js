@@ -1,4 +1,5 @@
 import { prepareUsageReservation } from "./usage-metering.js";
+import { MAX_ATTEMPTS, MAX_EXECUTION_ATTEMPTS } from "./task-queue.js";
 const MAX_TASK_BYTES = 96 * 1024;
 const TASK_STATUSES = new Set(["submitted", "working", "input_required", "completed", "failed", "canceled"]);
 const TERMINAL = new Set(["completed", "failed", "canceled"]);
@@ -130,6 +131,22 @@ export async function cancelTask(db, tenantId, id, now = Math.floor(Date.now() /
   return Number(result?.[0]?.meta?.changes || 0) === 1;
 }
 
+
+export async function retryFailedTask(db, tenantId, id, now = Math.floor(Date.now() / 1000)) {
+  const tenant = required(tenantId, "tenantId");
+  const taskId = required(id, "taskId");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  const result = await db.batch([
+    db.prepare(
+      "UPDATE a2a_tasks SET status='submitted',error_json=NULL,updated_at=?,completed_at=NULL,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='failed' AND execution_attempts<? AND EXISTS (SELECT 1 FROM task_outbox WHERE tenant_id=? AND task_id=? AND status='dead' AND attempts<? AND lease_token IS NULL AND lease_until IS NULL)"
+    ).bind(now, tenant, taskId, MAX_EXECUTION_ATTEMPTS, tenant, taskId, MAX_ATTEMPTS),
+    db.prepare(
+      "UPDATE task_outbox SET status='pending',attempts=0,next_attempt_at=?,lease_until=NULL,lease_token=NULL,last_error_code=NULL,dispatched_at=NULL,updated_at=? WHERE tenant_id=? AND task_id=? AND status='dead' AND attempts<? AND lease_token IS NULL AND lease_until IS NULL AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='submitted' AND updated_at=?)"
+    ).bind(now, now, tenant, taskId, MAX_ATTEMPTS, tenant, taskId, now),
+  ]);
+  return Number(result?.[0]?.meta?.changes || 0) === 1 && Number(result?.[1]?.meta?.changes || 0) === 1;
+}
+
 export async function handleA2ATaskRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
@@ -183,6 +200,11 @@ export async function handleA2ATaskRequest(request, db, identity) {
       if (!has("tasks:cancel")) return json({ error: "insufficient_scope" }, 403);
       return await cancelTask(db, identity.tenantId, decodeURIComponent(match[1]))
         ? json({ status: "canceled" }) : json({ error: "task_not_cancellable" }, 409);
+    }
+    if (match && request.method === "POST" && match[2] === "retry") {
+      if (!has("tasks:write")) return json({ error: "insufficient_scope" }, 403);
+      return await retryFailedTask(db, identity.tenantId, decodeURIComponent(match[1]))
+        ? json({ status: "submitted" }, 202) : json({ error: "task_not_retryable" }, 409);
     }
     return json({ error: "not_found" }, 404);
   } catch (error) {
