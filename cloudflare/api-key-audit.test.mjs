@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendAuditEvent, listAuditEvents, handleAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
+import { appendAuditEvent, listAuditEvents, handleAuditRequest, handleApiKeyAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
 
 function db(rows = []) {
   const calls = [];
@@ -175,4 +175,34 @@ test("audit resourceId filter validates list and CSV HTTP requests before DB", a
   const exported = await handleAuditRequest(new Request("https://hub/v1/audit/events/export.csv?since=1&until=200&resourceId=key-2"), exportDb, identity);
   assert.equal(exported.status, 200);
   assert.ok(exportDb.calls[0].sql.includes("resource_id=?"));
+});
+
+test("API-key audit history is fixed to api_key resource and tenant scope", async () => {
+ const store=db([{id:"evt-key-1",actor_key_id:"actor-1",action:"api_key.revoked",resource_type:"api_key",resource_id:"key-1",outcome:"success",metadata_json:'{"reasonCode":"rotation"}',occurred_at:123}]);
+ const response=await handleApiKeyAuditRequest(new Request("https://hub/v1/api-keys/key-1/events?since=1&until=200"),store,{tenantId:"tenant-1",scopes:["audit:read"]},"key-1");
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.items[0].resourceId,"key-1");
+ assert.equal(body.items[0].action,"api_key.revoked");
+ assert.match(store.calls[0].sql,/WHERE tenant_id=\?.*resource_type=\?.*resource_id=\?/);
+ assert.deepEqual(store.calls[0].args.slice(0,3),["tenant-1",1,200]);
+ assert.ok(store.calls[0].args.includes("api_key"));
+ assert.ok(store.calls[0].args.includes("key-1"));
+});
+
+test("API-key audit history enforces audit:read before DB and rejects caller filter overrides", async () => {
+ const denied=db();
+ const response=await handleApiKeyAuditRequest(new Request("https://hub/v1/api-keys/key-1/events"),denied,{tenantId:"tenant-1",scopes:["keys:read"]},"key-1");
+ assert.equal(response.status,403);
+ assert.equal(denied.calls.length,0);
+ for(const query of ["?resourceId=key-2","?resourceType=agent"]) {
+  const store=db();
+  const invalid=await handleApiKeyAuditRequest(new Request("https://hub/v1/api-keys/key-1/events"+query),store,{tenantId:"tenant-1",scopes:["audit:read"]},"key-1");
+  assert.equal(invalid.status,400);
+  assert.equal(store.calls.length,0);
+ }
+ const malformed=db();
+ const bad=await handleApiKeyAuditRequest(new Request("https://hub/v1/api-keys/%2F/events"),malformed,{tenantId:"tenant-1",scopes:["audit:read"]},"/");
+ assert.equal(bad.status,400);
+ assert.equal(malformed.calls.length,0);
 });

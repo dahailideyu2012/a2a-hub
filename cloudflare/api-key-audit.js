@@ -127,6 +127,20 @@ export async function exportAuditEventsCsv(db, tenantId, options = {}) {
   });
 }
 
+export async function handleApiKeyAuditRequest(request, db, identity, keyId) {
+  if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  if (typeof keyId !== "string" || !ID.test(keyId)) return json({ error: "invalid_api_key_id" }, 400);
+  const url = new URL(request.url);
+  if (url.searchParams.has("resourceId") || url.searchParams.has("resourceType")) {
+    return json({ error: "invalid_audit_parameter" }, 400);
+  }
+  url.pathname = "/v1/audit/events";
+  url.searchParams.set("resourceType", "api_key");
+  url.searchParams.set("resourceId", keyId);
+  return handleAuditRequest(new Request(url.toString(), { method: "GET", headers: request.headers }), db, identity);
+}
+
 export async function handleAuditRequest(request, db, identity) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   const url = new URL(request.url);
