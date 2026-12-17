@@ -97,3 +97,12 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+
+test("billing.invoices.get passes the authenticated tenant and strict invoice ID", async () => {
+ const handle=createMcpHandler({services:{getBillingInvoice:async(auth,args)=>({tenantId:auth.tenantId,id:args.invoiceId})}});
+ const allowed=await handle(req({jsonrpc:"2.0",id:70,method:"tools/call",params:{name:"billing.invoices.get",arguments:{invoiceId:"inv-1"}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.deepEqual((await allowed.json()).result.structuredContent,{tenantId:"tenant-1",id:"inv-1"});
+ const denied=await handle(req({jsonrpc:"2.0",id:71,method:"tools/call",params:{name:"billing.invoices.get",arguments:{invoiceId:"inv-1",tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal((await denied.json()).error.code,-32602);
+});

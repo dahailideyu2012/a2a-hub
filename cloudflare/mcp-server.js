@@ -75,6 +75,12 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "billing.invoices.get",
+    description: "Get one billing invoice in the authenticated tenant by its invoice ID.",
+    inputSchema: { type: "object", properties: { invoiceId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["invoiceId"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingInvoice",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
