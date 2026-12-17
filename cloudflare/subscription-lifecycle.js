@@ -76,6 +76,49 @@ export async function scheduleSubscriptionCancellation(
   return { scheduled: true, replayed: false, eventId };
 }
 
+
+export async function resumeSubscriptionCancellation(
+  db,
+  { tenantId, subscriptionId, idempotencyKey, now = Math.floor(Date.now() / 1000) },
+) {
+  validId(tenantId, "tenantId");
+  validId(subscriptionId, "subscriptionId");
+  validId(idempotencyKey, "idempotencyKey");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+
+  const prior = await db.prepare(
+    "SELECT subscription_id,event_type FROM subscription_events WHERE tenant_id=? AND idempotency_key=? LIMIT 1",
+  ).bind(tenantId, idempotencyKey).first();
+  if (prior) {
+    if (prior.subscription_id !== subscriptionId || prior.event_type !== "subscription.cancellation_unscheduled") {
+      throw domainError("idempotency_conflict");
+    }
+    return { resumed: true, replayed: true };
+  }
+
+  const current = await db.prepare(
+    "SELECT id,status,cancel_at_period_end FROM subscriptions WHERE tenant_id=? AND id=? LIMIT 1",
+  ).bind(tenantId, subscriptionId).first();
+  if (!current) throw domainError("subscription_not_found");
+  if (!CANCELLABLE.has(current.status) || Number(current.cancel_at_period_end) !== 1) {
+    throw domainError("subscription_not_resumable");
+  }
+
+  const eventId = crypto.randomUUID();
+  const results = await db.batch([
+    db.prepare(
+      "UPDATE subscriptions SET cancel_at_period_end=0,updated_at=? WHERE tenant_id=? AND id=? AND status IN ('trialing','active','past_due') AND cancel_at_period_end=1",
+    ).bind(now, tenantId, subscriptionId),
+    db.prepare(
+      "INSERT INTO subscription_events(id,tenant_id,subscription_id,event_type,from_status,to_status,idempotency_key,occurred_at) SELECT ?,tenant_id,id,'subscription.cancellation_unscheduled',status,status,?,? FROM subscriptions WHERE tenant_id=? AND id=? AND cancel_at_period_end=0 AND changes()=1",
+    ).bind(eventId, idempotencyKey, now, tenantId, subscriptionId),
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 || Number(results?.[1]?.meta?.changes || 0) !== 1) {
+    throw domainError("subscription_transition_conflict");
+  }
+  return { resumed: true, replayed: false, eventId };
+}
+
 export async function listSubscriptionEvents(db, tenantId, options = {}) {
   validId(tenantId, "tenantId");
   const limit = options.limit ?? 50;
@@ -182,7 +225,7 @@ export async function handleSubscriptionLifecycleRequest(request, db, identity) 
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
 
   const path = new URL(request.url).pathname.replace(/\/$/, "");
-  const match = /^\/v1\/billing\/subscriptions\/([^/]+)\/cancel$/.exec(path);
+  const match = /^\/v1\/billing\/subscriptions\/([^/]+)\/(cancel|resume-cancellation)$/.exec(path);
   if (!match) return json({ error: "not_found" }, 404);
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
@@ -219,7 +262,8 @@ export async function handleSubscriptionLifecycleRequest(request, db, identity) 
       return json({ error: "invalid_request" }, 400);
     }
 
-    const result = await scheduleSubscriptionCancellation(db, {
+    const transition = match[2] === "cancel" ? scheduleSubscriptionCancellation : resumeSubscriptionCancellation;
+    const result = await transition(db, {
       tenantId: identity.tenantId,
       subscriptionId,
       idempotencyKey: body.idempotencyKey,
@@ -229,6 +273,7 @@ export async function handleSubscriptionLifecycleRequest(request, db, identity) 
     if (error instanceof TypeError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.code === "subscription_not_found") return json({ error: "subscription_not_found" }, 404);
     if (error.code === "subscription_not_cancellable") return json({ error: "subscription_not_cancellable" }, 409);
+    if (error.code === "subscription_not_resumable") return json({ error: "subscription_not_resumable" }, 409);
     if (error.code === "idempotency_conflict") return json({ error: "idempotency_conflict" }, 409);
     if (error.code === "subscription_transition_conflict") return json({ error: "subscription_transition_conflict" }, 409);
     return json({ error: "subscription_unavailable" }, 503);
