@@ -125,3 +125,27 @@ test("API-key lifecycle rejects malformed arrays and denies scopes before servic
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(called,false);
 });
+
+
+test("API-key rotation MCP returns a replacement secret once and preserves authenticated actor", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{rotateApiKey:async(auth,args)=>{seen.push({auth,args});return {id:"key-new",key:"a2a_live_one_time_secret",prefix:"a2a_live_one",rotatedAt:200,previousKeyRevoked:true};}}});
+ const scoped={tenantId:"tenant-rotate",keyId:"actor-key",scopes:["keys:write"]};
+ const response=await handle(req({jsonrpc:"2.0",id:340,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-old"}}}),scoped);
+ const result=(await response.json()).result.structuredContent;
+ assert.equal(result.key,"a2a_live_one_time_secret");
+ assert.equal(seen[0].auth.tenantId,"tenant-rotate");
+ assert.equal(seen[0].auth.keyId,"actor-key");
+ assert.deepEqual(seen[0].args,{keyId:"key-old"});
+});
+test("API-key rotation MCP requires keys:write and validates grace period and scope array", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{rotateApiKey:async()=>{called=true;return {};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:341,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-1"}}}),{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ const invalid=await handle(req({jsonrpc:"2.0",id:342,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-1",gracePeriodSeconds:3601}}}),{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ const extra=await handle(req({jsonrpc:"2.0",id:343,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-1",tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal((await extra.json()).error.code,-32602);
+ assert.equal(called,false);
+});

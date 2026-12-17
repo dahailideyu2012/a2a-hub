@@ -175,3 +175,19 @@ test("MCP API-key create and revocation use tenant-bound writes and audit actor"
  assert.equal((await revoked.json()).result.structuredContent.status,"revoked");
  assert.ok(db.calls.some(x=>x.batch && x.statements[0].sql.includes("UPDATE api_keys SET status='revoked'") && x.statements[0].args[0]==="tenant-1"));
 });
+
+
+test("MCP API-key rotation requires keys:admin for grace periods before any D1 write", async () => {
+ const db=dbMock({keyScopes:["keys:write"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:344,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-1",gracePeriodSeconds:300}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.batch),false);
+});
+test("MCP API-key rotation prevents delegated scope escalation before D1 write", async () => {
+ const db=dbMock({keyScopes:["keys:write","usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:345,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-1",scopes:["keys:admin"]}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.batch),false);
+});
