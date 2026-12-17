@@ -51,6 +51,16 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "getAgent",
   },
   {
+    name: "agents.list",
+    description: "List Agents registered in the authenticated tenant, with optional status, protocol and cursor filters.",
+    inputSchema: { type: "object", properties: {
+      after: { type: "string", maxLength: 128 },
+      status: { type: "string", maxLength: 16 },
+      protocol: { type: "string", maxLength: 32 },
+    }, additionalProperties: false },
+    scope: "agents:read", service: "listAgents",
+  },
+  {
     name: "agents.discover",
     description: "Find active Agents registered in the authenticated tenant by capability.",
     inputSchema: { type: "object", properties: { capability: { type: "string", minLength: 1, maxLength: 80 } }, required: ["capability"], additionalProperties: false },
