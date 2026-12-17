@@ -57,6 +57,18 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "discoverAgents",
   },
   {
+    name: "messages.get",
+    description: "Get one message by ID within the authenticated tenant.",
+    inputSchema: { type: "object", properties: { messageId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["messageId"], additionalProperties: false },
+    scope: "messages:read", service: "getMessage",
+  },
+  {
+    name: "messages.list",
+    description: "List messages in the authenticated tenant, optionally scoped to a conversation and cursor.",
+    inputSchema: { type: "object", properties: { conversationId: { type: "string", maxLength: 128 }, cursor: { type: "string", maxLength: 256 } }, additionalProperties: false },
+    scope: "messages:read", service: "listMessages",
+  },
+  {
     name: "messages.send",
     description: "Submit a tenant-scoped message using an idempotency key.",
     inputSchema: { type: "object", properties: {
