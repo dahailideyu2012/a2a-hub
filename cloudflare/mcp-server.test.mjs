@@ -147,3 +147,26 @@ test("tasks.get and tasks.list require tasks:read and pass authenticated tenant 
  const denied=await handle(req({jsonrpc:"2.0",id:82,method:"tools/call",params:{name:"tasks.list",arguments:{}}}),{tenantId:"tenant-7",scopes:[]});
  assert.equal((await denied.json()).result.isError,true);
 });
+
+
+test("tasks.cancel and messages.cancel require dedicated scopes and pass tenant-scoped IDs", async () => {
+ let seen=[];
+ const handle=createMcpHandler({services:{cancelTask:async(auth,args)=>{seen.push({kind:"task",auth,args});return true;},cancelMessage:async(auth,args)=>{seen.push({kind:"message",auth,args});return true;}}});
+ const scoped={tenantId:"tenant-12",scopes:["tasks:cancel","messages:cancel"]};
+ const task=await handle(req({jsonrpc:"2.0",id:150,method:"tools/call",params:{name:"tasks.cancel",arguments:{taskId:"task-12"}}}),scoped);
+ assert.equal((await task.json()).result.structuredContent,true);
+ const message=await handle(req({jsonrpc:"2.0",id:151,method:"tools/call",params:{name:"messages.cancel",arguments:{messageId:"message-12"}}}),scoped);
+ assert.equal((await message.json()).result.structuredContent,true);
+ assert.deepEqual(seen.map(x=>x.auth.tenantId),["tenant-12","tenant-12"]);
+ assert.deepEqual(seen.map(x=>x.args),[{taskId:"task-12"},{messageId:"message-12"}]);
+});
+
+test("task and message cancellation scopes are checked before invoking services", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{cancelTask:async()=>{called=true;return true;},cancelMessage:async()=>{called=true;return true;}}});
+ const task=await handle(req({jsonrpc:"2.0",id:152,method:"tools/call",params:{name:"tasks.cancel",arguments:{taskId:"task-1"}}}),{tenantId:"tenant-1",scopes:[]});
+ const message=await handle(req({jsonrpc:"2.0",id:153,method:"tools/call",params:{name:"messages.cancel",arguments:{messageId:"message-1"}}}),{tenantId:"tenant-1",scopes:[]});
+ assert.equal((await task.json()).result.isError,true);
+ assert.equal((await message.json()).result.isError,true);
+ assert.equal(called,false);
+});
