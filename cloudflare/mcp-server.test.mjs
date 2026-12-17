@@ -97,3 +97,22 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+test("MCP usage.events uses tenant-scoped chronological cursor pagination and filters", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{listUsageEvents:async(auth,args)=>{seen={auth,args};return {items:[{id:"event-1"}],nextCursor:null};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:60,method:"tools/call",params:{name:"usage.events",arguments:{since:100,until:200,limit:10,eventType:"task.submitted",agentId:"agent-1",apiKeyId:"key-1"}}}),identity);
+ const body=await response.json();
+ assert.equal(body.result.structuredContent.items[0].id,"event-1");
+ assert.equal(seen.auth.tenantId,"tenant-1");
+ assert.deepEqual(seen.args,{since:100,until:200,limit:10,eventType:"task.submitted",agentId:"agent-1",apiKeyId:"key-1"});
+});
+test("MCP usage.events requires usage:read and validates numeric bounds before service", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{listUsageEvents:async()=>{called=true;return {};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:61,method:"tools/call",params:{name:"usage.events",arguments:{}}}),{tenantId:"tenant-1",scopes:["tasks:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ const invalid=await handle(req({jsonrpc:"2.0",id:62,method:"tools/call",params:{name:"usage.events",arguments:{since:-1}}}),identity);
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
