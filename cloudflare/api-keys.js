@@ -311,7 +311,7 @@ export async function handleApiKeyRequest(request, db, identity) {
       const result = await revokeApiKeys(db, identity.tenantId, keyIds, identity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode);
       return apiKeyJson({ ...result, reasonCode });
     }
-    const detailMatch = /^\\/v1\\/api-keys\\/([^/]+)$/.exec(path);
+    const detailMatch = /^\/v1\/api-keys\/([^/]+)$/.exec(path);
     if (detailMatch && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
       if ([...url.searchParams.keys()].length) throw new TypeError("API key detail does not accept query parameters");
