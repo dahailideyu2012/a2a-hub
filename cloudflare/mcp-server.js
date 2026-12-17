@@ -102,6 +102,28 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "agents.usage_summary",
+    description: "Read aggregate usage and Agent metadata for one Agent in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 },
+      until: { type: "integer", minimum: 1 },
+    }, required: ["agentId"], additionalProperties: false },
+    scope: "usage:read", service: "getAgentUsageSummary",
+  },
+  {
+    name: "agents.usage_events.list",
+    description: "List tenant-scoped usage events for one Agent with bounded time range and stable cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 },
+      until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+    }, required: ["agentId"], additionalProperties: false },
+    scope: "usage:read", service: "listAgentUsageEvents",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
