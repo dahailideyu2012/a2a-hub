@@ -39,6 +39,7 @@ function validateArguments(schema, value) {
     const actual = value[key];
     if (spec.type === "string" && (typeof actual !== "string" || (spec.minLength && actual.length < spec.minLength) || (spec.maxLength && actual.length > spec.maxLength))) return "invalid string argument: " + key;
     if (spec.type === "object" && (!actual || typeof actual !== "object" || Array.isArray(actual))) return "invalid object argument: " + key;
+    if (spec.type === "integer" && (!Number.isSafeInteger(actual) || (spec.minimum !== undefined && actual < spec.minimum) || (spec.maximum !== undefined && actual > spec.maximum))) return "invalid integer argument: " + key;
   }
   return null;
 }
