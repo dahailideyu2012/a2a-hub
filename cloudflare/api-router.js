@@ -125,6 +125,19 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/usage" || path === "/v1/usage/events" || path === "/v1/usage/daily" || path === "/v1/usage/forecast") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/audit/events" || path === "/v1/audit/events/export.csv") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription-events") return handleSubscriptionEventHistoryRequest(request, env.A2A_HUB_DB, identity);
+    const subscriptionEventsMatch = /^\/v1\/billing\/subscriptions\/([^/]+)\/events$/.exec(path);
+    if (subscriptionEventsMatch) {
+      let pathSubscriptionId;
+      try { pathSubscriptionId = decodeURIComponent(subscriptionEventsMatch[1]); }
+      catch { return json({ error: "invalid_subscription_id" }, 400); }
+      const eventUrl = new URL(request.url);
+      const requestedIds = eventUrl.searchParams.getAll("subscriptionId");
+      if (requestedIds.length === 1 && requestedIds[0] !== pathSubscriptionId) {
+        return json({ error: "subscription_id_conflict" }, 400);
+      }
+      if (requestedIds.length === 0) eventUrl.searchParams.set("subscriptionId", pathSubscriptionId);
+      return handleSubscriptionEventHistoryRequest(new Request(eventUrl, request), env.A2A_HUB_DB, identity);
+    }
     if (path === "/v1/billing/subscriptions" || path === "/v1/billing/subscriptions/summary" || (path.startsWith("/v1/billing/subscriptions/") && !path.slice("/v1/billing/subscriptions/".length).includes("/"))) return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
     if (path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionLifecycleRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription" || path === "/v1/billing/invoices" || path.startsWith("/v1/billing/invoices/") || path === "/v1/billing/events") return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
