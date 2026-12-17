@@ -160,3 +160,12 @@ test("subscription inventory endpoint is routed through the authenticated billin
  assert.deepEqual(await response.json(),{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscriptions s JOIN plan_catalog p") && x.sql?.includes("s.tenant_id=?")));
 });
+
+
+test("MCP audit.events.list is tenant-scoped and uses the audit:read scope", async () => {
+ const db=dbMock({keyScopes:[...scopes,"audit:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:122,method:"tools/call",params:{name:"audit.events.list",arguments:{resourceType:"api_key"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).result.structuredContent,{items:[],nextCursor:null});
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?") && x.args[0]==="tenant-1"));
+});
