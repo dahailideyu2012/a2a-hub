@@ -256,6 +256,16 @@ export async function handleBillingReadRequest(request,db,identity){
       }));
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
+    const providerEventMatch=/^\/v1\/billing\/events\/([^/]+)$/.exec(url.pathname);
+    if(providerEventMatch){
+      if(request.method!=="GET")return json({error:"method_not_allowed"},405);
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      let eventId;
+      try{eventId=decodeURIComponent(providerEventMatch[1]);valid(eventId,"eventId");}
+      catch{return json({error:"invalid_provider_event_id"},400);}
+      const event=await getBillingProviderEvent(db,identity.tenantId,eventId);
+      return event?json({event}):json({error:"billing_event_not_found"},404);
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
       const allowed=new Set(["limit","after","status","type"]);
       const keys=[...url.searchParams.keys()];
