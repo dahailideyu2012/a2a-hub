@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createMcpHandler, TOOL_DEFINITIONS } from "./mcp-server.js";
 
-const identity = { tenantId: "tenant-1", scopes: ["agents:read", "messages:send", "tasks:write", "usage:read"] };
+const identity = { tenantId: "tenant-1", scopes: ["agents:read", "messages:send", "tasks:write", "tasks:read", "usage:read"] };
 function req(body, headers = {}) {
  return new Request("https://hub/mcp", { method:"POST", headers:{"content-type":"application/json","accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-06-18",...headers}, body:JSON.stringify(body) });
 }
@@ -96,4 +96,41 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  assert.equal(eventStreamExcluded.status,406);
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
+});
+
+test("MCP task polling exposes tenant-scoped get and list tools", async () => {
+ let seen = [];
+ const handle = createMcpHandler({ services: {
+  getTask: async (auth,args) => { seen.push({name:"get",auth,args}); return {id:args.taskId,status:"working"}; },
+  listTasks: async (auth,args) => { seen.push({name:"list",auth,args}); return {items:[],nextCursor:null}; },
+ }});
+ const get = await handle(req({jsonrpc:"2.0",id:40,method:"tools/call",params:{name:"tasks.get",arguments:{taskId:"task-1"}}}),identity);
+ const listed = await handle(req({jsonrpc:"2.0",id:41,method:"tools/call",params:{name:"tasks.list",arguments:{contextId:"ctx-1",status:"working",limit:10}}}),identity);
+ assert.equal((await get.json()).result.structuredContent.status,"working");
+ assert.equal((await listed.json()).result.structuredContent.items.length,0);
+ assert.deepEqual(seen.map(x=>x.name),["get","list"]);
+ assert.equal(seen[0].auth.tenantId,"tenant-1");
+ assert.deepEqual(seen[1].args,{contextId:"ctx-1",status:"working",limit:10});
+});
+test("MCP rejects task polling without read scope and validates bounded list arguments", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{listTasks:async()=>{called=true;return {};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:42,method:"tools/call",params:{name:"tasks.list",arguments:{}}}),{tenantId:"tenant-1",scopes:["tasks:write"]});
+ assert.equal((await denied.json()).result.isError,true);
+ const invalid=await handle(req({jsonrpc:"2.0",id:43,method:"tools/call",params:{name:"tasks.list",arguments:{limit:101}}}),identity);
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
+test("MCP usage analytics tools pass only authenticated tenant identity", async () => {
+ let seen=[];
+ const handle=createMcpHandler({services:{
+  getUsageDailySeries:async(auth,args)=>{seen.push({auth,args});return {days:[]};},
+  listUsageEvents:async(auth,args)=>{seen.push({auth,args});return {items:[]};},
+ }});
+ const daily=await handle(req({jsonrpc:"2.0",id:44,method:"tools/call",params:{name:"usage.daily",arguments:{since:10,until:20}}}),identity);
+ const events=await handle(req({jsonrpc:"2.0",id:45,method:"tools/call",params:{name:"usage.events",arguments:{eventType:"task.submitted",limit:5}}}),identity);
+ assert.deepEqual((await daily.json()).result.structuredContent.days,[]);
+ assert.deepEqual((await events.json()).result.structuredContent.items,[]);
+ assert.equal(seen[0].auth.tenantId,"tenant-1");
+ assert.deepEqual(seen[1].args,{eventType:"task.submitted",limit:5});
 });
