@@ -84,3 +84,30 @@ test("rotation route rejects unknown body fields before database access", async 
  assert.equal(response.status,400);
  assert.equal(db.calls.length,0);
 });
+
+test("rotation supports a bounded admin-only grace window without extending an earlier expiry", async () => {
+ const db=dbMock();
+ const out=await rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",gracePeriodSeconds:120},123);
+ assert.equal(out.previousKeyRevoked,false);
+ assert.equal(out.previousKeyGraceExpiresAt,243);
+ assert.match(db.calls[1].sql,/SET expires_at=CASE WHEN expires_at>\? THEN \? ELSE expires_at END/);
+ assert.deepEqual(db.calls[1].args,[243,243,"tenant-1","key-old",123,"tenant-1",out.id]);
+ const metadata=JSON.parse(db.calls[2].args[3]);
+ assert.equal(metadata.gracePeriodSeconds,120);
+});
+test("rotation rejects grace with scope changes and out-of-range windows before DB", async () => {
+ const db=dbMock();
+ await assert.rejects(()=>rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",gracePeriodSeconds:30,scopes:["tasks:read"]},123),/scope changes require immediate rotation/);
+ await assert.rejects(()=>rotateApiKey(db,{tenantId:"tenant-1",keyId:"key-old",gracePeriodSeconds:3601},123),/0 to 3600/);
+ assert.equal(db.calls.length,0);
+});
+test("rotation route restricts grace windows to keys:admin and accepts admin grace", async () => {
+ const deniedDb=dbMock();
+ const denied=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({gracePeriodSeconds:30})}),deniedDb,{tenantId:"tenant-1",scopes:["keys:write"]},"key-1");
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const adminDb=dbMock();
+ const allowed=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({gracePeriodSeconds:30})}),adminDb,{tenantId:"tenant-1",scopes:["keys:write","keys:admin"]},"key-1");
+ assert.equal(allowed.status,201);
+ assert.equal((await allowed.json()).key.previousKeyRevoked,false);
+});
