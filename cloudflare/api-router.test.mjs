@@ -183,3 +183,21 @@ test("MCP usage analytics route through tenant-scoped event and daily queries", 
  assert.deepEqual((await daily.json()).result.structuredContent.days,[]);
  assert.ok(db.calls.some(x=>x.sql?.includes("strftime('%Y-%m-%d', occurred_at") && x.args[0]==="tenant-1"));
 });
+
+test("billing plan catalog REST list and detail are routed through billing:read", async () => {
+  const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+  const list=await routeApiRequest(authorized("/v1/billing/plans"),{A2A_HUB_DB:db});
+  assert.equal(list.status,200);
+  assert.deepEqual(await list.json(),{items:[]});
+  const detail=await routeApiRequest(authorized("/v1/billing/plans/pro"),{A2A_HUB_DB:db});
+  assert.equal(detail.status,404);
+  assert.deepEqual(await detail.json(),{error:"plan_not_found"});
+  assert.ok(db.calls.some(x=>x.sql?.includes("FROM plan_catalog WHERE active=1 AND plan_code=?") && x.args[0]==="pro"));
+});
+
+test("billing plan catalog REST denies callers without billing:read before plan lookup", async () => {
+  const db=dbMock({keyScopes:[...scopes]});
+  const response=await routeApiRequest(authorized("/v1/billing/plans/pro"),{A2A_HUB_DB:db});
+  assert.equal(response.status,403);
+  assert.equal(db.calls.some(x=>x.sql?.includes("FROM plan_catalog")),false);
+});

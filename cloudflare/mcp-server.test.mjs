@@ -182,3 +182,27 @@ test("billing lifecycle MCP tools enforce scopes and reject malformed or caller-
   assert.equal((await invalid.json()).error.code,-32602);
   assert.equal(called,false);
 });
+
+test("billing plan catalog MCP tools return only active catalog fields", async () => {
+  const seen=[];
+  const handle=createMcpHandler({services:{
+    listBillingPlans:async()=>{seen.push("list");return {items:[{planCode:"free",includedUnits:1000}]}},
+    getBillingPlan:async(auth,args)=>{seen.push({auth,args});return {planCode:"pro",includedUnits:100000}},
+  }});
+  const scoped={tenantId:"tenant-plan",scopes:["billing:read"]};
+  const list=await handle(req({jsonrpc:"2.0",id:360,method:"tools/call",params:{name:"billing.plans.list",arguments:{}}}),scoped);
+  assert.deepEqual((await list.json()).result.structuredContent,{items:[{planCode:"free",includedUnits:1000}]});
+  const get=await handle(req({jsonrpc:"2.0",id:361,method:"tools/call",params:{name:"billing.plans.get",arguments:{planCode:"pro"}}}),scoped);
+  assert.deepEqual((await get.json()).result.structuredContent,{planCode:"pro",includedUnits:100000});
+  assert.deepEqual(seen,["list",{auth:{tenantId:"tenant-plan",scopes:["billing:read"]},args:{planCode:"pro"}}]);
+});
+
+test("billing plan catalog MCP tools enforce billing:read and strict plan code arguments", async () => {
+  let called=false;
+  const handle=createMcpHandler({services:{listBillingPlans:async()=>{called=true;return {};},getBillingPlan:async()=>{called=true;return {};}}});
+  const denied=await handle(req({jsonrpc:"2.0",id:362,method:"tools/call",params:{name:"billing.plans.list",arguments:{}}}),{tenantId:"tenant-1",scopes:[]});
+  assert.equal((await denied.json()).result.isError,true);
+  const invalid=await handle(req({jsonrpc:"2.0",id:363,method:"tools/call",params:{name:"billing.plans.get",arguments:{planCode:"pro",tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await invalid.json()).error.code,-32602);
+  assert.equal(called,false);
+});

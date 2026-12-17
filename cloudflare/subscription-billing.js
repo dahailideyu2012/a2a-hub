@@ -12,6 +12,18 @@ function json(body,status=200){return new Response(JSON.stringify(body),{status,
 function valid(value,name){if(typeof value!=="string"||!ID.test(value))throw new TypeError(name+" is invalid");return value;}
 function safeCurrency(value){if(typeof value!=="string"||!/^[A-Z]{3}$/.test(value))throw new TypeError("currency must be an uppercase ISO currency code");return value;}
 
+
+export async function listBillingPlans(db) {
+  const result=await db.prepare("SELECT plan_code,included_units FROM plan_catalog WHERE active=1 ORDER BY plan_code ASC").bind().all();
+  return {items:(result.results||[]).map(row=>({planCode:row.plan_code,includedUnits:Number(row.included_units)}))};
+}
+
+export async function getBillingPlan(db,planCode) {
+  valid(planCode,"planCode");
+  const row=await db.prepare("SELECT plan_code,included_units FROM plan_catalog WHERE active=1 AND plan_code=? LIMIT 1").bind(planCode).first();
+  return row?{planCode:row.plan_code,includedUnits:Number(row.included_units)}:null;
+}
+
 export async function getSubscription(db,tenantId){
   valid(tenantId,"tenantId");
   const row=await db.prepare("SELECT s.id,s.plan_code,s.status,s.provider,s.provider_subscription_id,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=? ORDER BY s.updated_at DESC,s.id DESC LIMIT 1").bind(tenantId).first();
@@ -209,6 +221,20 @@ export async function handleBillingReadRequest(request,db,identity){
   if(!(identity.scopes||[]).some(s=>s==="*"||s==="billing:read"))return json({error:"insufficient_scope"},403);
   const url=new URL(request.url);
   try{
+    if(request.method==="GET"&&url.pathname==="/v1/billing/plans"){
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      return json(await listBillingPlans(db));
+    }
+    const planMatch=/^\/v1\/billing\/plans\/([^/]+)$/.exec(url.pathname);
+    if(planMatch){
+      if(request.method!=="GET")return json({error:"method_not_allowed"},405);
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      let planCode;
+      try{planCode=decodeURIComponent(planMatch[1]);valid(planCode,"planCode");}
+      catch{return json({error:"invalid_plan_code"},400);}
+      const plan=await getBillingPlan(db,planCode);
+      return plan?json({plan}):json({error:"plan_not_found"},404);
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions/summary"){
       if(url.search)return json({error:"invalid_billing_parameter"},400);
       return json(await getBillingSubscriptionSummary(db,identity.tenantId));
