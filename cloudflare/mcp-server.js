@@ -119,6 +119,14 @@ const TOOL_DEFINITIONS = [
     scope: "billing:write", service: "scheduleSubscriptionCancellation",
   },
   {
+    name: "billing.provider.events.get",
+    description: "Get safe metadata for one billing provider webhook event in the authenticated tenant; payloads, digests and secrets are never returned.",
+    inputSchema: { type: "object", properties: {
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["eventId"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderEvent",
+  },
+  {
     name: "billing.provider.events.list",
     description: "List safe metadata for billing provider webhook events in the authenticated tenant; payloads and secrets are never returned.",
     inputSchema: { type: "object", properties: {
