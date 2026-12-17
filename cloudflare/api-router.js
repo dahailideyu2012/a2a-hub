@@ -137,7 +137,7 @@ export async function routeApiRequest(request, env) {
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
-          listAuditEvents: (authIdentity, args) => listAuditEvents(env.A2A_HUB_DB, authIdentity.tenantId, { since: Math.max(0, Math.floor(Date.now() / 1000) - 366 * 86400), ...args }),
+          listAuditEvents: (authIdentity, args) => listAuditEvents(env.A2A_HUB_DB, authIdentity.tenantId, { since: Math.max(0, Math.floor(Date.now() / 1000) - 366 * 86400 + 1), ...args }),
         },
       });
       return handler(request, identity);
