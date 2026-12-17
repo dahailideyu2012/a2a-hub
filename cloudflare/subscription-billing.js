@@ -221,6 +221,20 @@ export async function handleBillingReadRequest(request,db,identity){
   if(!(identity.scopes||[]).some(s=>s==="*"||s==="billing:read"))return json({error:"insufficient_scope"},403);
   const url=new URL(request.url);
   try{
+    if(request.method==="GET"&&url.pathname==="/v1/billing/plans"){
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      return json(await listBillingPlans(db));
+    }
+    const planMatch=/^\/v1\/billing\/plans\/([^/]+)$/.exec(url.pathname);
+    if(planMatch){
+      if(request.method!=="GET")return json({error:"method_not_allowed"},405);
+      if(url.search)return json({error:"invalid_billing_parameter"},400);
+      let planCode;
+      try{planCode=decodeURIComponent(planMatch[1]);valid(planCode,"planCode");}
+      catch{return json({error:"invalid_plan_code"},400);}
+      const plan=await getBillingPlan(db,planCode);
+      return plan?json({plan}):json({error:"plan_not_found"},404);
+    }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscriptions/summary"){
       if(url.search)return json({error:"invalid_billing_parameter"},400);
       return json(await getBillingSubscriptionSummary(db,identity.tenantId));
