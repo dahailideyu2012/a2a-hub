@@ -138,6 +138,7 @@ export async function routeApiRequest(request, env) {
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           listApiKeys: (authIdentity, args) => listApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args),
+          listApiKeys: (authIdentity, args) => listApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args),
         },
       });
       return handler(request, identity);
