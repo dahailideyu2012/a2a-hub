@@ -6,7 +6,7 @@ import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary, listUsageEvents, getUsageDailySeries } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
-import { handleBillingReadRequest, listBillingProviderEvents } from "./subscription-billing.js";
+import { handleBillingReadRequest, getBillingProviderEvent, listBillingProviderEvents } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, listSubscriptionEvents, scheduleSubscriptionCancellation } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
@@ -127,7 +127,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/billing/subscription-events") return handleSubscriptionEventHistoryRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscriptions" || path === "/v1/billing/subscriptions/summary" || (path.startsWith("/v1/billing/subscriptions/") && !path.slice("/v1/billing/subscriptions/".length).includes("/"))) return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
     if (path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionLifecycleRequest(request, env.A2A_HUB_DB, identity);
-    if (path === "/v1/billing/subscription" || path === "/v1/billing/invoices" || path.startsWith("/v1/billing/invoices/") || path === "/v1/billing/events") return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/billing/subscription" || path === "/v1/billing/invoices" || path.startsWith("/v1/billing/invoices/") || path === "/v1/billing/events" || path.startsWith("/v1/billing/events/")) return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
     if (path === MCP_PATH) {
       const handler = createMcpHandler({
         services: {
@@ -143,6 +143,7 @@ export async function routeApiRequest(request, env) {
             tenantId: authIdentity.tenantId, subscriptionId: args.subscriptionId, idempotencyKey: args.idempotencyKey,
           }),
           listBillingProviderEvents: (authIdentity, args) => listBillingProviderEvents(env.A2A_HUB_DB, authIdentity.tenantId, args),
+          getBillingProviderEvent: (authIdentity, args) => getBillingProviderEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId),
         },
       });
       return handler(request, identity);
