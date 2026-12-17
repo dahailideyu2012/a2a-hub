@@ -117,3 +117,30 @@ test("agents.get enforces agents:read and strict required/extra arguments before
  assert.equal((await extra.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+ 
+test("usage event and daily analytics tools validate filters and preserve tenant identity", async () => {
+ const seen=[];
+ const handle=createMcpHandler({services:{
+  listUsageEvents:async(auth,args)=>{seen.push({kind:"events",auth,args});return {items:[],nextCursor:null};},
+  getUsageDailySeries:async(auth,args)=>{seen.push({kind:"daily",auth,args});return {days:[]};},
+ }});
+ const scoped={tenantId:"tenant-20",scopes:["usage:read"]};
+ const events=await handle(req({jsonrpc:"2.0",id:190,method:"tools/call",params:{name:"usage.events.list",arguments:{since:100,until:200,limit:25,after:"event-1",eventType:"task.submitted"}}}),scoped);
+ assert.deepEqual((await events.json()).result.structuredContent,{items:[],nextCursor:null});
+ const daily=await handle(req({jsonrpc:"2.0",id:191,method:"tools/call",params:{name:"usage.daily.series",arguments:{since:100,until:200,eventType:"task.submitted"}}}),scoped);
+ assert.deepEqual((await daily.json()).result.structuredContent,{days:[]});
+ assert.deepEqual(seen.map(x=>x.auth.tenantId),["tenant-20","tenant-20"]);
+ assert.deepEqual(seen[0].args,{since:100,until:200,limit:25,after:"event-1",eventType:"task.submitted"});
+ assert.deepEqual(seen[1].args,{since:100,until:200,eventType:"task.submitted"});
+});
+
+test("usage analytics rejects invalid integer bounds and enforces usage:read before service invocation", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{listUsageEvents:async()=>{called=true;return {};},getUsageDailySeries:async()=>{called=true;return {};}}});
+ const invalid=await handle(req({jsonrpc:"2.0",id:192,method:"tools/call",params:{name:"usage.events.list",arguments:{limit:0}}}),{tenantId:"tenant-1",scopes:["usage:read"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ const denied=await handle(req({jsonrpc:"2.0",id:193,method:"tools/call",params:{name:"usage.daily.series",arguments:{}}}),{tenantId:"tenant-1",scopes:[]});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(called,false);
+});
