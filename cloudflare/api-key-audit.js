@@ -80,6 +80,21 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
 
+
+export async function getAuditEvent(db,tenantId,eventId) {
+  if(typeof tenantId!=="string"||!ID.test(tenantId))throw new TypeError("tenantId is invalid");
+  if(typeof eventId!=="string"||!ID.test(eventId))throw new TypeError("eventId is invalid");
+  const row=await db.prepare(
+    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND id=? LIMIT 1"
+  ).bind(tenantId,eventId).first();
+  if(!row)return null;
+  let metadata={};
+  try{metadata=safeMetadata(JSON.parse(row.metadata_json||"{}"));}catch{metadata={};}
+  return {id:row.id,actorKeyId:row.actor_key_id??null,action:row.action,
+    resourceType:row.resource_type,resourceId:row.resource_id??null,
+    outcome:row.outcome,metadata,occurredAt:Number(row.occurred_at)};
+}
+
 function auditCsvCell(value) {
   let text = String(value ?? "");
   if (/^[\t\r\n]/.test(text) || /^[\s]*[=+\-@]/.test(text)) text = "'" + text;

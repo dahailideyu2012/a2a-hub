@@ -130,6 +130,14 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "audit.events.get",
+    description: "Get one safe audit event in the authenticated tenant without exposing credentials or raw request payloads.",
+    inputSchema: { type: "object", properties: {
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["eventId"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditEvent",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

@@ -5,7 +5,7 @@ import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.j
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary, listUsageEvents, getUsageDailySeries } from "./usage-metering.js";
-import { handleAuditRequest } from "./api-key-audit.js";
+import { handleAuditRequest, getAuditEvent } from "./api-key-audit.js";
 import { handleBillingReadRequest, listBillingProviderEvents } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, listSubscriptionEvents, scheduleSubscriptionCancellation } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
@@ -131,6 +131,7 @@ export async function routeApiRequest(request, env) {
     if (path === MCP_PATH) {
       const handler = createMcpHandler({
         services: {
+          getAuditEvent: (authIdentity, args) => getAuditEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId),
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           getAgent: (authIdentity, args) => getAgent(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
