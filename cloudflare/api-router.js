@@ -1,4 +1,4 @@
-import { authenticateRequest, handleApiKeyRequest } from "./api-keys.js";
+import { authenticateRequest, handleApiKeyRequest, listApiKeys } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
@@ -137,6 +137,8 @@ export async function routeApiRequest(request, env) {
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
+          listApiKeys: (authIdentity, args) => listApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args),
+          listApiKeys: (authIdentity, args) => listApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args),
         },
       });
       return handler(request, identity);
