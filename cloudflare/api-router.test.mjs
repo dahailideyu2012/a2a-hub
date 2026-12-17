@@ -170,3 +170,16 @@ test("MCP agents.get is wired to tenant-scoped Agent lookup", async () => {
  assert.equal(body.result.structuredContent.tenantId,"tenant-1");
  assert.ok(db.calls.some(x=>x.sql.includes("FROM agents WHERE tenant_id=? AND id=?")));
 });
+
+
+test("MCP agents.list is wired to the authenticated tenant Agent registry", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:52,method:"tools/call",params:{name:"agents.list",arguments:{status:"active"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.deepEqual(body.result.structuredContent.items,[]);
+ const query=db.calls.find(x=>x.sql?.includes("FROM agents WHERE tenant_id=?"));
+ assert.ok(query);
+ assert.equal(query.args[0],"tenant-1");
+});
