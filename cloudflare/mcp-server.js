@@ -75,6 +75,12 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "api_keys.usage_summary",
+    description: "Read usage totals and event-type breakdown for one API key in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { apiKeyId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["apiKeyId"], additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyUsageSummary",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

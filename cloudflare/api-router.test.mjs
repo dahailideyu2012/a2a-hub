@@ -160,3 +160,16 @@ test("subscription inventory endpoint is routed through the authenticated billin
  assert.deepEqual(await response.json(),{items:[],nextCursor:null});
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM subscriptions s JOIN plan_catalog p") && x.sql?.includes("s.tenant_id=?")));
 });
+
+
+test("MCP API-key usage summary is tenant-scoped and requires usage:read before usage queries", async () => {
+ const allowedDb=dbMock({keyScopes:[...scopes,"keys:read"]});
+ const allowed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:62,method:"tools/call",params:{name:"api_keys.usage_summary",arguments:{apiKeyId:"key-1"}}}}),{A2A_HUB_DB:allowedDb});
+ assert.equal(allowed.status,200);
+ assert.ok(allowedDb.calls.some(x=>x.sql?.includes("FROM api_keys k LEFT JOIN usage_events") && x.args.includes("tenant-1") && x.args.includes("key-1")));
+ const deniedDb=dbMock({keyScopes:[...scopes.filter(x=>x!=="usage:read"),"keys:read"]});
+ const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:63,method:"tools/call",params:{name:"api_keys.usage_summary",arguments:{apiKeyId:"key-1"}}}}),{A2A_HUB_DB:deniedDb});
+ assert.equal(denied.status,200);
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM api_keys k LEFT JOIN usage_events")),false);
+});

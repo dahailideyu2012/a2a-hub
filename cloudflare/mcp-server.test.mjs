@@ -97,3 +97,14 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+
+test("api_keys.usage_summary requires both key-read and usage-read scopes", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getApiKeyUsageSummary:async(auth,args)=>{called=true;return {tenantId:auth.tenantId,apiKeyId:args.apiKeyId};}}});
+ const allowed=await handle(req({jsonrpc:"2.0",id:60,method:"tools/call",params:{name:"api_keys.usage_summary",arguments:{apiKeyId:"key-1"}}}),{tenantId:"tenant-1",scopes:["keys:read","usage:read"]});
+ assert.deepEqual((await allowed.json()).result.structuredContent,{tenantId:"tenant-1",apiKeyId:"key-1"});
+ const denied=await handle(req({jsonrpc:"2.0",id:61,method:"tools/call",params:{name:"api_keys.usage_summary",arguments:{apiKeyId:"key-1"}}}),{tenantId:"tenant-1",scopes:[]});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(called,true);
+});
