@@ -144,3 +144,41 @@ test("usage analytics rejects invalid integer bounds and enforces usage:read bef
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(called,false);
 });
+
+
+test("billing lifecycle MCP tools preserve tenant scope and dispatch only bounded safe arguments", async () => {
+  const seen = [];
+  const handle = createMcpHandler({ services: {
+    listSubscriptionEvents: async (auth, args) => { seen.push({kind:"events",auth,args}); return {items:[],nextCursor:null}; },
+    scheduleSubscriptionCancellation: async (auth, args) => { seen.push({kind:"cancel",auth,args}); return {scheduled:true,replayed:false}; },
+    listBillingProviderEvents: async (auth, args) => { seen.push({kind:"provider-events",auth,args}); return {items:[],nextCursor:null}; },
+  }});
+  const billingIdentity = {tenantId:"tenant-billing",scopes:["billing:read","billing:write"]};
+  const calls = [
+    ["billing.subscription.events.list",{since:100,until:200,limit:25,subscriptionId:"sub-1"}],
+    ["billing.subscriptions.cancel",{subscriptionId:"sub-1",idempotencyKey:"cancel-once"}],
+    ["billing.provider.events.list",{limit:20,status:"applied",type:"invoice.paid"}],
+  ];
+  for (let i=0;i<calls.length;i++) {
+    const response = await handle(req({jsonrpc:"2.0",id:300+i,method:"tools/call",params:{name:calls[i][0],arguments:calls[i][1]}}),billingIdentity);
+    assert.equal((await response.json()).result.isError,false);
+  }
+  assert.deepEqual(seen.map(x=>x.auth.tenantId),["tenant-billing","tenant-billing","tenant-billing"]);
+  assert.deepEqual(seen.map(x=>x.args),calls.map(x=>x[1]));
+});
+
+test("billing lifecycle MCP tools enforce scopes and reject malformed or caller-supplied tenant arguments", async () => {
+  let called = false;
+  const handle = createMcpHandler({services:{
+    listSubscriptionEvents:async()=>{called=true;return {};},
+    scheduleSubscriptionCancellation:async()=>{called=true;return {};},
+    listBillingProviderEvents:async()=>{called=true;return {};},
+  }});
+  const denied = await handle(req({jsonrpc:"2.0",id:310,method:"tools/call",params:{name:"billing.subscriptions.cancel",arguments:{subscriptionId:"sub-1",idempotencyKey:"once"}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await denied.json()).result.isError,true);
+  const extra = await handle(req({jsonrpc:"2.0",id:311,method:"tools/call",params:{name:"billing.subscription.events.list",arguments:{tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await extra.json()).error.code,-32602);
+  const invalid = await handle(req({jsonrpc:"2.0",id:312,method:"tools/call",params:{name:"billing.provider.events.list",arguments:{limit:101}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await invalid.json()).error.code,-32602);
+  assert.equal(called,false);
+});
