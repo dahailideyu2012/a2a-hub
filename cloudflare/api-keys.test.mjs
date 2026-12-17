@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null, changes = 1) {
   const calls = [];
@@ -291,4 +291,68 @@ test("API key HTTP route accepts a valid integer creation window", async () => {
  assert.equal(calls.length,1);
  assert.match(calls[0].sql,/created_at>=\? AND created_at<\?/);
  assert.deepEqual(calls[0].args,["tenant-1",1,3,51]);
+});
+
+
+test("bulk API-key revocation is tenant-bound and pairs each changed key with one audit write", async () => {
+ const calls=[];
+ const db={
+  prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;}}},
+  async batch(statements){
+   calls.push(...statements.map((statement)=>({sql:statement.sql,args:statement.args})));
+   return [{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:0}},{meta:{changes:0}}];
+  },
+ };
+ const result=await revokeApiKeys(db,"tenant-1",["key-1","key-2"],"actor-1",123,"compromised");
+ assert.deepEqual(result,{revokedCount:1,notFoundCount:1});
+ assert.equal(calls.length,4);
+ assert.match(calls[0].sql,/UPDATE api_keys SET status='revoked' WHERE tenant_id=\? AND id=\? AND status='active'/);
+ assert.deepEqual(calls[0].args,["tenant-1","key-1"]);
+ assert.match(calls[1].sql,/api_key\.revoked/);
+ assert.deepEqual(JSON.parse(calls[1].args[3]),{reasonCode:"compromised"});
+ assert.deepEqual(calls[2].args,["tenant-1","key-2"]);
+ assert.deepEqual(calls[3].args.slice(1,3),["actor-1","key-2"]);
+});
+
+test("bulk API-key revocation validates bounds, duplicates and reason codes before DB access", async () => {
+ for (const ids of [[],Array.from({length:51},(_,i)=>"key-"+i),["same","same"],["../unsafe"]]) {
+  const db=fakeDb();
+  await assert.rejects(()=>revokeApiKeys(db,"tenant-1",ids,"actor-1",123),/keyIds/);
+  assert.equal(db.calls.length,0);
+ }
+ const db=fakeDb();
+ await assert.rejects(()=>revokeApiKeys(db,"tenant-1",["key-1"],"actor-1",123,"free_text"),/reasonCode/);
+ assert.equal(db.calls.length,0);
+});
+
+test("bulk API-key HTTP revocation requires keys:admin and rejects malformed batches before DB", async () => {
+ const deniedDb=fakeDb();
+ const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/revoke-batch",{
+  method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({keyIds:["key-1"]}),
+ }),deniedDb,{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ for (const body of [
+  {keyIds:[]},{keyIds:["x","x"]},{keyIds:Array.from({length:51},(_,i)=>"k"+i)},
+  {keyIds:["k1"],reasonCode:"free_text"},{keyIds:["k1"],extra:true},
+ ]) {
+  const db=fakeDb();
+  const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/revoke-batch",{
+   method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),
+  }),db,{tenantId:"tenant-1",keyId:"actor-1",scopes:["keys:admin"]});
+  assert.equal(response.status,400);
+  assert.equal(db.calls.length,0);
+ }
+});
+
+test("bulk API-key HTTP revocation returns counts without disclosing requested ids", async () => {
+ const db=fakeDb();
+ const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/revoke-batch",{
+  method:"POST",headers:{"content-type":"application/json"},
+  body:JSON.stringify({keyIds:["key-1"],reasonCode:"owner_request"}),
+ }),db,{tenantId:"tenant-1",keyId:"actor-1",scopes:["keys:admin"]});
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{revokedCount:1,notFoundCount:0,reasonCode:"owner_request"});
+ assert.equal(db.calls.length,2);
+ assert.doesNotMatch(JSON.stringify(db.calls),/rawKey|key_hash/);
 });

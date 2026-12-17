@@ -174,6 +174,37 @@ export async function revokeApiKey(db, tenantId, keyId, actorKeyId = null, now =
   return true;
 }
 
+export async function revokeApiKeys(db, tenantId, keyIds, actorKeyId = null, now = Math.floor(Date.now() / 1000), reasonCode = "unspecified") {
+  if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
+  if (!Array.isArray(keyIds) || keyIds.length < 1 || keyIds.length > 50) throw new TypeError("keyIds must contain 1-50 ids");
+  if (new Set(keyIds).size !== keyIds.length || keyIds.some((id) =>
+    typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id))) {
+    throw new TypeError("keyIds must be unique valid ids");
+  }
+  if (actorKeyId !== null && (typeof actorKeyId !== "string" || actorKeyId.length > 128)) throw new TypeError("actorKeyId is invalid");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+  if (!REVOCATION_REASONS.has(reasonCode)) throw new TypeError("reasonCode is invalid");
+
+  const statements = [];
+  for (const keyId of keyIds) {
+    statements.push(db.prepare(
+      "UPDATE api_keys SET status='revoked' WHERE tenant_id=? AND id=? AND status='active'"
+    ).bind(tenantId, keyId));
+    statements.push(db.prepare(
+      "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.revoked','api_key',?,'success',?,? FROM api_keys WHERE tenant_id=? AND id=? AND status='revoked' AND changes()=1"
+    ).bind(crypto.randomUUID(), actorKeyId, keyId, JSON.stringify({ reasonCode }), now, tenantId, keyId));
+  }
+  const results = await db.batch(statements);
+  let revokedCount = 0;
+  for (let index = 0; index < keyIds.length; index += 1) {
+    const changed = Number(results?.[index * 2]?.meta?.changes || 0);
+    const audited = Number(results?.[index * 2 + 1]?.meta?.changes || 0);
+    if (changed === 1 && audited !== 1) throw new Error("api key audit write failed");
+    if (changed === 1) revokedCount += 1;
+  }
+  return { revokedCount, notFoundCount: keyIds.length - revokedCount };
+}
+
 function apiKeyJson(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
@@ -240,6 +271,26 @@ export async function handleApiKeyRequest(request, db, identity) {
         actorKeyId: identity.keyId ?? null,
       });
       return apiKeyJson({ key }, 201);
+    }
+    if (path === "/v1/api-keys/revoke-batch" && request.method === "POST") {
+      if (!has("keys:admin")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      const rawBody = await request.text();
+      if (new TextEncoder().encode(rawBody).byteLength > 8192) return apiKeyJson({ error: "request_too_large" }, 413);
+      const body = JSON.parse(rawBody);
+      if (!body || typeof body !== "object" || Array.isArray(body) ||
+          Object.keys(body).some((key) => key !== "keyIds" && key !== "reasonCode")) {
+        throw new TypeError("only keyIds and reasonCode are supported");
+      }
+      const keyIds = body.keyIds;
+      if (!Array.isArray(keyIds) || keyIds.length < 1 || keyIds.length > 50 ||
+          new Set(keyIds).size !== keyIds.length ||
+          keyIds.some((id) => typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id))) {
+        throw new TypeError("keyIds must contain 1-50 unique valid ids");
+      }
+      const reasonCode = body.reasonCode === undefined ? "unspecified" : body.reasonCode;
+      if (!REVOCATION_REASONS.has(reasonCode)) throw new TypeError("reasonCode is invalid");
+      const result = await revokeApiKeys(db, identity.tenantId, keyIds, identity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode);
+      return apiKeyJson({ ...result, reasonCode });
     }
     const match = /^\/v1\/api-keys\/([^/]+)$/.exec(path);
     if (match && request.method === "DELETE") {
