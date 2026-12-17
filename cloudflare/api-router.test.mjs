@@ -227,3 +227,25 @@ test("billing provider event detail REST rejects insufficient scope before event
   assert.deepEqual(await response.json(),{error:"insufficient_scope"});
   assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events")),false);
 });
+
+
+test("MCP audit.events.list routes through the authenticated tenant-scoped audit query", async () => {
+  const db=dbMock({keyScopes:[...scopes,"audit:read"]});
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{
+    jsonrpc:"2.0",id:374,method:"tools/call",
+    params:{name:"audit.events.list",arguments:{since:100,until:200,limit:10,action:"api_key.created"}},
+  }}),{A2A_HUB_DB:db});
+  assert.equal(response.status,200);
+  assert.deepEqual((await response.json()).result.structuredContent,{items:[],nextCursor:null});
+  assert.ok(db.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?") && x.args[0]==="tenant-1"));
+});
+
+test("MCP audit.events.list denies missing audit:read before audit query", async () => {
+  const db=dbMock({keyScopes:[...scopes]});
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{
+    jsonrpc:"2.0",id:375,method:"tools/call",params:{name:"audit.events.list",arguments:{}},
+  }}),{A2A_HUB_DB:db});
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).result.isError,true);
+  assert.equal(db.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?")),false);
+});
