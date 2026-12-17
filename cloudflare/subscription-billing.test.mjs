@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary,listBillingSubscriptionEvents} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary,listBillingSubscriptionEvents,listBillingPlans} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -476,4 +476,32 @@ test("subscription event timeline route checks scope before DB and validates que
  const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/subscriptions/sub-1/events?tenantId=tenant-2"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
  assert.equal(invalid.status,400);
  assert.equal(invalidDb.calls.length,0);
+});
+
+test("billing plan catalog returns only active quota entitlements in stable order", async () => {
+ const db=dbMock({allRows:[
+  {plan_code:"free",included_units:1000},
+  {plan_code:"pro",included_units:100000},
+ ]});
+ const result=await listBillingPlans(db);
+ assert.deepEqual(result,{items:[
+  {planCode:"free",includedUnits:1000},
+  {planCode:"pro",includedUnits:100000},
+ ]});
+ assert.match(db.calls[0].sql,/FROM plan_catalog WHERE active=1 ORDER BY included_units ASC,plan_code ASC/);
+ assert.deepEqual(db.calls[0].args,[]);
+});
+test("billing plan catalog is protected by billing:read and rejects query parameters", async () => {
+ const deniedDb=dbMock();
+ const denied=await handleBillingReadRequest(new Request("https://hub/v1/billing/plans"),deniedDb,{tenantId:"tenant-1",scopes:["tasks:read"]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+ const invalidDb=dbMock();
+ const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/plans?includeInactive=true"),invalidDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(invalid.status,400);
+ assert.equal(invalidDb.calls.length,0);
+ const allowedDb=dbMock({allRows:[{plan_code:"business",included_units:1000000}]});
+ const allowed=await handleBillingReadRequest(new Request("https://hub/v1/billing/plans"),allowedDb,{tenantId:"tenant-1",scopes:["billing:read"]});
+ assert.equal(allowed.status,200);
+ assert.deepEqual(await allowed.json(),{items:[{planCode:"business",includedUnits:1000000}]});
 });
