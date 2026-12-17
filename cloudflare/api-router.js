@@ -105,7 +105,9 @@ export async function routeApiRequest(request, env) {
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
-    const apiKeyUsageSummaryMatch = /^\\/v1\\/api-keys\\/([^/]+)\\/usage\\/summary$/.exec(path);\n    if (apiKeyUsageSummaryMatch) return handleApiKeyUsageSummaryRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageSummaryMatch[1]);\n    const apiKeyDailyCsvMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/daily\/export\.csv$/.exec(path);
+    const apiKeyUsageSummaryMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/summary$/.exec(path);
+    if (apiKeyUsageSummaryMatch) return handleApiKeyUsageSummaryRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageSummaryMatch[1]);
+    const apiKeyDailyCsvMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/daily\/export\.csv$/.exec(path);
     if (apiKeyDailyCsvMatch) return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "api_key", apiKeyDailyCsvMatch[1]);
     const apiKeyUsageDailyMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/daily$/.exec(path);
     if (apiKeyUsageDailyMatch) return handleApiKeyUsageDailyRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageDailyMatch[1]);
