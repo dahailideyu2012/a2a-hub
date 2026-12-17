@@ -209,3 +209,21 @@ test("MCP billing.provider.events.get rejects insufficient scope before database
   assert.equal((await response.json()).result.isError,true);
   assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events")),false);
 });
+
+
+test("billing provider event detail REST lookup is tenant-bound and returns not-found for missing or foreign events", async () => {
+  const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+  const response=await routeApiRequest(authorized("/v1/billing/events/evt-1"),{A2A_HUB_DB:db});
+  assert.equal(response.status,404);
+  assert.deepEqual(await response.json(),{error:"billing_event_not_found"});
+  assert.ok(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=? AND id=? LIMIT 1") &&
+    x.args[0]==="tenant-1" && x.args[1]==="evt-1"));
+});
+
+test("billing provider event detail REST rejects insufficient scope before event lookup", async () => {
+  const db=dbMock({keyScopes:[...scopes]});
+  const response=await routeApiRequest(authorized("/v1/billing/events/evt-1"),{A2A_HUB_DB:db});
+  assert.equal(response.status,403);
+  assert.deepEqual(await response.json(),{error:"insufficient_scope"});
+  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events")),false);
+});
