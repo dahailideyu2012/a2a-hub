@@ -358,7 +358,7 @@ test("bulk API-key HTTP revocation returns counts without disclosing requested i
 });
 
 test("API key scope catalog is scope-first and only exposes assignable scopes", async () => {
- const db=mockDb();
+ const db=fakeDb();
  const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/scopes"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
  assert.equal(denied.status,403);
  assert.equal(db.calls.length,0);
