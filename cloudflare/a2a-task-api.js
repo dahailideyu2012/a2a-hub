@@ -190,7 +190,7 @@ export async function handleA2ATaskRequest(request, db, identity) {
         limit, after: url.searchParams.get("after") ?? "",
       }));
     }
-    const match = /^\/v1\/a2a\/tasks\/([^/]+)(?:\/(cancel))?$/.exec(path);
+    const match = /^\/v1\/a2a\/tasks\/([^/]+)(?:\/(cancel|retry))?$/.exec(path);
     if (match && request.method === "GET" && !match[2]) {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
       const task = await getTask(db, identity.tenantId, decodeURIComponent(match[1]));
