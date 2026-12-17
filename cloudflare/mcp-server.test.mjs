@@ -149,3 +149,25 @@ test("Agent lifecycle tools deny callers without agents:write before service inv
  for(const response of denied)assert.equal((await response.json()).result.isError,true);
  assert.equal(called,false);
 });
+
+test("agents.usage_daily returns tenant-scoped daily aggregates with both required scopes", async () => {
+ let seen;
+ const handle = createMcpHandler({ services: {
+  getAgentUsageDailySeries: async (auth, args) => { seen = { auth, args }; return { agentId: args.agentId, days: [] }; },
+ }});
+ const allowed = await handle(req({jsonrpc:"2.0",id:230,method:"tools/call",params:{name:"agents.usage_daily",arguments:{agentId:"agent-1",since:100,until:200,eventType:"task.completed"}}}),{tenantId:"tenant-11",scopes:["usage:read","agents:read"]});
+ assert.deepEqual((await allowed.json()).result.structuredContent,{agentId:"agent-1",days:[]});
+ assert.equal(seen.auth.tenantId,"tenant-11");
+ assert.equal(seen.args.agentId,"agent-1");
+ const denied = await handle(req({jsonrpc:"2.0",id:231,method:"tools/call",params:{name:"agents.usage_daily",arguments:{agentId:"agent-1"}}}),{tenantId:"tenant-11",scopes:["agents:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+});
+test("agents.usage_daily rejects caller tenant overrides and invalid bounds", async () => {
+ let called = false;
+ const handle = createMcpHandler({ services: { getAgentUsageDailySeries: async () => { called = true; return {}; } }});
+ const extra = await handle(req({jsonrpc:"2.0",id:232,method:"tools/call",params:{name:"agents.usage_daily",arguments:{agentId:"agent-1",tenantId:"tenant-other"}}}),{tenantId:"tenant-11",scopes:["usage:read","agents:read"]});
+ assert.equal((await extra.json()).error.code,-32602);
+ const invalid = await handle(req({jsonrpc:"2.0",id:233,method:"tools/call",params:{name:"agents.usage_daily",arguments:{agentId:"agent-1",since:-1}}}),{tenantId:"tenant-11",scopes:["usage:read","agents:read"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
