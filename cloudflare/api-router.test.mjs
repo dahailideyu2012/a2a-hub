@@ -168,3 +168,15 @@ test("tenant monthly usage forecast is routed through the authenticated tenant g
  assert.equal((await response.json()).error,"tenant_not_found");
  assert.ok(db.calls.some(x=>x.sql?.includes("SUM(u.units)") && x.sql?.includes("WHERE t.id=?")));
 });
+
+test("Remote MCP billing invoice list is wired to tenant-scoped invoice storage", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:50,method:"tools/call",params:{name:"billing.invoices.list",arguments:{limit:"10",status:"paid"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const body=await response.json();
+ assert.equal(body.result.structuredContent.items.length,0);
+ const query=db.calls.find(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?"));
+ assert.ok(query);
+ assert.equal(query.args[0],"tenant-1");
+ assert.ok(query.sql.includes("status=?"));
+});

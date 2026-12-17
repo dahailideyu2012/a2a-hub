@@ -97,3 +97,21 @@ test("MCP rejects media types explicitly assigned zero quality", async () => {
  const jsonExcluded=await handle(req({jsonrpc:"2.0",id:31,method:"ping"},{accept:"application/json;q=0, text/event-stream"}),identity);
  assert.equal(jsonExcluded.status,406);
 });
+
+test("billing.invoices.list is advertised and passes only validated arguments to the tenant service", async () => {
+ const handle=createMcpHandler({services:{listBillingInvoices:async(auth,args)=>({tenantId:auth.tenantId,items:[],filters:args})}});
+ const scoped={tenantId:"tenant-7",scopes:["billing:read"]};
+ const listed=await handle(req({jsonrpc:"2.0",id:40,method:"tools/list"}),scoped);
+ assert.ok((await listed.json()).result.tools.some(x=>x.name==="billing.invoices.list"));
+ const response=await handle(req({jsonrpc:"2.0",id:41,method:"tools/call",params:{name:"billing.invoices.list",arguments:{limit:"25",status:"paid"}}}),scoped);
+ const body=await response.json();
+ assert.equal(body.result.structuredContent.tenantId,"tenant-7");
+ assert.deepEqual(body.result.structuredContent.filters,{limit:"25",status:"paid"});
+});
+test("billing.invoices.list requires billing:read before service invocation", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{listBillingInvoices:async()=>{called=true;return {items:[]};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:42,method:"tools/call",params:{name:"billing.invoices.list",arguments:{}}}),{tenantId:"tenant-1",scopes:["usage:read"]});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(called,false);
+});

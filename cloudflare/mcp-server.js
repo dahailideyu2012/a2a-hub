@@ -80,6 +80,20 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "usage:read", service: "getUsageSummary",
   },
+  {
+    name: "billing.invoices.list",
+    description: "List invoices for the authenticated tenant with bounded filters and cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      limit: { type: "string", minLength: 1, maxLength: 3 },
+      after: { type: "string", maxLength: 128 },
+      status: { type: "string", maxLength: 32 },
+      subscriptionId: { type: "string", maxLength: 128 },
+      provider: { type: "string", maxLength: 64 },
+      since: { type: "string", maxLength: 16 },
+      until: { type: "string", maxLength: 16 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listBillingInvoices",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
