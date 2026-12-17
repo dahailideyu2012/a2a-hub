@@ -182,3 +182,46 @@ test("billing lifecycle MCP tools enforce scopes and reject malformed or caller-
   assert.equal((await invalid.json()).error.code,-32602);
   assert.equal(called,false);
 });
+
+
+test("billing invoice MCP tools preserve authenticated tenant scope and bounded arguments", async () => {
+  const seen = [];
+  const handle = createMcpHandler({ services: {
+    listBillingInvoices: async (auth, args) => { seen.push({kind:"list",auth,args}); return {items:[{id:"inv-1"}],nextCursor:null}; },
+    getBillingInvoice: async (auth, args) => { seen.push({kind:"get",auth,args}); return {id:"inv-1",status:"paid"}; },
+    getBillingInvoiceSummary: async (auth) => { seen.push({kind:"summary",auth}); return {groups:[{currency:"USD",status:"paid",invoiceCount:1,amountDue:100,amountPaid:100}]}; },
+  }});
+  const billingIdentity = {tenantId:"tenant-invoices",scopes:["billing:read"]};
+  const calls = [
+    ["billing.invoices.list",{limit:25,status:"paid",subscriptionId:"sub-1",provider:"stripe",since:100,until:200,after:"inv-cursor"}],
+    ["billing.invoices.get",{invoiceId:"inv-1"}],
+    ["billing.invoices.summary",{}],
+  ];
+  const responses = [];
+  for (let i=0;i<calls.length;i++) {
+    const response = await handle(req({jsonrpc:"2.0",id:400+i,method:"tools/call",params:{name:calls[i][0],arguments:calls[i][1]}}),billingIdentity);
+    responses.push(await response.json());
+  }
+  assert.equal(responses[0].result.structuredContent.items[0].id,"inv-1");
+  assert.equal(responses[1].result.structuredContent.status,"paid");
+  assert.equal(responses[2].result.structuredContent.groups[0].invoiceCount,1);
+  assert.deepEqual(seen.map(x=>x.auth.tenantId),["tenant-invoices","tenant-invoices","tenant-invoices"]);
+  assert.deepEqual(seen[0].args,calls[0][1]);
+  assert.deepEqual(seen[1].args,calls[1][1]);
+});
+
+test("billing invoice MCP tools enforce billing:read before service invocation and reject invalid arguments", async () => {
+  let called = false;
+  const handle = createMcpHandler({services:{
+    listBillingInvoices:async()=>{called=true;return {};},
+    getBillingInvoice:async()=>{called=true;return {};},
+    getBillingInvoiceSummary:async()=>{called=true;return {};},
+  }});
+  const denied = await handle(req({jsonrpc:"2.0",id:410,method:"tools/call",params:{name:"billing.invoices.summary",arguments:{}}}),{tenantId:"tenant-1",scopes:[]});
+  assert.equal((await denied.json()).result.isError,true);
+  const extra = await handle(req({jsonrpc:"2.0",id:411,method:"tools/call",params:{name:"billing.invoices.get",arguments:{invoiceId:"inv-1",tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await extra.json()).error.code,-32602);
+  const invalid = await handle(req({jsonrpc:"2.0",id:412,method:"tools/call",params:{name:"billing.invoices.list",arguments:{limit:101}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await invalid.json()).error.code,-32602);
+  assert.equal(called,false);
+});
