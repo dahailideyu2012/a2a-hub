@@ -12,6 +12,18 @@ function json(body,status=200){return new Response(JSON.stringify(body),{status,
 function valid(value,name){if(typeof value!=="string"||!ID.test(value))throw new TypeError(name+" is invalid");return value;}
 function safeCurrency(value){if(typeof value!=="string"||!/^[A-Z]{3}$/.test(value))throw new TypeError("currency must be an uppercase ISO currency code");return value;}
 
+
+export async function listBillingPlans(db) {
+  const result=await db.prepare("SELECT plan_code,included_units FROM plan_catalog WHERE active=1 ORDER BY plan_code ASC").all();
+  return {items:(result.results||[]).map(row=>({planCode:row.plan_code,includedUnits:Number(row.included_units)}))};
+}
+
+export async function getBillingPlan(db,planCode) {
+  valid(planCode,"planCode");
+  const row=await db.prepare("SELECT plan_code,included_units FROM plan_catalog WHERE active=1 AND plan_code=? LIMIT 1").bind(planCode).first();
+  return row?{planCode:row.plan_code,includedUnits:Number(row.included_units)}:null;
+}
+
 export async function getSubscription(db,tenantId){
   valid(tenantId,"tenantId");
   const row=await db.prepare("SELECT s.id,s.plan_code,s.status,s.provider,s.provider_subscription_id,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=? ORDER BY s.updated_at DESC,s.id DESC LIMIT 1").bind(tenantId).first();
