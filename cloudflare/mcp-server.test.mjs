@@ -182,3 +182,29 @@ test("billing lifecycle MCP tools enforce scopes and reject malformed or caller-
   assert.equal((await invalid.json()).error.code,-32602);
   assert.equal(called,false);
 });
+
+
+test("billing.provider.events.get returns tenant-scoped safe event metadata", async () => {
+  let seen;
+  const handle=createMcpHandler({services:{
+    getBillingProviderEvent:async(auth,args)=>{seen={auth,args};return {id:"evt-1",provider:"generic",providerEventId:"provider-evt-1",type:"invoice.paid",status:"applied",receivedAt:100,processedAt:101,rejectionCode:null};},
+  }});
+  const scoped={tenantId:"tenant-billing",scopes:["billing:read"]};
+  const response=await handle(req({jsonrpc:"2.0",id:320,method:"tools/call",params:{name:"billing.provider.events.get",arguments:{eventId:"evt-1"}}}),scoped);
+  const body=await response.json();
+  assert.equal(body.result.isError,false);
+  assert.equal(body.result.structuredContent.providerEventId,"provider-evt-1");
+  assert.deepEqual(seen,{auth:{tenantId:"tenant-billing",scopes:["billing:read"]},args:{eventId:"evt-1"}});
+});
+
+test("billing.provider.events.get enforces billing:read and rejects tenant overrides", async () => {
+  let called=false;
+  const handle=createMcpHandler({services:{getBillingProviderEvent:async()=>{called=true;return {};}}});
+  const denied=await handle(req({jsonrpc:"2.0",id:321,method:"tools/call",params:{name:"billing.provider.events.get",arguments:{eventId:"evt-1"}}}),{tenantId:"tenant-1",scopes:[]});
+  assert.equal((await denied.json()).result.isError,true);
+  const extra=await handle(req({jsonrpc:"2.0",id:322,method:"tools/call",params:{name:"billing.provider.events.get",arguments:{eventId:"evt-1",tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await extra.json()).error.code,-32602);
+  const missing=await handle(req({jsonrpc:"2.0",id:323,method:"tools/call",params:{name:"billing.provider.events.get",arguments:{}}}),{tenantId:"tenant-1",scopes:["billing:read"]});
+  assert.equal((await missing.json()).error.code,-32602);
+  assert.equal(called,false);
+});
