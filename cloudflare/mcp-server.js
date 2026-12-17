@@ -104,6 +104,16 @@ const TOOL_DEFINITIONS = [
     scope: "keys:admin", service: "revokeApiKeys",
   },
   {
+    name: "api_keys.rotate",
+    description: "Rotate an API key. The replacement secret is returned once; grace periods and scope changes require keys:admin.",
+    inputSchema: { type: "object", properties: {
+      keyId: { type: "string", minLength: 1, maxLength: 128 },
+      scopes: { type: "array", maxItems: 32, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 64 } },
+      gracePeriodSeconds: { type: "integer", minimum: 0, maximum: 3600 },
+    }, required: ["keyId"], additionalProperties: false },
+    scope: "keys:write", service: "rotateApiKey",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
