@@ -1,4 +1,23 @@
 const KEY_PREFIX = "a2a_live_";
+const SCOPE_CATALOG = Object.freeze([
+  { scope: "agents:read", description: "Discover and read tenant Agents and their usage." },
+  { scope: "agents:write", description: "Register, heartbeat and disable tenant Agents." },
+  { scope: "audit:read", description: "Read tenant audit events and exports." },
+  { scope: "billing:read", description: "Read tenant subscriptions, invoices and billing events." },
+  { scope: "billing:write", description: "Request tenant subscription lifecycle changes." },
+  { scope: "keys:admin", description: "Administer API keys, including bulk revocation and delegated scopes." },
+  { scope: "keys:read", description: "List and inspect tenant API keys." },
+  { scope: "keys:write", description: "Create, rotate and revoke tenant API keys within delegated scope." },
+  { scope: "messages:cancel", description: "Cancel tenant messages." },
+  { scope: "messages:read", description: "Read tenant messages and delivery state." },
+  { scope: "messages:send", description: "Send tenant-scoped messages." },
+  { scope: "sessions:read", description: "Read tenant Agent sessions." },
+  { scope: "sessions:write", description: "Create and update tenant Agent sessions." },
+  { scope: "tasks:cancel", description: "Cancel tenant A2A tasks." },
+  { scope: "tasks:read", description: "Read and poll tenant A2A tasks." },
+  { scope: "tasks:write", description: "Submit, retry and update tenant A2A tasks." },
+  { scope: "usage:read", description: "Read tenant usage, quota and metering events." },
+]);
 const REVOCATION_REASONS = new Set(["compromised", "owner_request", "rotation", "policy_violation", "unspecified"]);
 const KEY_BYTES = 32;
 const encoder = new TextEncoder();
@@ -219,6 +238,12 @@ export async function handleApiKeyRequest(request, db, identity) {
   const scopes = identity.scopes || [];
   const has = (scope) => scopes.includes("*") || scopes.includes(scope);
   try {
+    if (path === "/v1/api-keys/scopes" && request.method === "GET") {
+      if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      const admin = has("keys:admin");
+      const items = SCOPE_CATALOG.filter((item) => admin || scopes.includes(item.scope));
+      return apiKeyJson({ items, wildcardAssignable: admin });
+    }
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);
       const allowed = new Set(["limit", "after", "status", "scope", "createdSince", "createdUntil"]);
