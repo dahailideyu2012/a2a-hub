@@ -1,4 +1,4 @@
-import { authenticateRequest, handleApiKeyRequest } from "./api-keys.js";
+import { authenticateRequest, handleApiKeyRequest, issueApiKey, revokeApiKey, revokeApiKeys } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
@@ -136,6 +136,26 @@ export async function routeApiRequest(request, env) {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
+          createApiKey: async (authIdentity, args) => {
+            const requestedScopes = args.scopes ?? [];
+            const canDelegate = (authIdentity.scopes || []).some((scope) => scope === "*" || scope === "keys:admin");
+            if (!canDelegate && requestedScopes.some((scope) => scope === "*" || !(authIdentity.scopes || []).includes(scope))) {
+              throw new Error("scope_escalation_denied");
+            }
+            return issueApiKey(env.A2A_HUB_DB, {
+              tenantId: authIdentity.tenantId, label: args.label, scopes: requestedScopes,
+              expiresAt: args.expiresAt ?? null, actorKeyId: authIdentity.keyId ?? null,
+            });
+          },
+          revokeApiKey: async (authIdentity, args) => {
+            const reasonCode = args.reasonCode ?? "unspecified";
+            const revoked = await revokeApiKey(env.A2A_HUB_DB, authIdentity.tenantId, args.keyId, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode);
+            return revoked ? { status: "revoked", reasonCode } : { notFound: true };
+          },
+          revokeApiKeys: async (authIdentity, args) => {
+            const reasonCode = args.reasonCode ?? "unspecified";
+            return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
+          },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
         },
       });
