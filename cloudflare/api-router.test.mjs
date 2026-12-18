@@ -250,3 +250,9 @@ test("Agent usage event detail REST route rejects query overrides", async () => 
  assert.equal((await response.json()).error,"invalid_usage_parameter");
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM agents a INNER JOIN usage_events u") && x.sql?.includes("u.id=?")),false);
 });
+
+
+test("tenant usage event CSV export is routed through the authenticated gateway",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/v1/usage/events/export.csv?since=1&until=20"),{A2A_HUB_DB:db});assert.equal(r.status,200);assert.match(r.headers.get("content-type"),/text\\/csv/);assert.ok(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=?")));});
+test("Agent usage event CSV export is routed before the generic Agent handler",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/v1/agents/agent-1/usage/events/export.csv?since=1&until=20"),{A2A_HUB_DB:db});assert.equal(r.status,404);assert.equal((await r.json()).error,"agent_not_found");assert.ok(db.calls.some(x=>x.sql?.includes("SELECT id FROM agents WHERE tenant_id=? AND id=? LIMIT 1")));});
+test("API-key usage event CSV export is routed before the generic API-key handler",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/v1/api-keys/key-1/usage/events/export.csv?since=1&until=20"),{A2A_HUB_DB:db});assert.equal(r.status,404);assert.equal((await r.json()).error,"api_key_not_found");assert.ok(db.calls.some(x=>x.sql?.includes("SELECT id FROM api_keys WHERE tenant_id=? AND id=? LIMIT 1")));});
+test("tenant usage event CSV export checks usage scope before event access",async()=>{const db=dbMock({keyScopes:["agents:read"]});const r=await routeApiRequest(authorized("/v1/usage/events/export.csv"),{A2A_HUB_DB:db});assert.equal(r.status,403);assert.equal(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=?")),false);});
