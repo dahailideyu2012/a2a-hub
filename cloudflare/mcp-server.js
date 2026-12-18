@@ -62,6 +62,28 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "discoverAgents",
   },
   {
+    name: "messages.get",
+    description: "Get one message in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { messageId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["messageId"], additionalProperties: false },
+    scope: "messages:read", service: "getMessage",
+  },
+  {
+    name: "messages.list",
+    description: "List tenant messages with bounded cursor pagination and optional conversation filter.",
+    inputSchema: { type: "object", properties: {
+      conversationId: { type: "string", minLength: 1, maxLength: 128 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      cursor: { type: "string", maxLength: 256 },
+    }, additionalProperties: false },
+    scope: "messages:read", service: "listMessages",
+  },
+  {
+    name: "messages.cancel",
+    description: "Cancel a queued message in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { messageId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["messageId"], additionalProperties: false },
+    scope: "messages:cancel", service: "cancelMessage",
+  },
+  {
     name: "messages.send",
     description: "Submit a tenant-scoped message using an idempotency key.",
     inputSchema: { type: "object", properties: {
