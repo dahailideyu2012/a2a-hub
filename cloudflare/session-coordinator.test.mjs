@@ -148,3 +148,29 @@ test("closed sessions cannot be revived by heartbeat or reopened as a stream", a
   }));
   assert.equal(stream.status, 409);
 });
+
+
+test("session event pagination reports hasMore only when an additional event exists", async () => {
+  const doObject = new AgentSessionCoordinator(stateMock(), {});
+  await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }));
+  for (let i = 1; i <= 3; i++) {
+    await doObject.fetch(req("/sessions/s1/events", "POST", { eventId: "e" + i, type: "task.progress", payload: { n: i } }));
+  }
+  const first = await (await doObject.fetch(req("/sessions/s1/events?after=0&limit=2"))).json();
+  assert.deepEqual(first.events.map(event => event.sequence), [1,2]);
+  assert.equal(first.nextCursor, 2);
+  assert.equal(first.hasMore, true);
+  const second = await (await doObject.fetch(req("/sessions/s1/events?after=2&limit=2"))).json();
+  assert.deepEqual(second.events.map(event => event.sequence), [3]);
+  assert.equal(second.nextCursor, 3);
+  assert.equal(second.hasMore, false);
+
+  const exact = new AgentSessionCoordinator(stateMock("session:tenant-1:exact"), {});
+  await exact.fetch(req("/sessions/exact", "POST", { agentId: "agent-1" }));
+  for (let i = 1; i <= 2; i++) {
+    await exact.fetch(req("/sessions/exact/events", "POST", { eventId: "x" + i, type: "task.progress", payload: {} }));
+  }
+  const exactPage = await (await exact.fetch(req("/sessions/exact/events?after=0&limit=2"))).json();
+  assert.equal(exactPage.events.length, 2);
+  assert.equal(exactPage.hasMore, false);
+});
