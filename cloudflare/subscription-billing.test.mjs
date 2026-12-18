@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,getBillingProviderEvent,getBillingProviderEventSummary,getBillingProviderEventDailySummary,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,getBillingProviderEvent,getBillingProviderEventSummary,getBillingProviderEventDailySummary,getBillingProviderEventStalePendingSummary,getBillingProviderEventRejectionSummary,getBillingProviderEventDailyProviderSummary,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -532,4 +532,37 @@ test("provider event daily summary requires a valid range of at most 90 days bef
  await assert.rejects(()=>getBillingProviderEventDailySummary(db,"tenant-1",{since:200,until:100}),/range is invalid/);
  await assert.rejects(()=>getBillingProviderEventDailySummary(db,"tenant-1",{since:0,until:91*86400}),/90 days/);
  assert.equal(db.calls.length,0);
+});
+
+test("stale pending provider summary applies tenant fence and configured minimum age",async()=>{
+ const db=dbMock({allRows:[{provider:"stripe",event_type:"invoice.paid",event_count:2,oldest_received_at:100,newest_received_at:200}]});
+ const result=await getBillingProviderEventStalePendingSummary(db,"tenant-1",{asOf:1000,minAgeSeconds:300});
+ assert.deepEqual(result,{cutoff:700,groups:[{provider:"stripe",type:"invoice.paid",eventCount:2,oldestReceivedAt:100,newestReceivedAt:200}]});
+ assert.match(db.calls[0].sql,/tenant_id=\? AND status='pending' AND received_at<=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",700]);
+});
+test("stale pending provider summary rejects unsafe thresholds before query",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>getBillingProviderEventStalePendingSummary(db,"tenant-1",{asOf:100,minAgeSeconds:10}),/60 seconds/);
+ assert.equal(db.calls.length,0);
+});
+test("provider rejection summary groups only tenant-scoped safe rejection metadata",async()=>{
+ const db=dbMock({allRows:[{provider:"stripe",rejection_code:"invalid_state",event_count:3,first_received_at:100,last_received_at:200}]});
+ const result=await getBillingProviderEventRejectionSummary(db,"tenant-1",{since:50,until:250});
+ assert.deepEqual(result,{groups:[{provider:"stripe",rejectionCode:"invalid_state",eventCount:3,firstReceivedAt:100,lastReceivedAt:200}]});
+ assert.match(db.calls[0].sql,/tenant_id=\? AND status='rejected' AND received_at>=\? AND received_at<\?/);
+ assert.doesNotMatch(db.calls[0].sql,/payload|digest|signature/i);
+ assert.deepEqual(db.calls[0].args,["tenant-1",50,250]);
+});
+test("provider rejection summary rejects overlong windows before query",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>getBillingProviderEventRejectionSummary(db,"tenant-1",{since:0,until:91*86400}),/90 days/);
+ assert.equal(db.calls.length,0);
+});
+test("provider daily summary groups by UTC day, provider and status",async()=>{
+ const db=dbMock({allRows:[{day:"2026-12-18",provider:"stripe",status:"applied",event_count:4}]});
+ const result=await getBillingProviderEventDailyProviderSummary(db,"tenant-1",{since:100,until:200});
+ assert.deepEqual(result,{days:[{day:"2026-12-18",provider:"stripe",status:"applied",eventCount:4}]});
+ assert.match(db.calls[0].sql,/GROUP BY day,provider,status/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
 });
