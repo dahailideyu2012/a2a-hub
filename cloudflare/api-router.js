@@ -8,7 +8,7 @@ import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequ
 import { handleAuditRequest, getAuditEvent } from "./api-key-audit.js";
 import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
-  listBillingProviderEvents, getBillingProviderEvent, getBillingProviderEventSummary, getBillingProviderEventDailySummary, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
+  listBillingProviderEvents, getBillingProviderEvent, getBillingProviderEventSummary, getBillingProviderEventDailySummary, getBillingProviderEventLatencySummary, getBillingInvoiceOutstandingAgingSummary, getBillingSubscriptionRenewalSummary, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
 } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent, listSubscriptionEvents } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
@@ -203,6 +203,18 @@ export async function routeApiRequest(request, env) {
           getBillingProviderEventDailySummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getBillingProviderEventDailySummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getBillingProviderEventLatencySummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getBillingProviderEventLatencySummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getBillingInvoiceOutstandingAgingSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getBillingInvoiceOutstandingAgingSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getBillingSubscriptionRenewalSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getBillingSubscriptionRenewalSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingProviderEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
