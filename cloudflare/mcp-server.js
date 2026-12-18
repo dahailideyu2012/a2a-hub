@@ -138,6 +138,14 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "audit.events.get",
+    description: "Get one safe audit event in the authenticated tenant; sensitive metadata fields are removed.",
+    inputSchema: { type: "object", properties: {
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["eventId"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditEvent",
+  },
+  {
     name: "audit.events.list",
     description: "List safe audit events for the authenticated tenant with bounded time and filter-bound cursor pagination.",
     inputSchema: { type: "object", properties: {
