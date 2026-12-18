@@ -211,6 +211,26 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "usage.events.list",
+    description: "List usage events for the authenticated tenant with bounded time filters and stable cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 }, after: { type: "string", maxLength: 128 },
+      eventType: { type: "string", maxLength: 64 },
+    }, additionalProperties: false },
+    scope: "usage:read", service: "listUsageEvents",
+  },
+  {
+    name: "usage.daily",
+    description: "Read daily usage totals for the authenticated tenant over a bounded time range.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      eventType: { type: "string", maxLength: 64 },
+    }, additionalProperties: false },
+    scope: "usage:read", service: "getUsageDailySeries",
+  },
+
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
