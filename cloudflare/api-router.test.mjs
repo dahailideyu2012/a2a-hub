@@ -191,3 +191,14 @@ test("MCP API-key rotation prevents delegated scope escalation before D1 write",
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.batch),false);
 });
+
+
+test("API-key detail is routed through the authenticated tenant gateway", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/api-keys/key-detail"),{A2A_HUB_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"api_key_not_found");
+ const lookup=db.calls.find(x=>x.sql?.includes("SELECT id,label,key_prefix,scopes_json,status,created_at,expires_at,last_used_at FROM api_keys WHERE tenant_id=? AND id=?"));
+ assert.ok(lookup);
+ assert.deepEqual(lookup.args,["tenant-1","key-detail"]);
+});
