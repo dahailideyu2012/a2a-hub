@@ -86,6 +86,17 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "billing.provider_events.list",
+    description: "List safe billing provider event metadata in the authenticated tenant with bounded cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      status: { type: "string", maxLength: 16 },
+      type: { type: "string", maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listBillingProviderEvents",
+  },
+  {
     name: "api_keys.list",
     description: "List API keys in the authenticated tenant using safe metadata only.",
     inputSchema: { type: "object", properties: {
