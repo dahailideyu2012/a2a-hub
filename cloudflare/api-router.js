@@ -10,7 +10,7 @@ import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
   listBillingProviderEvents, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
 } from "./subscription-billing.js";
-import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent } from "./subscription-lifecycle.js";
+import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent, listSubscriptionEvents } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { createMcpHandler } from "./mcp-server.js";
@@ -213,6 +213,10 @@ export async function routeApiRequest(request, env) {
             });
           },
 
+          listSubscriptionEvents: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return listSubscriptionEvents(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
           getSubscriptionEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getSubscriptionEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId);
