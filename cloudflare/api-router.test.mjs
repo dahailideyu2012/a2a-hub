@@ -255,3 +255,44 @@ test("Remote MCP exposes api_keys.list as a tenant-scoped read tool",async()=>{c
 test("MCP api_keys.list applies filters and safe projection using authenticated tenant",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:941,method:"tools/call",params:{name:"api_keys.list",arguments:{status:"active",scope:"usage:read",limit:20,createdSince:100,createdUntil:200}}}}),{A2A_HUB_DB:db});const body=await r.json();assert.equal(body.result.isError,false);const q=db.calls.find(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")&&x.sql?.includes("json_each(api_keys.scopes_json)"));assert.ok(q);assert.deepEqual(q.args,["tenant-1","active","usage:read",100,200,21]);assert.doesNotMatch(q.sql,/key_hash|secret/i);});
 test("MCP api_keys.list checks keys:read before API-key inventory query",async()=>{const db=dbMock({keyScopes:["usage:read"]});const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:942,method:"tools/call",params:{name:"api_keys.list",arguments:{}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).result.isError,true);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
 test("MCP api_keys.list rejects caller-supplied tenant identifiers",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:943,method:"tools/call",params:{name:"api_keys.list",arguments:{tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).error.code,-32602);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
+
+test("Remote MCP exposes the tenant and resource usage read tools", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1242,method:"tools/list"}}),{A2A_HUB_DB:db});
+ const names=(await response.json()).result.tools.map(tool=>tool.name);
+ for(const name of ["usage.events.list","agents.usage.summary","agents.usage_events.list","api_keys.usage.summary"]) assert.ok(names.includes(name),name);
+});
+
+test("MCP usage.events.list uses authenticated tenant and bounded filters", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1243,method:"tools/call",params:{name:"usage.events.list",arguments:{since:100,until:200,limit:10,eventType:"task.completed"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=?"));
+ assert.ok(query);
+ assert.deepEqual(query.args,["tenant-1",100,200,"","task.completed","task.completed",11]);
+});
+
+test("MCP Agent usage tools require both usage and Agent read scopes before data access", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1244,method:"tools/call",params:{name:"agents.usage.summary",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM agents a LEFT JOIN usage_events")),false);
+});
+
+test("MCP Agent usage event listing binds the authenticated tenant and Agent", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1245,method:"tools/call",params:{name:"agents.usage_events.list",arguments:{agentId:"agent-1",since:100,until:200,limit:5}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND agent_id=?"));
+ assert.ok(query);
+ assert.deepEqual(query.args,["tenant-1","agent-1",100,200,6]);
+});
+
+test("MCP API-key usage summary requires keys:read before API-key lookup", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1246,method:"tools/call",params:{name:"api_keys.usage.summary",arguments:{apiKeyId:"key-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys k LEFT JOIN usage_events")),false);
+});

@@ -148,6 +148,44 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "usage.events.list",
+    description: "List tenant usage events with a bounded time window and stable cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 }, after: { type: "string", maxLength: 128 },
+      eventType: { type: "string", maxLength: 64 },
+    }, additionalProperties: false },
+    scope: "usage:read", service: "listUsageEvents",
+  },
+  {
+    name: "agents.usage.summary",
+    description: "Read a tenant-bound Agent usage summary for a bounded time window.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["agentId"], additionalProperties: false },
+    scope: "usage:read", service: "getAgentUsageSummary",
+  },
+  {
+    name: "agents.usage_events.list",
+    description: "List safe usage events for an Agent in the authenticated tenant with bounded cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 }, after: { type: "string", maxLength: 128 },
+    }, required: ["agentId"], additionalProperties: false },
+    scope: "usage:read", service: "listAgentUsageEvents",
+  },
+  {
+    name: "api_keys.usage.summary",
+    description: "Read a tenant-bound API-key usage summary without exposing credential material.",
+    inputSchema: { type: "object", properties: {
+      apiKeyId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["apiKeyId"], additionalProperties: false },
+    scope: "usage:read", service: "getApiKeyUsageSummary",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
