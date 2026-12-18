@@ -166,9 +166,10 @@ test("session detail returns safe lifecycle metadata without tenant internals", 
 });
 
 test("session detail distinguishes missing and expired sessions", async () => {
-  const state = stateMock();
-  const doObject = new AgentSessionCoordinator(state, {});
-  assert.equal((await doObject.fetch(req("/sessions/missing"))).status, 404);
+  const missing = new AgentSessionCoordinator(stateMock("session:tenant-1:missing"), {});
+  assert.equal((await missing.fetch(req("/sessions/missing"))).status, 404);
+  const state = stateMock("session:tenant-1:s1");
+  const expired = new AgentSessionCoordinator(state, {});
   await state.storage.put("session:tenant-1:s1", { tenantId:"tenant-1",sessionId:"s1",agentId:"agent-1",status:"online",sequence:0,createdAt:1,heartbeatAt:1,expiresAt:0 });
-  assert.equal((await doObject.fetch(req("/sessions/s1"))).status, 410);
+  assert.equal((await expired.fetch(req("/sessions/s1"))).status, 410);
 });
