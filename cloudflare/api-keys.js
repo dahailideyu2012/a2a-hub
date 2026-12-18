@@ -22,6 +22,15 @@ const REVOCATION_REASONS = new Set(["compromised", "owner_request", "rotation", 
 const KEY_BYTES = 32;
 const encoder = new TextEncoder();
 
+export function listApiKeyScopes(actorScopes = []) {
+  if (!Array.isArray(actorScopes) || actorScopes.some((scope) => typeof scope !== "string")) throw new TypeError("actorScopes is invalid");
+  const admin = actorScopes.includes("*") || actorScopes.includes("keys:admin");
+  return {
+    items: SCOPE_CATALOG.filter((item) => admin || actorScopes.includes(item.scope)),
+    wildcardAssignable: admin,
+  };
+}
+
 function toHex(bytes) {
   return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
 }
@@ -240,9 +249,7 @@ export async function handleApiKeyRequest(request, db, identity) {
   try {
     if (path === "/v1/api-keys/scopes" && request.method === "GET") {
       if (!has("keys:write") && !has("keys:admin")) return apiKeyJson({ error: "insufficient_scope" }, 403);
-      const admin = has("keys:admin");
-      const items = SCOPE_CATALOG.filter((item) => admin || scopes.includes(item.scope));
-      return apiKeyJson({ items, wildcardAssignable: admin });
+      return apiKeyJson(listApiKeyScopes(scopes));
     }
     if (path === "/v1/api-keys" && request.method === "GET") {
       if (!has("keys:read")) return apiKeyJson({ error: "insufficient_scope" }, 403);

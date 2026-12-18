@@ -13,6 +13,9 @@ function rpcError(id, code, message, data) {
 function hasScope(identity, scope) {
   return (identity?.scopes || []).some((value) => value === "*" || value === scope);
 }
+function hasAnyScope(identity, required) {
+  return (Array.isArray(required) ? required : [required]).some((scope) => hasScope(identity, scope));
+}
 function acceptsMediaType(header, expected) {
   return header.split(",").some((entry) => {
     const [mediaType, ...parameters] = entry.trim().toLowerCase().split(";");
@@ -84,6 +87,12 @@ const TOOL_DEFINITIONS = [
       task: { type: "object" },
     }, required: ["contextId", "initiatorAgentId", "idempotencyKey", "task"], additionalProperties: false },
     scope: "tasks:write", service: "submitTask",
+  },
+  {
+    name: "api_keys.scopes.list",
+    description: "List API-key scopes the authenticated caller may assign; wildcard assignment is admin-only.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: ["keys:write", "keys:admin"], service: "listApiKeyScopes",
   },
   {
     name: "api_keys.list",
@@ -211,7 +220,7 @@ export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub"
         const name = params.name;
         const tool = TOOL_DEFINITIONS.find((item) => item.name === name);
         if (!tool) return respond(rpcError(rpc.id, -32602, "Unknown tool", { tool: name }));
-        if (!hasScope(identity, tool.scope)) return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "insufficient_scope" }] } });
+        if (!hasAnyScope(identity, tool.scope)) return respond({ jsonrpc: "2.0", id: rpc.id, result: { isError: true, content: [{ type: "text", text: "insufficient_scope" }] } });
         const args = params.arguments ?? {};
         const argumentError = validateArguments(tool.inputSchema, args);
         if (argumentError) return respond(rpcError(rpc.id, -32602, "Invalid tool arguments", { detail: argumentError }));
