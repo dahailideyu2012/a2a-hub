@@ -4,13 +4,13 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","agents:read","usage:read"];
-function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, targetScopes = ["keys:admin","tasks:read","usage:read","*"], agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,async batch(statements){calls.push({batch:true,statements:statements.map((statement)=>({sql:statement.sql,args:statement.args}))});return statements.map(()=>({meta:{changes:1}}));},prepare(sql){return {bind(...args){return {sql,args,
   async first(){
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
-   if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"}; if(sql.includes("SELECT old.scopes_json FROM api_keys old")) return targetScopes===null?null:{scopes_json:typeof targetScopes==="string"?targetScopes:JSON.stringify(targetScopes)};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
@@ -267,4 +267,29 @@ test("MCP api_keys.rotate returns one replacement key and enforces admin-only gr
  const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1252,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-old",gracePeriodSeconds:30}}}}),{A2A_HUB_DB:deniedDb});
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(deniedDb.calls.some(x=>x.batch && x.statements[0].sql.includes("INSERT INTO api_keys")),false);
+});
+
+
+test("MCP API-key rotation without scopes intersects target privileges with caller scopes", async () => {
+ const db=dbMock({keyScopes:["keys:write","tasks:read","usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1260,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"target-key"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ const lookup=db.calls.find(x=>x.sql?.includes("SELECT old.scopes_json FROM api_keys old"));
+ assert.deepEqual(lookup.args.slice(0,2),["tenant-1","target-key"]);
+ assert.ok(Number.isSafeInteger(lookup.args[2]));
+ const insert=db.calls.find(x=>x.batch)?.statements?.[0];
+ assert.equal(insert.args[3],JSON.stringify(["tasks:read","usage:read"]));
+});
+
+test("MCP API-key rotation fails closed for missing or malformed target scope state", async () => {
+ const missing=dbMock({keyScopes:["keys:write"],targetScopes:null});
+ const missingResponse=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1261,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"missing-key"}}}}),{A2A_HUB_DB:missing});
+ assert.equal((await missingResponse.json()).result.isError,true);
+ assert.equal(missing.calls.some(x=>x.batch),false);
+
+ const malformed=dbMock({keyScopes:["keys:write"],targetScopes:"not-json"});
+ const malformedResponse=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1262,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"corrupt-key"}}}}),{A2A_HUB_DB:malformed});
+ assert.equal((await malformedResponse.json()).result.isError,true);
+ assert.equal(malformed.calls.some(x=>x.batch),false);
 });
