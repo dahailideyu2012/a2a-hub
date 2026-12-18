@@ -25,6 +25,18 @@ function json(body, status = 200, extraHeaders = {}) {
 function hasScope(identity, scope) {
   return (identity.scopes || []).some((value) => value === "*" || value === scope);
 }
+
+async function callSessionMcp(env, identity, args, action, method) {
+  const url = new URL("https://session.internal/v1/sessions/" + encodeURIComponent(args.sessionId) + "/" + action);
+  const headers = new Headers({ "x-a2a-agent-id": args.agentId, "content-type": "application/json" });
+  const body = JSON.stringify(action === "events" ? {
+    eventId: args.eventId, type: args.type, payload: args.payload ?? {},
+  } : {});
+  const response = await handleSessionRequest(new Request(url, { method, headers, body }), env, identity);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || "session_operation_failed");
+  return payload;
+}
 async function handleSessionRequest(request, env, identity) {
   const url = new URL(request.url);
   const match = SESSION_PATH.exec(url.pathname);
@@ -169,6 +181,7 @@ export async function routeApiRequest(request, env) {
             const reasonCode = args.reasonCode ?? "unspecified";
             return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
           },
+          appendSessionEvent: (authIdentity, args) => callSessionMcp(env, authIdentity, args, "events", "POST"),
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getAgentUsageEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");

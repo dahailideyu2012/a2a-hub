@@ -148,6 +148,18 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "sessions.events.append",
+    description: "Append an idempotent event to an online Agent session in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      sessionId: { type: "string", minLength: 1, maxLength: 128 },
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+      type: { type: "string", minLength: 1, maxLength: 128 },
+      payload: { type: "object" },
+    }, required: ["sessionId", "agentId", "eventId", "type"], additionalProperties: false },
+    scope: "sessions:write", service: "appendSessionEvent",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
