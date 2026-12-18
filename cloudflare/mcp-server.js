@@ -148,6 +148,22 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "audit.events.list",
+    description: "List safe audit-event metadata for the authenticated tenant with bounded filters and cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 },
+      until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      action: { type: "string", minLength: 1, maxLength: 96 },
+      resourceType: { type: "string", minLength: 1, maxLength: 64 },
+      outcome: { type: "string", minLength: 1, maxLength: 16 },
+      actorKeyId: { type: "string", minLength: 1, maxLength: 128 },
+      resourceId: { type: "string", minLength: 1, maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "audit:read", service: "listAuditEvents",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
