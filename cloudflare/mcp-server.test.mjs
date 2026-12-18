@@ -146,3 +146,24 @@ test("API-key usage events MCP rejects tenant overrides and invalid cursors/limi
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+
+test("API-key usage event detail MCP tool passes tenant-scoped identifiers to service", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{getApiKeyUsageEvent:async(auth,args)=>{seen={auth,args};return {id:"evt-1",eventType:"task.completed",units:4,agentId:"agent-1",occurredAt:123};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:330,method:"tools/call",params:{name:"api_keys.usage_events.get",arguments:{apiKeyId:"key-1",eventId:"evt-1"}}}),{tenantId:"tenant-usage",scopes:["usage:read","keys:read"]});
+ const result=(await response.json()).result.structuredContent;
+ assert.equal(seen.auth.tenantId,"tenant-usage");
+ assert.deepEqual(seen.args,{apiKeyId:"key-1",eventId:"evt-1"});
+ assert.equal(result.id,"evt-1");
+});
+
+test("API-key usage event detail MCP requires usage:read and rejects caller tenant overrides", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getApiKeyUsageEvent:async()=>{called=true;return {};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:331,method:"tools/call",params:{name:"api_keys.usage_events.get",arguments:{apiKeyId:"key-1",eventId:"evt-1"}}}),{tenantId:"tenant-usage",scopes:["keys:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ const invalid=await handle(req({jsonrpc:"2.0",id:332,method:"tools/call",params:{name:"api_keys.usage_events.get",arguments:{apiKeyId:"key-1",eventId:"evt-1",tenantId:"tenant-other"}}}),{tenantId:"tenant-usage",scopes:["usage:read","keys:read"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
