@@ -4,7 +4,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getAgentUsageDailySeries, getApiKeyUsageDailySeries, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
@@ -200,6 +200,19 @@ export async function routeApiRequest(request, env) {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return listBillingProviderEvents(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
+          getAgentUsageDailySeries: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read") || !hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getAgentUsageDailySeries(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId, {
+              since: args.since, until: args.until, eventType: args.eventType ?? "",
+            });
+          },
+          getApiKeyUsageDailySeries: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read") || !hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getApiKeyUsageDailySeries(env.A2A_HUB_DB, authIdentity.tenantId, args.apiKeyId, {
+              since: args.since, until: args.until, eventType: args.eventType ?? "",
+            });
+          },
+
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getAgentUsageEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");

@@ -288,3 +288,29 @@ test("Remote MCP billing read tools reject missing billing:read before tenant qu
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?")),false);
 });
+
+ 
+test("Remote MCP agents.usage.daily requires agents:read and usage:read and binds tenant", async () => {
+ const db=dbMock({keyScopes:["agents:read","usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1601,method:"tools/call",params:{name:"agents.usage.daily",arguments:{agentId:"agent-1",since:100,until:200}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM usage_events u INNER JOIN agents a")&&x.sql?.includes("GROUP BY day"));
+ assert.ok(query); assert.deepEqual(query.args,["tenant-1","agent-1",100,200,"",""]);
+});
+test("Remote MCP api_keys.usage.daily requires keys:read and usage:read and binds tenant", async () => {
+ const db=dbMock({keyScopes:["keys:read","usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1602,method:"tools/call",params:{name:"api_keys.usage.daily",arguments:{apiKeyId:"key-1",since:100,until:200}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u")&&x.sql?.includes("GROUP BY day"));
+ assert.ok(query); assert.deepEqual(query.args,["tenant-1","key-1",100,200,"",""]);
+});
+test("Remote MCP daily usage tools deny missing resource scope before queries", async () => {
+ const agentDb=dbMock({keyScopes:["usage:read"]});
+ const agent=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1603,method:"tools/call",params:{name:"agents.usage.daily",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:agentDb});
+ assert.equal((await agent.json()).result.isError,true);
+ assert.equal(agentDb.calls.some(x=>x.sql?.includes("FROM usage_events u INNER JOIN agents a")),false);
+ const keyDb=dbMock({keyScopes:["usage:read"]});
+ const key=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1604,method:"tools/call",params:{name:"api_keys.usage.daily",arguments:{apiKeyId:"key-1"}}}}),{A2A_HUB_DB:keyDb});
+ assert.equal((await key.json()).result.isError,true);
+ assert.equal(keyDb.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u")&&x.sql?.includes("GROUP BY day")),false);
+});
