@@ -58,7 +58,11 @@ const TOOL_DEFINITIONS = [
   {
     name: "agents.discover",
     description: "Find active Agents registered in the authenticated tenant by capability.",
-    inputSchema: { type: "object", properties: { capability: { type: "string", minLength: 1, maxLength: 80 } }, required: ["capability"], additionalProperties: false },
+    inputSchema: { type: "object", properties: {
+      capability: { type: "string", minLength: 1, maxLength: 80 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+    }, required: ["capability"], additionalProperties: false },
     scope: "agents:read", service: "discoverAgents",
   },
   {
