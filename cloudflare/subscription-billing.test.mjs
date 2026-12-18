@@ -520,7 +520,7 @@ test("provider event daily summary returns tenant-scoped UTC day and status coun
   {day:"2026-12-17",status:"applied",eventCount:4},
   {day:"2026-12-18",status:"rejected",eventCount:2},
  ]});
- assert.match(db.calls[0].sql,/WHERE tenant_id=\\? AND received_at>=\\? AND received_at<\\?/);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND received_at>=\? AND received_at<\?/);
  assert.match(db.calls[0].sql,/GROUP BY day,status/);
  assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
  assert.doesNotMatch(db.calls[0].sql,/payload|digest|signature/i);
