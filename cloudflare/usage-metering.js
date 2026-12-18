@@ -63,7 +63,7 @@ export async function getUsageDailyByEventType(db,tenantId,{since,until}={}) {
 export async function listPlanEntitlements(db) {
   const result=await db.prepare(
     "SELECT plan_code,included_units FROM plan_catalog WHERE active=1 ORDER BY included_units ASC,plan_code ASC"
-  ).all();
+  ).bind().all();
   return {plans:(result.results||[]).map(row=>({
     plan:row.plan_code,includedUnits:Number(row.included_units||0),
   }))};
