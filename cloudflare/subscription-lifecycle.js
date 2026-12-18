@@ -105,44 +105,31 @@ export async function listSubscriptionEvents(db, tenantId, options = {}) {
   const fromStatus = options.fromStatus ?? "";
   const toStatus = options.toStatus ?? "";
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be 1-100");
-  if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) {
-    throw new RangeError("time range is invalid or exceeds 366 days");
-  }
+  if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * 86400) throw new RangeError("time range is invalid or exceeds 366 days");
   if (after && !ID.test(after)) throw new TypeError("cursor is invalid");
   if (subscriptionId) validId(subscriptionId, "subscriptionId");
   if (eventType && !ID.test(eventType)) throw new TypeError("eventType is invalid");
   const statuses = new Set(["incomplete", "trialing", "active", "past_due", "canceled", "unpaid"]);
   if (fromStatus && !statuses.has(fromStatus)) throw new TypeError("fromStatus is invalid");
   if (toStatus && !statuses.has(toStatus)) throw new TypeError("toStatus is invalid");
-
-  const filters = "tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR subscription_id=?) AND (?='' OR event_type=?) AND (?='' OR from_status=?) AND (?='' OR to_status=?)";
-  const args = [tenantId, since, until, subscriptionId, subscriptionId, eventType, eventType, fromStatus, fromStatus, toStatus, toStatus];
+  const filterSql = " AND (?='' OR subscription_id=?) AND (?='' OR event_type=?) AND (?='' OR from_status=?) AND (?='' OR to_status=?)";
+  const filterArgs = [subscriptionId, subscriptionId, eventType, eventType, fromStatus, fromStatus, toStatus, toStatus];
   let cursor = null;
   if (after) {
-    cursor = await db.prepare(
-      "SELECT id,subscription_id,occurred_at FROM subscription_events WHERE " + filters + " AND id=? LIMIT 1",
-    ).bind(...args, after).first();
+    cursor = await db.prepare("SELECT id,subscription_id,occurred_at FROM subscription_events WHERE tenant_id=? AND id=? AND occurred_at>=? AND occurred_at<?" + filterSql + " LIMIT 1")
+      .bind(tenantId, after, since, until, ...filterArgs).first();
     if (!cursor) throw new TypeError("cursor is invalid for the current subscription filters");
   }
-
   const query = cursor
-    ? db.prepare(
-      "SELECT id,subscription_id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE " + filters +
-      " AND (occurred_at<? OR (occurred_at=? AND id<?)) ORDER BY occurred_at DESC,id DESC LIMIT ?",
-    ).bind(...args, cursor.occurred_at, cursor.occurred_at, cursor.id, limit + 1)
-    : db.prepare(
-      "SELECT id,subscription_id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE " + filters +
-      " ORDER BY occurred_at DESC,id DESC LIMIT ?",
-    ).bind(...args, limit + 1);
+    ? db.prepare("SELECT id,subscription_id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<?" + filterSql + " AND (occurred_at<? OR (occurred_at=? AND id<?)) ORDER BY occurred_at DESC,id DESC LIMIT ?")
+      .bind(tenantId, since, until, ...filterArgs, cursor.occurred_at, cursor.occurred_at, cursor.id, limit + 1)
+    : db.prepare("SELECT id,subscription_id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<?" + filterSql + " ORDER BY occurred_at DESC,id DESC LIMIT ?")
+      .bind(tenantId, since, until, ...filterArgs, limit + 1);
   const result = await query.all();
   const rows = result.results || [];
   const items = rows.slice(0, limit).map((row) => ({
-    id: row.id,
-    subscriptionId: row.subscription_id,
-    eventType: row.event_type,
-    fromStatus: row.from_status,
-    toStatus: row.to_status,
-    occurredAt: Number(row.occurred_at),
+    id: row.id, subscriptionId: row.subscription_id, eventType: row.event_type,
+    fromStatus: row.from_status, toStatus: row.to_status, occurredAt: Number(row.occurred_at),
   }));
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
