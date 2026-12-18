@@ -86,6 +86,17 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "billing.subscription_events.list",
+    description: "List safe subscription lifecycle events in the authenticated tenant with a bounded time window and cursor.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      subscriptionId: { type: "string", minLength: 1, maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listSubscriptionEvents",
+  },
+  {
     name: "api_keys.list",
     description: "List API keys in the authenticated tenant using safe metadata only.",
     inputSchema: { type: "object", properties: {
