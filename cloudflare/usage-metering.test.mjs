@@ -359,3 +359,19 @@ test("API-key usage event detail HTTP route requires both scopes and hides forei
  const missing=await handleApiKeyUsageEventDetailRequest(new Request(url),fakeDb(),{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1","evt-1");
  assert.equal(missing.status,404);
 });
+
+
+test("Agent usage event detail is bound to tenant, Agent and event", async () => {
+ const calls=[];
+ const row={id:"usage-agent-1",event_type:"task.completed",units:9,agent_id:"agent-1",occurred_at:321,api_key_id:"private-key"};
+ const db={prepare(sql){return {bind(...args){return {async first(){calls.push({sql,args});return row;}};}};}};
+ const {getAgentUsageEvent}=await import("./usage-metering.js");
+ const event=await getAgentUsageEvent(db,"tenant-1","agent-1","usage-agent-1");
+ assert.deepEqual(event,{id:"usage-agent-1",eventType:"task.completed",units:9,agentId:"agent-1",occurredAt:321});
+ assert.deepEqual(calls[0].args,["tenant-1","agent-1","usage-agent-1"]);
+ assert.match(calls[0].sql,/u\.tenant_id=a\.tenant_id AND u\.agent_id=a\.id/);
+ assert.match(calls[0].sql,/a\.tenant_id=\? AND a\.id=\? AND u\.id=\?/);
+ assert.doesNotMatch(JSON.stringify(event),/private-key/);
+ const missing={prepare(sql){return {bind(){return {async first(){return null;}};}};}};
+ assert.equal(await getAgentUsageEvent(missing,"tenant-1","foreign-agent","foreign-event"),null);
+});
