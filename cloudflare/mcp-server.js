@@ -86,6 +86,16 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "usage.daily",
+    description: "Read daily usage event counts and units for the authenticated tenant within a bounded time range.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 },
+      until: { type: "integer", minimum: 1 },
+      eventType: { type: "string", maxLength: 64 },
+    }, required: [], additionalProperties: false },
+    scope: "usage:read", service: "getUsageDailySeries",
+  },
+  {
     name: "api_keys.list",
     description: "List API keys in the authenticated tenant using safe metadata only.",
     inputSchema: { type: "object", properties: {
