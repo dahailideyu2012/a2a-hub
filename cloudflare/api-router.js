@@ -4,7 +4,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getAgentUsageSummary, listUsageEvents, listAgentUsageEvents, getApiKeyUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
@@ -168,6 +168,23 @@ export async function routeApiRequest(request, env) {
           revokeApiKeys: async (authIdentity, args) => {
             const reasonCode = args.reasonCode ?? "unspecified";
             return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
+          },
+          listUsageEvents: (authIdentity, args) => listUsageEvents(env.A2A_HUB_DB, authIdentity.tenantId, {
+            since: args.since, until: args.until, limit: args.limit, after: args.after ?? "", eventType: args.eventType ?? "",
+          }),
+          getAgentUsageSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
+            return getAgentUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId, { since: args.since, until: args.until });
+          },
+          listAgentUsageEvents: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
+            return listAgentUsageEvents(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId, {
+              since: args.since, until: args.until, limit: args.limit, after: args.after ?? "",
+            });
+          },
+          getApiKeyUsageSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId, args.apiKeyId, { since: args.since, until: args.until });
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getAgentUsageEvent: (authIdentity, args) => {
