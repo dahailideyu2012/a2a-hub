@@ -5,7 +5,7 @@ import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.j
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
-import { handleAuditRequest } from "./api-key-audit.js";
+import { handleAuditRequest, listAuditEvents } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
@@ -168,6 +168,16 @@ export async function routeApiRequest(request, env) {
           revokeApiKeys: async (authIdentity, args) => {
             const reasonCode = args.reasonCode ?? "unspecified";
             return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
+          },
+          listAuditEvents: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
+            return listAuditEvents(env.A2A_HUB_DB, authIdentity.tenantId, {
+              since: args.since ?? Math.max(0, (args.until ?? Math.floor(Date.now() / 1000) + 1) - 366 * 86400),
+              until: args.until ?? Math.floor(Date.now() / 1000) + 1,
+              limit: args.limit ?? 50,
+              after: args.after ?? "", action: args.action ?? "", resourceType: args.resourceType ?? "",
+              outcome: args.outcome ?? "", actorKeyId: args.actorKeyId ?? "", resourceId: args.resourceId ?? "",
+            });
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getAgentUsageEvent: (authIdentity, args) => {

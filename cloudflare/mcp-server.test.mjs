@@ -188,3 +188,11 @@ test("agents.usage_events.get requires usage:read and rejects tenant overrides",
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+test("audit.events.list schema rejects tenant overrides and invalid bounds", async () => {
+ const handle=createMcpHandler({services:{listAuditEvents:async()=>({items:[]})}});
+ const override=await handle(req({jsonrpc:"2.0",id:1253,method:"tools/call",params:{name:"audit.events.list",arguments:{tenantId:"tenant-other"}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
+ assert.equal((await override.json()).error.code,-32602);
+ const bad=await handle(req({jsonrpc:"2.0",id:1254,method:"tools/call",params:{name:"audit.events.list",arguments:{limit:101}}}),{tenantId:"tenant-1",scopes:["audit:read"]});
+ assert.equal((await bad.json()).error.code,-32602);
+});
