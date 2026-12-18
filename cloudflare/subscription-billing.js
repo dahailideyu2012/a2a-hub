@@ -274,7 +274,7 @@ export async function getBillingSubscriptionRenewalSummary(db,tenantId,{since,un
   if(!Number.isSafeInteger(until)||until<0)throw new TypeError("until must be a non-negative safe integer");
   if(until<=since||until-since>366*86400)throw new RangeError("subscription renewal range is invalid or exceeds 366 days");
   const result=await db.prepare(
-    "SELECT status,plan_code,cancel_at_period_end,COUNT(*) AS subscription_count,MIN(current_period_end) AS first_period_end,MAX(current_period_end) AS last_period_end FROM subscriptions WHERE tenant_id=? AND status IN ('active','trialing','past_due') AND current_period_end>=? AND current_period_end<? GROUP BY status,plan_code,cancel_at_period_end ORDER BY current_period_end ASC,status ASC,plan_code ASC"
+    "SELECT status,plan_code,cancel_at_period_end,COUNT(*) AS subscription_count,MIN(current_period_end) AS first_period_end,MAX(current_period_end) AS last_period_end FROM subscriptions WHERE tenant_id=? AND status IN ('active','trialing','past_due') AND current_period_end>=? AND current_period_end<? GROUP BY status,plan_code,cancel_at_period_end ORDER BY status ASC,plan_code ASC,cancel_at_period_end ASC"
   ).bind(tenantId,since,until).all();
   return {groups:(result.results||[]).map(row=>({
     status:row.status,plan:row.plan_code,cancelAtPeriodEnd:Boolean(row.cancel_at_period_end),
