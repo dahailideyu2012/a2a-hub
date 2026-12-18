@@ -3,7 +3,7 @@ import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
-import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
+import { handleA2ATaskRequest, submitTask, getTask, listTasks, cancelTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
@@ -142,6 +142,21 @@ export async function routeApiRequest(request, env) {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
+          getTask: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTask(env.A2A_HUB_DB, authIdentity.tenantId, args.taskId);
+          },
+          listTasks: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return listTasks(env.A2A_HUB_DB, authIdentity.tenantId, {
+              contextId: args.contextId, status: args.status, limit: args.limit ?? 50, after: args.after ?? "",
+            });
+          },
+          cancelTask: async (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:cancel")) throw new Error("insufficient_scope");
+            const cancelled = await cancelTask(env.A2A_HUB_DB, authIdentity.tenantId, args.taskId);
+            return { status: cancelled ? "cancelled" : "not_cancellable" };
+          },
           listApiKeys: (authIdentity, args) => {
             if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
             return listApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, {
