@@ -495,3 +495,15 @@ test("Remote MCP commercial analytics tools enforce billing scope and tenant-bou
  assert.equal((await response.json()).result.isError,true);
  assert.equal(denied.calls.some(x=>x.sql?.includes("FROM billing_invoices")),false);
 });
+
+test("Remote MCP billing subscription cancellation horizon enforces billing scope and tenant fence",async()=>{
+ const db=dbMock({keyScopes:["billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1701,method:"tools/call",params:{name:"billing.subscriptions.cancellation_horizon",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("cancel_at_period_end=1"));
+ assert.ok(query);assert.ok(query.args.includes("tenant-1"));
+ const denied=dbMock({keyScopes:["usage:read"]});
+ const blocked=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1702,method:"tools/call",params:{name:"billing.subscriptions.cancellation_horizon",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:denied});
+ assert.equal((await blocked.json()).result.isError,true);
+ assert.equal(denied.calls.some(x=>x.sql?.includes("cancel_at_period_end=1")),false);
+});

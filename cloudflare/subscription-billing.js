@@ -256,28 +256,52 @@ export async function getBillingProviderEventLatencySummary(db,tenantId,{since,u
   }))};
 }
 
-export async function getBillingInvoiceOutstandingAgingSummary(db,tenantId,{asOf}={}) {
+export async function getBillingInvoiceOutstandingAgingSummary(db,tenantId,{asOf,provider}={}) {
   valid(tenantId,"tenantId");
   if(!Number.isSafeInteger(asOf)||asOf<0)throw new TypeError("asOf must be a non-negative safe integer");
+  if(provider!==undefined&&(typeof provider!=="string"||provider.length<1||provider.length>64))throw new TypeError("provider must be 1-64 characters");
+  const where=["tenant_id=?","status='open'","amount_due>amount_paid","COALESCE(issued_at,created_at)<=?"];
+  const args=[asOf,asOf,asOf,tenantId,asOf];
+  if(provider!==undefined){where.push("provider=?");args.push(provider);}
   const result=await db.prepare(
-    "SELECT currency,age_bucket,COUNT(*) AS invoice_count,COALESCE(SUM(outstanding_amount),0) AS outstanding_amount FROM (SELECT currency,amount_due-amount_paid AS outstanding_amount,CASE WHEN ?-COALESCE(issued_at,created_at)<31*86400 THEN '0-30' WHEN ?-COALESCE(issued_at,created_at)<61*86400 THEN '31-60' WHEN ?-COALESCE(issued_at,created_at)<91*86400 THEN '61-90' ELSE '91+' END AS age_bucket FROM billing_invoices WHERE tenant_id=? AND status='open' AND amount_due>amount_paid AND COALESCE(issued_at,created_at)<=?) GROUP BY currency,age_bucket ORDER BY currency ASC,CASE age_bucket WHEN '0-30' THEN 0 WHEN '31-60' THEN 1 WHEN '61-90' THEN 2 ELSE 3 END ASC"
-  ).bind(asOf,asOf,asOf,tenantId,asOf).all();
+    "SELECT currency,age_bucket,COUNT(*) AS invoice_count,COALESCE(SUM(outstanding_amount),0) AS outstanding_amount FROM (SELECT currency,amount_due-amount_paid AS outstanding_amount,CASE WHEN ?-COALESCE(issued_at,created_at)<31*86400 THEN '0-30' WHEN ?-COALESCE(issued_at,created_at)<61*86400 THEN '31-60' WHEN ?-COALESCE(issued_at,created_at)<91*86400 THEN '61-90' ELSE '91+' END AS age_bucket FROM billing_invoices WHERE "+where.join(" AND ")+") GROUP BY currency,age_bucket ORDER BY currency ASC,CASE age_bucket WHEN '0-30' THEN 0 WHEN '31-60' THEN 1 WHEN '61-90' THEN 2 ELSE 3 END ASC"
+  ).bind(...args).all();
   return {groups:(result.results||[]).map(row=>({
     currency:row.currency,agingBucket:row.age_bucket,
     invoiceCount:Number(row.invoice_count||0),outstandingAmount:Number(row.outstanding_amount||0),
   }))};
 }
 
-export async function getBillingSubscriptionRenewalSummary(db,tenantId,{since,until}={}) {
+export async function getBillingSubscriptionRenewalSummary(db,tenantId,{since,until,plan,status}={}) {
   valid(tenantId,"tenantId");
   if(!Number.isSafeInteger(since)||since<0)throw new TypeError("since must be a non-negative safe integer");
   if(!Number.isSafeInteger(until)||until<0)throw new TypeError("until must be a non-negative safe integer");
   if(until<=since||until-since>366*86400)throw new RangeError("subscription renewal range is invalid or exceeds 366 days");
+  if(plan!==undefined&&(typeof plan!=="string"||plan.length<1||plan.length>64))throw new TypeError("plan must be 1-64 characters");
+  if(status!==undefined&&!["active","trialing","past_due"].includes(status))throw new TypeError("status is not supported");
+  const clauses=["tenant_id=?","status IN ('active','trialing','past_due')","current_period_end>=?","current_period_end<?"];
+  const args=[tenantId,since,until];
+  if(plan!==undefined){clauses.push("plan_code=?");args.push(plan);}
+  if(status!==undefined){clauses.push("status=?");args.push(status);}
   const result=await db.prepare(
-    "SELECT status,plan_code,cancel_at_period_end,COUNT(*) AS subscription_count,MIN(current_period_end) AS first_period_end,MAX(current_period_end) AS last_period_end FROM subscriptions WHERE tenant_id=? AND status IN ('active','trialing','past_due') AND current_period_end>=? AND current_period_end<? GROUP BY status,plan_code,cancel_at_period_end ORDER BY status ASC,plan_code ASC,cancel_at_period_end ASC"
-  ).bind(tenantId,since,until).all();
+    "SELECT status,plan_code,cancel_at_period_end,COUNT(*) AS subscription_count,MIN(current_period_end) AS first_period_end,MAX(current_period_end) AS last_period_end FROM subscriptions WHERE "+clauses.join(" AND ")+" GROUP BY status,plan_code,cancel_at_period_end ORDER BY status ASC,plan_code ASC,cancel_at_period_end ASC"
+  ).bind(...args).all();
   return {groups:(result.results||[]).map(row=>({
     status:row.status,plan:row.plan_code,cancelAtPeriodEnd:Boolean(row.cancel_at_period_end),
+    subscriptionCount:Number(row.subscription_count||0),firstPeriodEnd:row.first_period_end,lastPeriodEnd:row.last_period_end,
+  }))};
+}
+
+export async function getBillingSubscriptionCancellationHorizonSummary(db,tenantId,{since,until}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isSafeInteger(since)||since<0)throw new TypeError("since must be a non-negative safe integer");
+  if(!Number.isSafeInteger(until)||until<0)throw new TypeError("until must be a non-negative safe integer");
+  if(until<=since||until-since>366*86400)throw new RangeError("subscription cancellation horizon must be at most 366 days");
+  const result=await db.prepare(
+    "SELECT status,plan_code,CASE WHEN current_period_end<? THEN '0-7' WHEN current_period_end<? THEN '8-30' WHEN current_period_end<? THEN '31-90' ELSE '91+' END AS horizon_bucket,COUNT(*) AS subscription_count,MIN(current_period_end) AS first_period_end,MAX(current_period_end) AS last_period_end FROM subscriptions WHERE tenant_id=? AND status IN ('active','trialing','past_due') AND cancel_at_period_end=1 AND current_period_end>=? AND current_period_end<? GROUP BY status,plan_code,horizon_bucket ORDER BY status ASC,plan_code ASC,CASE horizon_bucket WHEN '0-7' THEN 0 WHEN '8-30' THEN 1 WHEN '31-90' THEN 2 ELSE 3 END ASC"
+  ).bind(since+8*86400,since+31*86400,since+91*86400,tenantId,since,until).all();
+  return {groups:(result.results||[]).map(row=>({
+    status:row.status,plan:row.plan_code,horizon:row.horizon_bucket,
     subscriptionCount:Number(row.subscription_count||0),firstPeriodEnd:row.first_period_end,lastPeriodEnd:row.last_period_end,
   }))};
 }
