@@ -402,7 +402,7 @@ test("daily usage by event type is tenant scoped and rejects overlong ranges",as
  await assert.rejects(()=>getUsageDailyByEventType(db,"tenant-1",{since:0,until:367*86400}),/366 days/);
 });
 test("plan entitlement catalog returns active plan allowances only",async()=>{
- const db={calls:[],prepare(sql){return{async all(){db.calls.push({sql});return{results:[{plan_code:"free",included_units:1000},{plan_code:"pro",included_units:100000}]};}};}};
+ const db={calls:[],prepare(sql){return{bind(){return{async all(){db.calls.push({sql});return{results:[{plan_code:"free",included_units:1000},{plan_code:"pro",included_units:100000}]};}};}};}};
  const result=await listPlanEntitlements(db);
  assert.deepEqual(result,{plans:[{plan:"free",includedUnits:1000},{plan:"pro",includedUnits:100000}]});
  assert.match(db.calls[0].sql,/FROM plan_catalog WHERE active=1/);
