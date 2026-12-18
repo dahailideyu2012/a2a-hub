@@ -391,3 +391,21 @@ test("API-key detail is tenant-bound and returns only the safe inventory project
  await assert.rejects(()=>getApiKey(invalidDb,"tenant-1","../foreign"),/keyId is invalid/);
  assert.equal(invalidDb.calls.length,0);
 });
+
+
+test("API-key detail HTTP route requires keys:read and hides missing or foreign keys", async () => {
+ const row={id:"key-1",label:"automation",key_prefix:"a2a_live_prefix",scopes_json:'["usage:read"]',status:"active",created_at:100,expires_at:null,last_used_at:200,key_hash:"never"};
+ const deniedDb=fakeDb(row);
+ const denied=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/key-1"),deniedDb,{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+
+ const db=fakeDb(row);
+ const response=await handleApiKeyRequest(new Request("https://hub/v1/api-keys/key-1"),db,{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).key,{id:"key-1",label:"automation",prefix:"a2a_live_prefix",scopes:["usage:read"],status:"active",createdAt:100,expiresAt:null,lastUsedAt:200});
+ assert.equal(db.calls.length,1);
+ assert.deepEqual(db.calls[0].args,["tenant-1","key-1"]);
+ assert.equal((await handleApiKeyRequest(new Request("https://hub/v1/api-keys/key-1?unexpected=1"),fakeDb(row),{tenantId:"tenant-1",scopes:["keys:read"]})).status,400);
+ assert.equal((await handleApiKeyRequest(new Request("https://hub/v1/api-keys/foreign"),fakeDb(null),{tenantId:"tenant-1",scopes:["keys:read"]})).status,404);
+});
