@@ -211,6 +211,24 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "api_keys.usage.summary",
+    description: "Summarize usage for one API key in the authenticated tenant over a bounded time range.",
+    inputSchema: { type: "object", properties: {
+      apiKeyId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["apiKeyId"], additionalProperties: false },
+    scope: "usage:read", service: "getApiKeyUsageSummary",
+  },
+  {
+    name: "billing.subscriptions.cancel",
+    description: "Schedule end-of-period cancellation for a subscription in the authenticated tenant using an idempotency key.",
+    inputSchema: { type: "object", properties: {
+      subscriptionId: { type: "string", minLength: 1, maxLength: 128 },
+      idempotencyKey: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["subscriptionId", "idempotencyKey"], additionalProperties: false },
+    scope: "billing:write", service: "scheduleSubscriptionCancellation",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

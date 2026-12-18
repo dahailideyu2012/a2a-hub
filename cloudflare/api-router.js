@@ -4,13 +4,13 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getApiKeyUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
   listBillingProviderEvents, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
 } from "./subscription-billing.js";
-import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
+import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, scheduleSubscriptionCancellation } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { createMcpHandler } from "./mcp-server.js";
@@ -199,6 +199,16 @@ export async function routeApiRequest(request, env) {
           listBillingProviderEvents: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return listBillingProviderEvents(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getApiKeyUsageSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read") || !hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getApiKeyUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId, args.apiKeyId, { since: args.since, until: args.until });
+          },
+          scheduleSubscriptionCancellation: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:write")) throw new Error("insufficient_scope");
+            return scheduleSubscriptionCancellation(env.A2A_HUB_DB, {
+              tenantId: authIdentity.tenantId, subscriptionId: args.subscriptionId, idempotencyKey: args.idempotencyKey,
+            });
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getAgentUsageEvent: (authIdentity, args) => {

@@ -4,13 +4,15 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","agents:read","usage:read"];
-function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, subscription = null, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,async batch(statements){calls.push({batch:true,statements:statements.map((statement)=>({sql:statement.sql,args:statement.args}))});return statements.map(()=>({meta:{changes:1}}));},prepare(sql){return {bind(...args){return {sql,args,
   async first(){
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
    if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
+   if(sql.includes("SELECT subscription_id,event_type FROM subscription_events")) return null;
+   if(sql.includes("SELECT id,status,cancel_at_period_end FROM subscriptions")) return subscription;
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
@@ -287,4 +289,32 @@ test("Remote MCP billing read tools reject missing billing:read before tenant qu
  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1345,method:"tools/call",params:{name:"billing.invoices.list",arguments:{}}}}),{A2A_HUB_DB:db});
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?")),false);
+});
+
+ 
+test("Remote MCP api_keys.usage.summary requires keys:read and usage:read and binds tenant", async () => {
+ const db=dbMock({keyScopes:["keys:read","usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1421,method:"tools/call",params:{name:"api_keys.usage.summary",arguments:{apiKeyId:"key-1",since:100,until:200}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM api_keys k LEFT JOIN usage_events u"));
+ assert.ok(query); assert.deepEqual(query.args,[100,200,"tenant-1","key-1"]);
+});
+test("Remote MCP api_keys.usage.summary denies missing keys:read before usage query", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1422,method:"tools/call",params:{name:"api_keys.usage.summary",arguments:{apiKeyId:"key-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys k LEFT JOIN usage_events u")),false);
+});
+test("Remote MCP billing.subscriptions.cancel schedules a tenant-bound idempotent transition", async () => {
+ const db=dbMock({keyScopes:["billing:write"],subscription:{id:"sub-1",status:"active",cancel_at_period_end:0}});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1423,method:"tools/call",params:{name:"billing.subscriptions.cancel",arguments:{subscriptionId:"sub-1",idempotencyKey:"cancel-req-1"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false); assert.equal(body.result.structuredContent.scheduled,true);
+ assert.equal(db.calls.some(x=>x.batch&&x.statements.some(s=>s.sql.includes("UPDATE subscriptions SET cancel_at_period_end=1")&&s.args[1]==="tenant-1"&&s.args[2]==="sub-1")),true);
+});
+test("Remote MCP billing.subscriptions.cancel denies missing billing:write before idempotency lookup", async () => {
+ const db=dbMock({keyScopes:["billing:read"],subscription:{id:"sub-1",status:"active",cancel_at_period_end:0}});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1424,method:"tools/call",params:{name:"billing.subscriptions.cancel",arguments:{subscriptionId:"sub-1",idempotencyKey:"cancel-req-2"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("SELECT subscription_id,event_type FROM subscription_events")),false);
 });
