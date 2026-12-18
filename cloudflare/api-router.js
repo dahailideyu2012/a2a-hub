@@ -106,7 +106,7 @@ export async function routeApiRequest(request, env) {
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
-    const apiKeyUsageEventsCsvMatch = /^\\/v1\\/api-keys\\/([^/]+)\\/usage\\/events\\/export\\.csv$/.exec(path);
+    const apiKeyUsageEventsCsvMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/events\/export\\.csv$/.exec(path);
     if (apiKeyUsageEventsCsvMatch) return handleUsageEventsCsvExport(request, env.A2A_HUB_DB, identity, "api_key", apiKeyUsageEventsCsvMatch[1]);
     const apiKeyUsageEventDetailMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/events\/([^/]+)$/.exec(path);
     if (apiKeyUsageEventDetailMatch) return handleApiKeyUsageEventDetailRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageEventDetailMatch[1], apiKeyUsageEventDetailMatch[2]);
@@ -123,7 +123,7 @@ export async function routeApiRequest(request, env) {
     if (agentDailyCsvMatch) return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "agent", agentDailyCsvMatch[1]);
     const agentUsageDailyMatch = /^\/v1\/agents\/([^/]+)\/usage\/daily$/.exec(path);
     if (agentUsageDailyMatch) return handleAgentUsageDailyRequest(request, env.A2A_HUB_DB, identity, agentUsageDailyMatch[1]);
-    const agentUsageEventsCsvMatch = /^\\/v1\\/agents\\/([^/]+)\\/usage\\/events\\/export\\.csv$/.exec(path);
+    const agentUsageEventsCsvMatch = /^\/v1\/agents\/([^/]+)\/usage\/events\/export\\.csv$/.exec(path);
     if (agentUsageEventsCsvMatch) return handleUsageEventsCsvExport(request, env.A2A_HUB_DB, identity, "agent", agentUsageEventsCsvMatch[1]);
     const agentUsageEventDetailMatch = /^\/v1\/agents\/([^/]+)\/usage\/events\/([^/]+)$/.exec(path);
     if (agentUsageEventDetailMatch) return handleAgentUsageEventDetailRequest(request, env.A2A_HUB_DB, identity, agentUsageEventDetailMatch[1], agentUsageEventDetailMatch[2]);
