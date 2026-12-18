@@ -56,6 +56,17 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "getAgentUsageEvent",
   },
   {
+    name: "agents.list",
+    description: "List Agents in the authenticated tenant using bounded cursor pagination and optional status/protocol filters.",
+    inputSchema: { type: "object", properties: {
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      status: { type: "string", maxLength: 16 },
+      protocol: { type: "string", maxLength: 32 },
+    }, additionalProperties: false },
+    scope: "agents:read", service: "listAgents",
+  },
+  {
     name: "agents.discover",
     description: "Find active Agents registered in the authenticated tenant by capability.",
     inputSchema: { type: "object", properties: { capability: { type: "string", minLength: 1, maxLength: 80 } }, required: ["capability"], additionalProperties: false },
