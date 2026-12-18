@@ -224,3 +224,29 @@ test("MCP agents.usage_events.get rechecks agents:read before database access", 
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM agents a INNER JOIN usage_events u")),false);
 });
+
+
+test("Agent usage event detail REST route binds authenticated tenant, Agent and event", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/agents/agent-1/usage/events/evt-1"),{A2A_HUB_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"usage_event_not_found");
+ const lookup=db.calls.find(x=>x.sql?.includes("FROM agents a INNER JOIN usage_events u") && x.sql?.includes("u.id=?"));
+ assert.ok(lookup);
+ assert.deepEqual(lookup.args,["tenant-1","agent-1","evt-1"]);
+});
+
+test("Agent usage event detail REST route requires both scopes before event lookup", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/v1/agents/agent-1/usage/events/evt-1"),{A2A_HUB_DB:db});
+ assert.equal(response.status,403);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM agents a INNER JOIN usage_events u") && x.sql?.includes("u.id=?")),false);
+});
+
+test("Agent usage event detail REST route rejects query overrides", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/agents/agent-1/usage/events/evt-1?tenantId=tenant-2"),{A2A_HUB_DB:db});
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).error,"invalid_usage_parameter");
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM agents a INNER JOIN usage_events u") && x.sql?.includes("u.id=?")),false);
+});
