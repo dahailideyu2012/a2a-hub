@@ -339,6 +339,39 @@ export async function listApiKeyUsageEvents(db, tenantId, apiKeyId, options = {}
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null, period: { since, until } };
 }
 
+export async function getApiKeyUsageEvent(db, tenantId, apiKeyId, eventId) {
+  validId(tenantId, "tenantId");
+  validId(apiKeyId, "apiKeyId");
+  validId(eventId, "eventId");
+  const row = await db.prepare(
+    "SELECT u.id,u.event_type,u.units,u.agent_id,u.occurred_at FROM api_keys k INNER JOIN usage_events u ON u.tenant_id=k.tenant_id AND u.api_key_id=k.id WHERE k.tenant_id=? AND k.id=? AND u.id=? LIMIT 1"
+  ).bind(tenantId, apiKeyId, eventId).first();
+  if (!row) return null;
+  return { id: row.id, eventType: row.event_type, units: Number(row.units), agentId: row.agent_id ?? null, occurredAt: Number(row.occurred_at) };
+}
+
+export async function handleApiKeyUsageEventDetailRequest(request, db, identity, apiKeyId, eventId) {
+  if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  const scopes = identity.scopes || [];
+  if (!scopes.includes("*") && (!scopes.includes("keys:read") || !scopes.includes("usage:read"))) return json({ error: "insufficient_scope" }, 403);
+  let keyId, usageEventId;
+  try {
+    keyId = decodeURIComponent(apiKeyId);
+    usageEventId = decodeURIComponent(eventId);
+    validId(keyId, "apiKeyId");
+    validId(usageEventId, "eventId");
+  } catch { return json({ error: "invalid_usage_event_id" }, 400); }
+  if (new URL(request.url).search) return json({ error: "invalid_usage_parameter" }, 400);
+  try {
+    const event = await getApiKeyUsageEvent(db, identity.tenantId, keyId, usageEventId);
+    return event ? json({ event }) : json({ error: "usage_event_not_found" }, 404);
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+    return json({ error: "usage_unavailable" }, 503);
+  }
+}
+
 export async function handleApiKeyUsageEventsRequest(request, db, identity, apiKeyId) {
   if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);

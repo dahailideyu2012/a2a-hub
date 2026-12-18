@@ -104,6 +104,15 @@ const TOOL_DEFINITIONS = [
     scope: "keys:admin", service: "revokeApiKeys",
   },
   {
+    name: "api_keys.usage_events.get",
+    description: "Get one safe usage event for an API key in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      apiKeyId: { type: "string", minLength: 1, maxLength: 128 },
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["apiKeyId", "eventId"], additionalProperties: false },
+    scope: "usage:read", service: "getApiKeyUsageEvent",
+  },
+  {
     name: "api_keys.usage_events.list",
     description: "List tenant-scoped usage events for one API key with bounded time filters and stable cursor pagination.",
     inputSchema: { type: "object", properties: {
