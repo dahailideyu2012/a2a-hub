@@ -86,6 +86,19 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "api_keys.list",
+    description: "List API keys in the authenticated tenant using safe metadata only.",
+    inputSchema: { type: "object", properties: {
+      status: { type: "string", minLength: 1, maxLength: 16 },
+      scope: { type: "string", minLength: 1, maxLength: 64 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+      createdSince: { type: "integer", minimum: 0 },
+      createdUntil: { type: "integer", minimum: 0 },
+    }, additionalProperties: false },
+    scope: "keys:read", service: "listApiKeys",
+  },
+  {
     name: "api_keys.create",
     description: "Create a tenant API key. The raw key is returned once; store it securely and never log it.",
     inputSchema: { type: "object", properties: {
