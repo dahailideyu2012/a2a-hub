@@ -1,7 +1,7 @@
 import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, revokeApiKey, revokeApiKeys } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
-import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
+import { handleAgentRequest, discoverAgents, getAgent, registerAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
@@ -142,6 +142,10 @@ export async function routeApiRequest(request, env) {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
+          registerAgent: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:write")) throw new Error("insufficient_scope");
+            return registerAgent(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
           listApiKeys: (authIdentity, args) => {
             if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
             return listApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, {

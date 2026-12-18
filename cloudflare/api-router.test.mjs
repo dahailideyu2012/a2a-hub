@@ -11,7 +11,7 @@ function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agen
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
    if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
-   if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
+   if(sql.includes("INSERT INTO agents(")) return {id:"agent-new",tenant_id:"tenant-1",external_id:"agent-external",display_name:"Registered Agent",protocol:"a2a",endpoint:"https://agent.example",status:"pending",capabilities_json:"{}",created_at:1,updated_at:1}; if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
   async all(){calls.push({sql,args});return {results:[]};},
@@ -255,3 +255,37 @@ test("Remote MCP exposes api_keys.list as a tenant-scoped read tool",async()=>{c
 test("MCP api_keys.list applies filters and safe projection using authenticated tenant",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:941,method:"tools/call",params:{name:"api_keys.list",arguments:{status:"active",scope:"usage:read",limit:20,createdSince:100,createdUntil:200}}}}),{A2A_HUB_DB:db});const body=await r.json();assert.equal(body.result.isError,false);const q=db.calls.find(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")&&x.sql?.includes("json_each(api_keys.scopes_json)"));assert.ok(q);assert.deepEqual(q.args,["tenant-1","active","usage:read",100,200,21]);assert.doesNotMatch(q.sql,/key_hash|secret/i);});
 test("MCP api_keys.list checks keys:read before API-key inventory query",async()=>{const db=dbMock({keyScopes:["usage:read"]});const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:942,method:"tools/call",params:{name:"api_keys.list",arguments:{}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).result.isError,true);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
 test("MCP api_keys.list rejects caller-supplied tenant identifiers",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:943,method:"tools/call",params:{name:"api_keys.list",arguments:{tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).error.code,-32602);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
+
+test("Remote MCP exposes agents.register with a strict registration schema", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1251,method:"tools/list"}}),{A2A_HUB_DB:db});
+ const tool=(await response.json()).result.tools.find(item=>item.name==="agents.register");
+ assert.ok(tool);
+ assert.deepEqual(tool.inputSchema.required,["externalId","name","protocol"]);
+ assert.equal(tool.inputSchema.additionalProperties,false);
+});
+
+test("MCP agents.register creates a pending Agent in the authenticated tenant", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1252,method:"tools/call",params:{name:"agents.register",arguments:{externalId:"agent-external",name:"Registered Agent",protocol:"a2a",endpoint:"https://agent.example",capabilities:{tasks:true}}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.equal(body.result.structuredContent.status,"pending");
+ const query=db.calls.find(x=>x.sql?.includes("INSERT INTO agents("));
+ assert.ok(query);
+ assert.equal(query.args[1],"tenant-1");
+});
+
+test("MCP agents.register requires agents:write before database mutation", async () => {
+ const db=dbMock({keyScopes:["agents:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1253,method:"tools/call",params:{name:"agents.register",arguments:{externalId:"agent-external",name:"Registered Agent",protocol:"a2a"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("INSERT INTO agents(")),false);
+});
+
+test("MCP agents.register rejects tenant overrides", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1254,method:"tools/call",params:{name:"agents.register",arguments:{externalId:"agent-external",name:"Registered Agent",protocol:"a2a",tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).error.code,-32602);
+ assert.equal(db.calls.some(x=>x.sql?.includes("INSERT INTO agents(")),false);
+});
