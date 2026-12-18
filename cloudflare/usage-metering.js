@@ -159,6 +159,17 @@ export async function listAgentUsageEvents(db,tenantId,agentId,{since,until,limi
   return {items,nextCursor:rows.length>limit?items.at(-1).id:null,period:{since:start,until:end}};
 }
 
+export async function getAgentUsageEvent(db, tenantId, agentId, eventId) {
+  validId(tenantId, "tenantId");
+  validId(agentId, "agentId");
+  validId(eventId, "eventId");
+  const row = await db.prepare(
+    "SELECT u.id,u.event_type,u.units,u.agent_id,u.occurred_at FROM agents a INNER JOIN usage_events u ON u.tenant_id=a.tenant_id AND u.agent_id=a.id WHERE a.tenant_id=? AND a.id=? AND u.id=? LIMIT 1"
+  ).bind(tenantId, agentId, eventId).first();
+  if (!row) return null;
+  return { id: row.id, eventType: row.event_type, units: Number(row.units), agentId: row.agent_id, occurredAt: Number(row.occurred_at) };
+}
+
 export async function handleAgentUsageEventsRequest(request,db,identity,agentId){
   if(!identity?.tenantId)return json({error:"unauthorized"},401);
   if(request.method!=="GET")return json({error:"method_not_allowed"},405);
