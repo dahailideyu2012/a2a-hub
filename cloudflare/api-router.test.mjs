@@ -270,3 +270,15 @@ test("MCP audit.events.list is tenant-bound and uses safe metadata projection",a
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?")),false);
 });
+
+test("MCP audit.events.list defaults to a bounded 366-day window",async()=>{
+ const db=dbMock({keyScopes:["audit:read"]});
+ const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1259,method:"tools/call",params:{name:"audit.events.list",arguments:{}}}}),{A2A_HUB_DB:db});
+ const body=await r.json();
+ assert.equal(body.result.isError,false);
+ const q=db.calls.find(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?"));
+ assert.ok(q);
+ const since=q.args[1],until=q.args[2];
+ assert.ok(Number.isSafeInteger(since) && Number.isSafeInteger(until));
+ assert.ok(until>since && until-since<=366*86400);
+});
