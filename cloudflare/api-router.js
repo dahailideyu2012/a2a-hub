@@ -249,6 +249,14 @@ export async function routeApiRequest(request, env) {
             if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
             return getAuditResourceSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
+          getAuditOutcomeSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
+            return getAuditOutcomeSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAuditTopActions: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
+            return getAuditTopActions(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getUsageEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
