@@ -148,6 +148,15 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "sessions.get",
+    description: "Get safe lifecycle metadata for an Agent session in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      sessionId: { type: "string", minLength: 1, maxLength: 128 },
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["sessionId", "agentId"], additionalProperties: false },
+    scope: "sessions:read", service: "getSession",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
