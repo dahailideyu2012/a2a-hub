@@ -232,6 +232,14 @@ const TOOL_DEFINITIONS = [
   },
 
   {
+    name: "audit.events.get",
+    description: "Get one safe audit event in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["eventId"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditEvent",
+  },
+  {
     name: "usage.events.get",
     description: "Get one safe usage event in the authenticated tenant.",
     inputSchema: { type: "object", properties: {
