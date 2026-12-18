@@ -126,6 +126,14 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "usage.events.get",
+    description: "Get one safe usage event in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["eventId"], additionalProperties: false },
+    scope: "usage:read", service: "getUsageEvent",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
