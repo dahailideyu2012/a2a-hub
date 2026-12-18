@@ -211,6 +211,34 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "agents.list",
+    description: "List Agents in the authenticated tenant with bounded pagination and optional status/protocol filters.",
+    inputSchema: { type: "object", properties: {
+      limit: { type: "integer", minimum: 1, maximum: 100 }, after: { type: "string", maxLength: 128 },
+      status: { type: "string", maxLength: 16 }, protocol: { type: "string", maxLength: 32 },
+    }, additionalProperties: false },
+    scope: "agents:read", service: "listAgents",
+  },
+  {
+    name: "agents.get",
+    description: "Get one Agent's registered metadata in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { agentId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["agentId"], additionalProperties: false },
+    scope: "agents:read", service: "getAgent",
+  },
+  {
+    name: "agents.heartbeat",
+    description: "Refresh an Agent's heartbeat in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { agentId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["agentId"], additionalProperties: false },
+    scope: "agents:write", service: "heartbeatAgent",
+  },
+  {
+    name: "agents.disable",
+    description: "Disable an Agent in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { agentId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["agentId"], additionalProperties: false },
+    scope: "agents:write", service: "disableAgent",
+  },
+
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
