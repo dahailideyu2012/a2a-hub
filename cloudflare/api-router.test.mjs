@@ -4,7 +4,7 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","agents:read","usage:read"];
-function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usageEvent = null, auditEvent = null, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usageEvent = null, auditEvent = null, subscriptionEvent = null, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,async batch(statements){calls.push({batch:true,statements:statements.map((statement)=>({sql:statement.sql,args:statement.args}))});return statements.map(()=>({meta:{changes:1}}));},prepare(sql){return {bind(...args){return {sql,args,
   async first(){
@@ -12,6 +12,7 @@ function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usag
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
    if(sql.includes("FROM usage_events WHERE tenant_id=? AND id=?")) return usageEvent;
    if(sql.includes("FROM audit_events WHERE tenant_id=? AND id=?")) return auditEvent;
+   if(sql.includes("FROM subscription_events WHERE tenant_id=? AND id=?")) return subscriptionEvent;
    if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
@@ -355,4 +356,24 @@ test("Remote MCP audit.events.get denies missing audit scope before event lookup
  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1902,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"audit-1"}}}}),{A2A_HUB_DB:db});
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=? AND id=?")),false);
+});
+
+
+test("Remote MCP billing.subscription_events.get returns a safe tenant-bound event projection", async () => {
+ const event={id:"sub-event-1",subscription_id:"sub-1",event_type:"subscription.renewed",from_status:"active",to_status:"active",occurred_at:400,idempotency_key:"must-not-leak"};
+ const db=dbMock({keyScopes:["billing:read"],subscriptionEvent:event});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2001,method:"tools/call",params:{name:"billing.subscription_events.get",arguments:{eventId:"sub-event-1"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.deepEqual(body.result.structuredContent,{id:"sub-event-1",subscriptionId:"sub-1",eventType:"subscription.renewed",fromStatus:"active",toStatus:"active",occurredAt:400});
+ const query=db.calls.find(x=>x.sql?.includes("FROM subscription_events WHERE tenant_id=? AND id=?"));
+ assert.deepEqual(query.args,["tenant-1","sub-event-1"]);
+ assert.doesNotMatch(query.sql,/idempotency_key|metadata_json|payload/i);
+});
+
+test("Remote MCP billing.subscription_events.get denies missing billing scope before event lookup", async () => {
+ const db=dbMock({keyScopes:["usage:read"],subscriptionEvent:{id:"sub-event-1"}});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2002,method:"tools/call",params:{name:"billing.subscription_events.get",arguments:{eventId:"sub-event-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM subscription_events WHERE tenant_id=? AND id=?")),false);
 });
