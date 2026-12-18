@@ -170,6 +170,25 @@ export async function getAgentUsageEvent(db, tenantId, agentId, eventId) {
   return { id: row.id, eventType: row.event_type, units: Number(row.units), agentId: row.agent_id, occurredAt: Number(row.occurred_at) };
 }
 
+export async function handleAgentUsageEventDetailRequest(request, db, identity, agentId, eventId) {
+  if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  const scopes = identity.scopes || [];
+  if (!scopes.includes("*") && (!scopes.includes("agents:read") || !scopes.includes("usage:read"))) return json({ error: "insufficient_scope" }, 403);
+  let agent, id;
+  try { agent = decodeURIComponent(agentId); id = decodeURIComponent(eventId); validId(agent, "agentId"); validId(id, "eventId"); }
+  catch { return json({ error: "invalid_usage_event_id" }, 400); }
+  if (new URL(request.url).search) return json({ error: "invalid_usage_parameter" }, 400);
+  try {
+    const event = await getAgentUsageEvent(db, identity.tenantId, agent, id);
+    return event ? json({ event }) : json({ error: "usage_event_not_found" }, 404);
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+    return json({ error: "usage_unavailable" }, 503);
+  }
+}
+
+
 export async function handleAgentUsageEventsRequest(request,db,identity,agentId){
   if(!identity?.tenantId)return json({error:"unauthorized"},401);
   if(request.method!=="GET")return json({error:"method_not_allowed"},405);
