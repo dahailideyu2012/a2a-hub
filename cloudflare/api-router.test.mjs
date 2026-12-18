@@ -207,3 +207,22 @@ test("MCP API-key usage event detail enforces keys:read at the Worker service bo
  assert.equal(allowed.status,200);
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u") && x.args?.[0]==="tenant-1"));
 });
+
+
+test("MCP agents.get resolves only an Agent in the authenticated tenant", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:350,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const result=(await response.json()).result.structuredContent;
+ assert.equal(result.id,"agent-1");
+ const lookup=db.calls.find(x=>x.sql?.includes("FROM agents WHERE tenant_id=? AND id=? LIMIT 1"));
+ assert.ok(lookup);
+ assert.deepEqual(lookup.args,["tenant-1","agent-1"]);
+});
+
+test("MCP agents.get rechecks agents:read before the database lookup", async () => {
+ const db=dbMock({keyScopes:["tasks:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:351,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM agents WHERE tenant_id=? AND id=? LIMIT 1")),false);
+});
