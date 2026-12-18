@@ -385,6 +385,8 @@ test("API-key detail is tenant-bound and returns only safe metadata", async () =
  assert.doesNotMatch(store.calls[0].sql,/key_hash|secret/i);
  const missing=fakeDb(null);
  assert.equal(await getApiKey(missing,"tenant-1","foreign-key"),null);
+ assert.equal(missing.calls.length,1);
+ missing.calls.length=0;
  await assert.rejects(()=>getApiKey(missing,"tenant-1","bad id"),/keyId is invalid/);
  assert.equal(missing.calls.length,0);
 });
