@@ -172,7 +172,9 @@ export async function routeApiRequest(request, env) {
           listAuditEvents: (authIdentity, args) => {
             if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
             return listAuditEvents(env.A2A_HUB_DB, authIdentity.tenantId, {
-              since: args.since, until: args.until, limit: args.limit ?? 50,
+              since: args.since ?? Math.max(0, (args.until ?? Math.floor(Date.now() / 1000) + 1) - 366 * 86400),
+              until: args.until ?? Math.floor(Date.now() / 1000) + 1,
+              limit: args.limit ?? 50,
               after: args.after ?? "", action: args.action ?? "", resourceType: args.resourceType ?? "",
               outcome: args.outcome ?? "", actorKeyId: args.actorKeyId ?? "", resourceId: args.resourceId ?? "",
             });
