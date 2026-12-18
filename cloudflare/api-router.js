@@ -1,5 +1,5 @@
 import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, revokeApiKey, revokeApiKeys } from "./api-keys.js";
-import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
+import { handleApiKeyRotationRequest, rotateApiKey } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
@@ -168,6 +168,20 @@ export async function routeApiRequest(request, env) {
           revokeApiKeys: async (authIdentity, args) => {
             const reasonCode = args.reasonCode ?? "unspecified";
             return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
+          },
+          rotateApiKey: async (authIdentity, args) => {
+            const gracePeriodSeconds = args.gracePeriodSeconds ?? 0;
+            if (gracePeriodSeconds > 0 && !hasScope(authIdentity, "keys:admin")) throw new Error("insufficient_scope");
+            const actorScopes = authIdentity.scopes || [];
+            const mayDelegate = actorScopes.includes("*") || actorScopes.includes("keys:admin");
+            if (args.scopes !== undefined && !mayDelegate &&
+                args.scopes.some((scope) => scope === "*" || !actorScopes.includes(scope))) {
+              throw new Error("scope_escalation_denied");
+            }
+            return rotateApiKey(env.A2A_HUB_DB, {
+              tenantId: authIdentity.tenantId, keyId: args.keyId,
+              actorKeyId: authIdentity.keyId ?? null, scopes: args.scopes, gracePeriodSeconds,
+            });
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getAgentUsageEvent: (authIdentity, args) => {

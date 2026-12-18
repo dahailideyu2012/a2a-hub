@@ -255,3 +255,16 @@ test("Remote MCP exposes api_keys.list as a tenant-scoped read tool",async()=>{c
 test("MCP api_keys.list applies filters and safe projection using authenticated tenant",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:941,method:"tools/call",params:{name:"api_keys.list",arguments:{status:"active",scope:"usage:read",limit:20,createdSince:100,createdUntil:200}}}}),{A2A_HUB_DB:db});const body=await r.json();assert.equal(body.result.isError,false);const q=db.calls.find(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")&&x.sql?.includes("json_each(api_keys.scopes_json)"));assert.ok(q);assert.deepEqual(q.args,["tenant-1","active","usage:read",100,200,21]);assert.doesNotMatch(q.sql,/key_hash|secret/i);});
 test("MCP api_keys.list checks keys:read before API-key inventory query",async()=>{const db=dbMock({keyScopes:["usage:read"]});const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:942,method:"tools/call",params:{name:"api_keys.list",arguments:{}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).result.isError,true);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
 test("MCP api_keys.list rejects caller-supplied tenant identifiers",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:943,method:"tools/call",params:{name:"api_keys.list",arguments:{tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).error.code,-32602);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
+
+test("MCP api_keys.rotate returns one replacement key and enforces admin-only grace",async()=>{
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1251,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-old"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.match(body.result.structuredContent.key,/^a2a_live_/);
+ assert.ok(db.calls.some(x=>x.batch && x.statements[0].sql.includes("INSERT INTO api_keys")));
+ const deniedDb=dbMock({keyScopes:["keys:write"]});
+ const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1252,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"key-old",gracePeriodSeconds:30}}}}),{A2A_HUB_DB:deniedDb});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(deniedDb.calls.some(x=>x.batch && x.statements[0].sql.includes("INSERT INTO api_keys")),false);
+});
