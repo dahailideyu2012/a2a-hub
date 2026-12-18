@@ -491,7 +491,7 @@ test("Remote MCP audit analytics enforce audit scope and tenant-bound queries",a
   assert.equal((await response.json()).result.isError,false,item.name);
   const query=db.calls.find(x=>x.sql?.includes(item.match));
   assert.ok(query,item.name);
-  assert.deepEqual(query.args,["tenant-1",100,200]);
+  assert.deepEqual(query.args,item.name==="audit.events.top_actions"?["tenant-1",100,200,10]:["tenant-1",100,200]);
  }
  const denied=dbMock({keyScopes:["billing:read"]});
  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2004,method:"tools/call",params:{name:"audit.events.actor_summary",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:denied});
