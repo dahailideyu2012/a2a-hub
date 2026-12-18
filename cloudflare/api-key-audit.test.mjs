@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendAuditEvent, listAuditEvents, handleAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
+import { appendAuditEvent, listAuditEvents, getAuditEvent, handleAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
 
 function db(rows = []) {
   const calls = [];
   return { calls, prepare(sql) { return { bind(...args) { return {
     async run() { calls.push({ sql, args }); return { meta: { changes: 1 } }; },
+    async first() { calls.push({ sql, args }); return rows[0] || null; },
     async all() { calls.push({ sql, args }); return { results: rows }; },
   }; } }; } };
 }
@@ -139,4 +140,34 @@ test("audit event cursor outside the current filters is rejected before page que
   }), /cursor is invalid/);
   assert.equal(calls.length, 1);
   assert.match(calls[0].sql, /action=\?/);
+});
+
+
+test("audit event detail is tenant-bound and returns sanitized safe metadata", async () => {
+ const store=db([{id:"evt-1",actor_key_id:"key-1",action:"api_key.revoked",resource_type:"api_key",resource_id:"key-2",outcome:"success",metadata_json:'{"reason":"rotation","label":"worker"}',occurred_at:123}]);
+ const event=await getAuditEvent(store,"tenant-1","evt-1");
+ assert.deepEqual(event,{id:"evt-1",actorKeyId:"key-1",action:"api_key.revoked",resourceType:"api_key",resourceId:"key-2",outcome:"success",metadata:{reason:"rotation",label:"worker"},occurredAt:123});
+ assert.match(store.calls[0].sql,/WHERE tenant_id=\? AND id=\? LIMIT 1/);
+ assert.deepEqual(store.calls[0].args,["tenant-1","evt-1"]);
+ assert.doesNotMatch(store.calls[0].sql,/payload|signature|secret|raw_body/);
+ assert.equal(await getAuditEvent(db([]),"tenant-1","foreign-event"),null);
+ await assert.rejects(()=>getAuditEvent(db([]),"tenant-1","../unsafe"),/eventId is invalid/);
+});
+
+test("audit detail HTTP route checks scope before DB and hides missing or foreign events", async () => {
+ const deniedDb=db([]);
+ const denied=await handleAuditRequest(new Request("https://hub/v1/audit/events/evt-1"),deniedDb,{tenantId:"tenant-1",scopes:[]});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.length,0);
+
+ const store=db([{id:"evt-1",actor_key_id:null,action:"api_key.revoked",resource_type:"api_key",resource_id:"key-2",outcome:"success",metadata_json:'{"apiKey":"secret"}',occurred_at:123}]);
+ const response=await handleAuditRequest(new Request("https://hub/v1/audit/events/evt-1"),store,{tenantId:"tenant-1",scopes:["audit:read"]});
+ assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).event.metadata,{});
+ assert.deepEqual(store.calls[0].args,["tenant-1","evt-1"]);
+
+ const missing=await handleAuditRequest(new Request("https://hub/v1/audit/events/foreign"),db([]),{tenantId:"tenant-1",scopes:["audit:read"]});
+ assert.equal(missing.status,404);
+ const invalid=await handleAuditRequest(new Request("https://hub/v1/audit/events/evt-1?tenantId=tenant-2"),db([]),{tenantId:"tenant-1",scopes:["audit:read"]});
+ assert.equal(invalid.status,400);
 });
