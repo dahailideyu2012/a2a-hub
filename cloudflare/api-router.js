@@ -7,7 +7,7 @@ import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
-import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
+import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, scheduleSubscriptionCancellation } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { createMcpHandler } from "./mcp-server.js";
@@ -168,6 +168,12 @@ export async function routeApiRequest(request, env) {
           revokeApiKeys: async (authIdentity, args) => {
             const reasonCode = args.reasonCode ?? "unspecified";
             return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
+          },
+          cancelBillingSubscription: async (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:write")) throw new Error("insufficient_scope");
+            return scheduleSubscriptionCancellation(env.A2A_HUB_DB, {
+              tenantId: authIdentity.tenantId, subscriptionId: args.subscriptionId, idempotencyKey: args.idempotencyKey,
+            });
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getAgentUsageEvent: (authIdentity, args) => {
