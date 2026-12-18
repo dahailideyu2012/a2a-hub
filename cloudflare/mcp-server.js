@@ -56,6 +56,18 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "getAgentUsageEvent",
   },
   {
+    name: "agents.register",
+    description: "Register or update an Agent in the authenticated tenant; registration remains pending until verified.",
+    inputSchema: { type: "object", properties: {
+      externalId: { type: "string", minLength: 1, maxLength: 128 },
+      name: { type: "string", minLength: 1, maxLength: 120 },
+      protocol: { type: "string", minLength: 2, maxLength: 32 },
+      endpoint: { type: "string", maxLength: 2048 },
+      capabilities: { type: "object" },
+    }, required: ["externalId","name","protocol"], additionalProperties: false },
+    scope: "agents:write", service: "registerAgent",
+  },
+  {
     name: "agents.discover",
     description: "Find active Agents registered in the authenticated tenant by capability.",
     inputSchema: { type: "object", properties: { capability: { type: "string", minLength: 1, maxLength: 80 } }, required: ["capability"], additionalProperties: false },
