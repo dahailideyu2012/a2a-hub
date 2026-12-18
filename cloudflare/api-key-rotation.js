@@ -14,19 +14,59 @@ function makeSecret() {
   return PREFIX + btoa(binary).split("+").join("-").split("/").join("_").replace(/=+$/g, "");
 }
 
-export async function rotateApiKey(db, { tenantId, keyId, actorKeyId = null, scopes, gracePeriodSeconds = 0 }, now = Math.floor(Date.now() / 1000)) {
+export async function rotateApiKey(db, { tenantId, keyId, actorKeyId = null, scopes, actorScopes = [], gracePeriodSeconds = 0 }, now = Math.floor(Date.now() / 1000)) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(keyId)) throw new TypeError("keyId is invalid");
   if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
   if (!Number.isSafeInteger(gracePeriodSeconds) || gracePeriodSeconds < 0 || gracePeriodSeconds > 3600) throw new TypeError("gracePeriodSeconds must be an integer from 0 to 3600");
-  if (gracePeriodSeconds > 0 && scopes !== undefined) throw new TypeError("scope changes require immediate rotation");
+  if (!Array.isArray(actorScopes) || actorScopes.some((scope) => typeof scope !== "string")) throw new TypeError("actorScopes is invalid");
+  const mayDelegate = actorScopes.includes("*") || actorScopes.includes("keys:admin");
+  if (gracePeriodSeconds > 0 && !mayDelegate) {
+    const error = new Error("insufficient_scope");
+    error.code = "insufficient_scope";
+    throw error;
+  }
+  let effectiveScopes = scopes;
+  if (effectiveScopes !== undefined && !mayDelegate &&
+      effectiveScopes.some((scope) => scope === "*" || !actorScopes.includes(scope))) {
+    const error = new Error("scope_escalation_denied");
+    error.code = "scope_escalation_denied";
+    throw error;
+  }
+  if (effectiveScopes === undefined && !mayDelegate) {
+    const target = await db.prepare(
+      "SELECT old.scopes_json FROM api_keys old JOIN tenants t ON t.id=old.tenant_id WHERE old.tenant_id=? AND old.id=? AND old.status='active' AND t.status='active' AND (old.expires_at IS NULL OR old.expires_at>?) LIMIT 1"
+    ).bind(tenantId, keyId, now).first();
+    if (!target) {
+      const error = new Error("api_key_not_rotatable");
+      error.code = "api_key_not_rotatable";
+      throw error;
+    }
+    let targetScopes;
+    try { targetScopes = JSON.parse(target.scopes_json || "[]"); }
+    catch {
+      const error = new Error("api_key_scope_state_invalid");
+      error.code = "api_key_scope_state_invalid";
+      throw error;
+    }
+    if (!Array.isArray(targetScopes) || targetScopes.length > 32 ||
+        targetScopes.some((scope) => typeof scope !== "string" ||
+          (scope !== "*" && !/^[a-z][a-z0-9:*._-]{0,63}$/.test(scope)))) {
+      const error = new Error("api_key_scope_state_invalid");
+      error.code = "api_key_scope_state_invalid";
+      throw error;
+    }
+    effectiveScopes = targetScopes.filter((scope) => scope !== "*" && actorScopes.includes(scope));
+  }
+  if (gracePeriodSeconds > 0 && effectiveScopes !== undefined) throw new TypeError("scope changes require immediate rotation");
   let scopesJson = null;
-  if (scopes !== undefined) {
-    if (!Array.isArray(scopes) || scopes.length > 32 ||
-        scopes.some((scope) => typeof scope !== "string" || !/^[a-z][a-z0-9:*._-]{0,63}$/.test(scope))) {
+  if (effectiveScopes !== undefined) {
+    if (!Array.isArray(effectiveScopes) || effectiveScopes.length > 32 ||
+        effectiveScopes.some((scope) => typeof scope !== "string" ||
+          (scope !== "*" && !/^[a-z][a-z0-9:*._-]{0,63}$/.test(scope)))) {
       throw new TypeError("scopes must be an array of valid scope names");
     }
-    scopesJson = JSON.stringify([...new Set(scopes)].sort());
+    scopesJson = JSON.stringify([...new Set(effectiveScopes)].sort());
   }
   const rawKey = makeSecret();
   const keyHash = await hashApiKey(rawKey);
@@ -79,11 +119,13 @@ export async function handleApiKeyRotationRequest(request, db, identity, keyId) 
         return json({ error: "scope_escalation_denied" }, 403);
       }
     }
-    const result = await rotateApiKey(db, { tenantId: identity.tenantId, keyId, actorKeyId: identity.keyId ?? null, scopes: body.scopes, gracePeriodSeconds });
+    const result = await rotateApiKey(db, { tenantId: identity.tenantId, keyId, actorKeyId: identity.keyId ?? null, scopes: body.scopes, actorScopes: identity.scopes || [], gracePeriodSeconds });
     return json({ key: result }, 201);
   } catch (error) {
     if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.code === "api_key_not_rotatable") return json({ error: "api_key_not_found_or_expired" }, 404);
+    if (error.code === "insufficient_scope" || error.code === "scope_escalation_denied") return json({ error: error.code }, 403);
+    if (error.code === "api_key_scope_state_invalid") return json({ error: error.code }, 409);
     return json({ error: "api_key_rotation_unavailable" }, 503);
   }
 }

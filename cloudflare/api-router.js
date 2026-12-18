@@ -170,6 +170,7 @@ export async function routeApiRequest(request, env) {
             return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
           },
           rotateApiKey: async (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:write")) throw new Error("insufficient_scope");
             const gracePeriodSeconds = args.gracePeriodSeconds ?? 0;
             if (gracePeriodSeconds > 0 && !hasScope(authIdentity, "keys:admin")) throw new Error("insufficient_scope");
             const actorScopes = authIdentity.scopes || [];
@@ -180,7 +181,7 @@ export async function routeApiRequest(request, env) {
             }
             return rotateApiKey(env.A2A_HUB_DB, {
               tenantId: authIdentity.tenantId, keyId: args.keyId,
-              actorKeyId: authIdentity.keyId ?? null, scopes: args.scopes, gracePeriodSeconds,
+              actorKeyId: authIdentity.keyId ?? null, scopes: args.scopes, actorScopes, gracePeriodSeconds,
             });
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
