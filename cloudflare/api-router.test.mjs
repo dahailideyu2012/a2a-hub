@@ -278,7 +278,7 @@ test("Remote MCP billing invoice detail, summaries and provider event metadata r
  assert.deepEqual(db.calls.find(x=>x.sql?.includes("GROUP BY currency,status")).args,["tenant-1"]);
  await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1344,method:"tools/call",params:{name:"billing.provider_events.list",arguments:{status:"applied",limit:10}}}}),{A2A_HUB_DB:db});
  const events=db.calls.find(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=?"));
- assert.deepEqual(events.args,["tenant-1","","applied","",11]);
+ assert.deepEqual(events.args,["tenant-1","","applied",11]);
  assert.doesNotMatch(events.sql,/payload|secret|signature/i);
 });
 
