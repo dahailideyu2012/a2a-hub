@@ -226,6 +226,19 @@ export async function getBillingProviderEventSummary(db,tenantId,{since,until}={
   }))};
 }
 
+export async function getBillingProviderEventDailySummary(db,tenantId,{since,until}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isSafeInteger(since)||since<0)throw new TypeError("since must be a non-negative safe integer");
+  if(!Number.isSafeInteger(until)||until<0)throw new TypeError("until must be a non-negative safe integer");
+  if(until<=since||until-since>90*86400)throw new RangeError("provider event daily summary range is invalid or exceeds 90 days");
+  const result=await db.prepare(
+    "SELECT date(received_at,'unixepoch') AS day,status,COUNT(*) AS event_count FROM billing_provider_events WHERE tenant_id=? AND received_at>=? AND received_at<? GROUP BY day,status ORDER BY day ASC,status ASC"
+  ).bind(tenantId,since,until).all();
+  return {days:(result.results||[]).map(row=>({
+    day:row.day,status:row.status,eventCount:Number(row.event_count||0),
+  }))};
+}
+
 export async function getBillingProviderEvent(db,tenantId,eventId) {
   valid(tenantId,"tenantId");
   valid(eventId,"eventId");
