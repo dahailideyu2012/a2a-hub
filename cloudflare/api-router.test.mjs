@@ -288,3 +288,25 @@ test("Remote MCP billing read tools reject missing billing:read before tenant qu
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?")),false);
 });
+
+ 
+test("Remote MCP usage.events.list is tenant-bound with bounded cursor and time filters", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1701,method:"tools/call",params:{name:"usage.events.list",arguments:{since:100,until:200,limit:5,eventType:"message.accepted"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND occurred_at>=?"));
+ assert.ok(query); assert.deepEqual(query.args,["tenant-1",100,200,"","message.accepted","message.accepted",6]);
+});
+test("Remote MCP usage.daily returns tenant-scoped daily aggregates", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1702,method:"tools/call",params:{name:"usage.daily",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("strftime('%Y-%m-%d', occurred_at")&&x.sql?.includes("FROM usage_events WHERE tenant_id=?"));
+ assert.ok(query); assert.deepEqual(query.args,["tenant-1",100,200,"",""]);
+});
+test("Remote MCP tenant usage tools deny missing usage:read before usage queries", async () => {
+ const db=dbMock({keyScopes:["agents:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1703,method:"tools/call",params:{name:"usage.events.list",arguments:{}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND occurred_at>=?")),false);
+});
