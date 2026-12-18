@@ -435,3 +435,23 @@ test("Remote MCP billing.provider_events.list denies missing billing scope befor
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE")),false);
 });
+
+
+test("Remote MCP billing.provider_events.summary returns tenant-scoped safe aggregates", async () => {
+ const db=dbMock({keyScopes:["billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2401,method:"tools/call",params:{name:"billing.provider_events.summary",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.deepEqual(body.result.structuredContent,{groups:[]});
+ const query=db.calls.find(x=>x.sql?.includes("FROM billing_provider_events WHERE"));
+ assert.deepEqual(query.args,["tenant-1",100,200]);
+ assert.ok(query.sql.includes("GROUP BY status,event_type"));
+ assert.doesNotMatch(query.sql,/payload|digest|signature/i);
+});
+
+test("Remote MCP billing.provider_events.summary denies missing billing scope before aggregate query", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2402,method:"tools/call",params:{name:"billing.provider_events.summary",arguments:{}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE")),false);
+});
