@@ -277,7 +277,7 @@ test("MCP usage.daily binds authenticated tenant and bounded time filters", asyn
 });
 
 test("MCP usage.daily enforces required scopes before daily usage query", async () => {
- const db=dbMock({keyScopes:["usage:read"]});
+ const db=dbMock({keyScopes:["agents:read"]});
  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1012,method:"tools/call",params:{name:"usage.daily",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM usage_events")&&x.sql?.includes("GROUP BY day")),false);
