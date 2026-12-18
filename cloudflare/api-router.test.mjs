@@ -255,3 +255,18 @@ test("Remote MCP exposes api_keys.list as a tenant-scoped read tool",async()=>{c
 test("MCP api_keys.list applies filters and safe projection using authenticated tenant",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:941,method:"tools/call",params:{name:"api_keys.list",arguments:{status:"active",scope:"usage:read",limit:20,createdSince:100,createdUntil:200}}}}),{A2A_HUB_DB:db});const body=await r.json();assert.equal(body.result.isError,false);const q=db.calls.find(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")&&x.sql?.includes("json_each(api_keys.scopes_json)"));assert.ok(q);assert.deepEqual(q.args,["tenant-1","active","usage:read",100,200,21]);assert.doesNotMatch(q.sql,/key_hash|secret/i);});
 test("MCP api_keys.list checks keys:read before API-key inventory query",async()=>{const db=dbMock({keyScopes:["usage:read"]});const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:942,method:"tools/call",params:{name:"api_keys.list",arguments:{}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).result.isError,true);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
 test("MCP api_keys.list rejects caller-supplied tenant identifiers",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:943,method:"tools/call",params:{name:"api_keys.list",arguments:{tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).error.code,-32602);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
+
+test("MCP audit.events.list is tenant-bound and uses safe metadata projection",async()=>{
+ const db=dbMock({keyScopes:["audit:read"]});
+ const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1253,method:"tools/call",params:{name:"audit.events.list",arguments:{since:1,until:200,limit:10,action:"api_key.revoked",resourceType:"api_key",outcome:"success"}}}}),{A2A_HUB_DB:db});
+ const body=await r.json();
+ assert.equal(body.result.isError,false);
+ const q=db.calls.find(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?"));
+ assert.ok(q);
+ assert.equal(q.args[0],"tenant-1");
+ assert.doesNotMatch(q.sql,/key_hash|payload|secret/i);
+ const deniedDb=dbMock({keyScopes:["keys:read"]});
+ const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1254,method:"tools/call",params:{name:"audit.events.list",arguments:{}}}}),{A2A_HUB_DB:deniedDb});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?")),false);
+});
