@@ -167,3 +167,24 @@ test("API-key usage event detail MCP requires usage:read and rejects caller tena
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+
+test("agents.get MCP tool passes the authenticated tenant and Agent ID", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{getAgent:async(auth,args)=>{seen={auth,args};return {id:"agent-1",name:"WorkBuddy",status:"active"};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:390,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1"}}}),{tenantId:"tenant-agent",scopes:["agents:read"]});
+ const result=(await response.json()).result.structuredContent;
+ assert.equal(seen.auth.tenantId,"tenant-agent");
+ assert.deepEqual(seen.args,{agentId:"agent-1"});
+ assert.equal(result.id,"agent-1");
+});
+
+test("agents.get MCP rejects missing scope and caller-supplied tenant IDs", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getAgent:async()=>{called=true;return {};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:391,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1"}}}),{tenantId:"tenant-agent",scopes:["tasks:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ const invalid=await handle(req({jsonrpc:"2.0",id:392,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1",tenantId:"tenant-other"}}}),{tenantId:"tenant-agent",scopes:["agents:read"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
