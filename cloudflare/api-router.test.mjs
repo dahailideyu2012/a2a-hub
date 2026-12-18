@@ -4,7 +4,7 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","agents:read","usage:read"];
-function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usageEvent = null, auditEvent = null, subscriptionEvent = null, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usageEvent = null, auditEvent = null, subscriptionEvent = null, subscriptionEvents = [], agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,async batch(statements){calls.push({batch:true,statements:statements.map((statement)=>({sql:statement.sql,args:statement.args}))});return statements.map(()=>({meta:{changes:1}}));},prepare(sql){return {bind(...args){return {sql,args,
   async first(){
@@ -17,7 +17,7 @@ function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usag
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
   },
-  async all(){calls.push({sql,args});return {results:[]};},
+  async all(){calls.push({sql,args});return {results:sql.includes("FROM subscription_events")?subscriptionEvents:[]};},
   async run(){calls.push({sql,args});return {meta:{changes:1}};}
  };}};}};
 }
@@ -376,4 +376,22 @@ test("Remote MCP billing.subscription_events.get denies missing billing scope be
  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2002,method:"tools/call",params:{name:"billing.subscription_events.get",arguments:{eventId:"sub-event-1"}}}}),{A2A_HUB_DB:db});
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM subscription_events WHERE tenant_id=? AND id=?")),false);
+});
+
+
+test("Remote MCP billing.subscription_events.list applies tenant-scoped filters and cursor pagination", async () => {
+ const db=dbMock({keyScopes:["billing:read"],subscriptionEvents:[{id:"sub-event-2",subscription_id:"sub-1",event_type:"subscription.updated",from_status:"active",to_status:"past_due",occurred_at:500}]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2101,method:"tools/call",params:{name:"billing.subscription_events.list",arguments:{since:100,until:600,limit:10,subscriptionId:"sub-1",eventType:"subscription.updated",fromStatus:"active",toStatus:"past_due"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.deepEqual(body.result.structuredContent,{items:[{id:"sub-event-2",subscriptionId:"sub-1",eventType:"subscription.updated",fromStatus:"active",toStatus:"past_due",occurredAt:500}],nextCursor:null});
+ const query=db.calls.find(x=>x.sql?.includes("FROM subscription_events WHERE"));
+ assert.deepEqual(query.args,["tenant-1",100,600,"sub-1","sub-1","subscription.updated","subscription.updated","active","active","past_due","past_due",11]);
+});
+
+test("Remote MCP billing.subscription_events.list denies missing billing scope before event query", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2102,method:"tools/call",params:{name:"billing.subscription_events.list",arguments:{limit:10}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM subscription_events WHERE")),false);
 });

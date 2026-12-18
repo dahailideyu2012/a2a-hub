@@ -232,6 +232,17 @@ const TOOL_DEFINITIONS = [
   },
 
   {
+    name: "billing.subscription_events.list",
+    description: "List safe subscription lifecycle events in the authenticated tenant with bounded time filters and stable cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 }, after: { type: "string", maxLength: 128 },
+      subscriptionId: { type: "string", maxLength: 128 }, eventType: { type: "string", maxLength: 128 },
+      fromStatus: { type: "string", maxLength: 32 }, toStatus: { type: "string", maxLength: 32 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listSubscriptionEvents",
+  },
+  {
     name: "billing.subscription_events.get",
     description: "Get one safe subscription lifecycle event in the authenticated tenant.",
     inputSchema: { type: "object", properties: {
