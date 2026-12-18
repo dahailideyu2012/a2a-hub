@@ -264,7 +264,7 @@ test("Remote MCP sessions.events.append forwards an idempotent event through the
   idFromName(name){objectName=name;return "session-do";},
   get(){return {async fetch(request){captured=request;return new Response(JSON.stringify({event:{eventId:"evt-1",type:"progress",sequence:3},replayed:false}),{status:201});}};}
  }};
- const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1300,method:"tools/call",params:{name:"sessions.events.append",arguments:{sessionId:"sess-1",agentId:"agent-1",eventId:"evt-1",type:"progress",payload:{percent:50}}}}),env);
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1300,method:"tools/call",params:{name:"sessions.events.append",arguments:{sessionId:"sess-1",agentId:"agent-1",eventId:"evt-1",type:"progress",payload:{percent:50}}}}}),env);
  const body=await response.json();
  assert.equal(body.result.isError,false);
  assert.equal(objectName,"session:tenant-1:sess-1");
