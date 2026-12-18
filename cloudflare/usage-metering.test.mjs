@@ -359,3 +359,18 @@ test("API-key usage event detail HTTP route requires both scopes and hides forei
  const missing=await handleApiKeyUsageEventDetailRequest(new Request(url),fakeDb(),{tenantId:"tenant-1",scopes:["keys:read","usage:read"]},"key-1","evt-1");
  assert.equal(missing.status,404);
 });
+
+
+test("usage event detail is tenant-bound and returns a fixed safe projection", async () => {
+ const calls=[];
+ const row={id:"usage-1",event_type:"task.completed",units:7,agent_id:"agent-1",occurred_at:123,api_key_id:"key-secret",request_id:"request-secret"};
+ const db={prepare(sql){return {bind(...args){return {async first(){calls.push({sql,args});return row;}};}};}};
+ const {getUsageEvent}=await import("./usage-metering.js");
+ const event=await getUsageEvent(db,"tenant-1","usage-1");
+ assert.deepEqual(event,{id:"usage-1",eventType:"task.completed",units:7,agentId:"agent-1",occurredAt:123});
+ assert.deepEqual(calls[0].args,["tenant-1","usage-1"]);
+ assert.match(calls[0].sql,/WHERE tenant_id=\? AND id=\? LIMIT 1/);
+ assert.doesNotMatch(JSON.stringify(event),/key-secret|request-secret/);
+ const missing={prepare(sql){return {bind(){return {async first(){return null;}};}};}};
+ assert.equal(await getUsageEvent(missing,"tenant-1","foreign-event"),null);
+});

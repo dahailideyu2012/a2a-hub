@@ -120,6 +120,16 @@ export async function listUsageEvents(db, tenantId, options = {}, now = Math.flo
   return { items, nextCursor: found.length > limit ? items.at(-1).id : null, period: { since, until } };
 }
 
+export async function getUsageEvent(db, tenantId, eventId) {
+  validId(tenantId, "tenantId");
+  validId(eventId, "eventId");
+  const row = await db.prepare(
+    "SELECT id,event_type,units,agent_id,occurred_at FROM usage_events WHERE tenant_id=? AND id=? LIMIT 1"
+  ).bind(tenantId, eventId).first();
+  if (!row) return null;
+  return { id: row.id, eventType: row.event_type, units: Number(row.units), agentId: row.agent_id ?? null, occurredAt: Number(row.occurred_at) };
+}
+
 export async function getAgentUsageSummary(db,tenantId,agentId,{since,until,now=Math.floor(Date.now()/1000)}={}){
   validId(tenantId,"tenantId");
   validId(agentId,"agentId");
