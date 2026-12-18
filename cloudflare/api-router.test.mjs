@@ -444,7 +444,7 @@ test("Remote MCP billing.provider_events.summary returns tenant-scoped safe aggr
  assert.equal(body.result.isError,false);
  assert.deepEqual(body.result.structuredContent,{groups:[]});
  const query=db.calls.find(x=>x.sql?.includes("FROM billing_provider_events WHERE"));
- assert.deepEqual(query.args,item.name==="audit.events.top_actions"?["tenant-1",100,200,10]:["tenant-1",100,200]);
+ assert.deepEqual(query.args,["tenant-1",100,200]);
  assert.ok(query.sql.includes("GROUP BY status,event_type"));
  assert.doesNotMatch(query.sql,/payload|digest|signature/i);
 });
