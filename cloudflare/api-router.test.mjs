@@ -224,3 +224,29 @@ test("MCP usage.events.get rechecks usage:read before the database lookup", asyn
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND id=? LIMIT 1")),false);
 });
+
+
+test("tenant usage event detail REST route is bound to authenticated tenant and event", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/usage/events/evt-1"),{A2A_HUB_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"usage_event_not_found");
+ const lookup=db.calls.find(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND id=? LIMIT 1"));
+ assert.ok(lookup);
+ assert.deepEqual(lookup.args,["tenant-1","evt-1"]);
+});
+
+test("tenant usage event detail REST route requires usage:read before event lookup", async () => {
+ const db=dbMock({keyScopes:["agents:read"]});
+ const response=await routeApiRequest(authorized("/v1/usage/events/evt-1"),{A2A_HUB_DB:db});
+ assert.equal(response.status,403);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND id=? LIMIT 1")),false);
+});
+
+test("tenant usage event detail REST route rejects query overrides", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/usage/events/evt-1?tenantId=tenant-2"),{A2A_HUB_DB:db});
+ assert.equal(response.status,400);
+ assert.equal((await response.json()).error,"invalid_usage_parameter");
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND id=? LIMIT 1")),false);
+});
