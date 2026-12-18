@@ -255,3 +255,22 @@ test("Remote MCP exposes api_keys.list as a tenant-scoped read tool",async()=>{c
 test("MCP api_keys.list applies filters and safe projection using authenticated tenant",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:941,method:"tools/call",params:{name:"api_keys.list",arguments:{status:"active",scope:"usage:read",limit:20,createdSince:100,createdUntil:200}}}}),{A2A_HUB_DB:db});const body=await r.json();assert.equal(body.result.isError,false);const q=db.calls.find(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")&&x.sql?.includes("json_each(api_keys.scopes_json)"));assert.ok(q);assert.deepEqual(q.args,["tenant-1","active","usage:read",100,200,21]);assert.doesNotMatch(q.sql,/key_hash|secret/i);});
 test("MCP api_keys.list checks keys:read before API-key inventory query",async()=>{const db=dbMock({keyScopes:["usage:read"]});const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:942,method:"tools/call",params:{name:"api_keys.list",arguments:{}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).result.isError,true);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
 test("MCP api_keys.list rejects caller-supplied tenant identifiers",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:943,method:"tools/call",params:{name:"api_keys.list",arguments:{tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).error.code,-32602);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
+
+
+test("Remote MCP api_keys.scopes.list returns only delegated scopes and gates wildcard assignment", async () => {
+ const delegatedDb=dbMock({keyScopes:["keys:write","tasks:read"]});
+ const delegated=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1280,method:"tools/call",params:{name:"api_keys.scopes.list",arguments:{}}}}),{A2A_HUB_DB:delegatedDb});
+ const delegatedBody=(await delegated.json()).result.structuredContent;
+ assert.deepEqual(delegatedBody.items.map(item=>item.scope),["keys:write","tasks:read"]);
+ assert.equal(delegatedBody.wildcardAssignable,false);
+
+ const adminDb=dbMock({keyScopes:["keys:admin"]});
+ const admin=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1281,method:"tools/call",params:{name:"api_keys.scopes.list",arguments:{}}}}),{A2A_HUB_DB:adminDb});
+ const adminBody=(await admin.json()).result.structuredContent;
+ assert.equal(adminBody.items.length,17);
+ assert.equal(adminBody.wildcardAssignable,true);
+
+ const deniedDb=dbMock({keyScopes:["keys:read"]});
+ const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1282,method:"tools/call",params:{name:"api_keys.scopes.list",arguments:{}}}}),{A2A_HUB_DB:deniedDb});
+ assert.equal((await denied.json()).result.isError,true);
+});

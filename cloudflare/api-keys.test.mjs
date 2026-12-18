@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, listApiKeyScopes, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null, changes = 1) {
   const calls = [];
@@ -373,4 +373,14 @@ test("API key scope catalog is scope-first and only exposes assignable scopes", 
  const adminBody=await admin.json();
  assert.ok(adminBody.items.length>=15);
  assert.equal(adminBody.wildcardAssignable,true);
+});
+
+
+test("API-key scope catalog is filtered by delegated scopes and exposes wildcard only to admins", async () => {
+ const delegated=listApiKeyScopes(["keys:write","tasks:read"]);
+ assert.deepEqual(delegated.items.map(item=>item.scope),["keys:write","tasks:read"]);
+ assert.equal(delegated.wildcardAssignable,false);
+ const admin=listApiKeyScopes(["keys:admin"]);
+ assert.equal(admin.items.length,17);
+ assert.equal(admin.wildcardAssignable,true);
 });
