@@ -8,7 +8,7 @@ import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequ
 import { handleAuditRequest, getAuditEvent } from "./api-key-audit.js";
 import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
-  listBillingProviderEvents, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
+  listBillingProviderEvents, getBillingProviderEvent, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
 } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent, listSubscriptionEvents } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
@@ -195,6 +195,10 @@ export async function routeApiRequest(request, env) {
           getBillingInvoiceSummary: (authIdentity) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getBillingInvoiceSummary(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getBillingProviderEvent: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getBillingProviderEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId);
           },
           listBillingProviderEvents: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");

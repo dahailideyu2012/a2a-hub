@@ -4,7 +4,7 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","agents:read","usage:read"];
-function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usageEvent = null, auditEvent = null, subscriptionEvent = null, subscriptionEvents = [], agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usageEvent = null, auditEvent = null, subscriptionEvent = null, providerEvent = null, subscriptionEvents = [], agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,async batch(statements){calls.push({batch:true,statements:statements.map((statement)=>({sql:statement.sql,args:statement.args}))});return statements.map(()=>({meta:{changes:1}}));},prepare(sql){return {bind(...args){return {sql,args,
   async first(){
@@ -13,6 +13,7 @@ function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usag
    if(sql.includes("FROM usage_events WHERE tenant_id=? AND id=?")) return usageEvent;
    if(sql.includes("FROM audit_events WHERE tenant_id=? AND id=?")) return auditEvent;
    if(sql.includes("FROM subscription_events WHERE tenant_id=? AND id=?")) return subscriptionEvent;
+   if(sql.includes("FROM billing_provider_events WHERE tenant_id=? AND id=?")) return providerEvent;
    if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
@@ -394,4 +395,24 @@ test("Remote MCP billing.subscription_events.list denies missing billing scope b
  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2102,method:"tools/call",params:{name:"billing.subscription_events.list",arguments:{limit:10}}}}),{A2A_HUB_DB:db});
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM subscription_events WHERE")),false);
+});
+
+
+test("Remote MCP billing.provider_events.get returns safe tenant-bound provider metadata", async () => {
+ const event={id:"provider-event-1",provider:"stripe",provider_event_id:"evt_1",event_type:"invoice.paid",status:"applied",received_at:100,processed_at:110,rejection_code:null,payload_digest:"must-not-leak"};
+ const db=dbMock({keyScopes:["billing:read"],providerEvent:event});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2201,method:"tools/call",params:{name:"billing.provider_events.get",arguments:{eventId:"provider-event-1"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.deepEqual(body.result.structuredContent,{id:"provider-event-1",provider:"stripe",providerEventId:"evt_1",type:"invoice.paid",status:"applied",receivedAt:100,processedAt:110,rejectionCode:null});
+ const query=db.calls.find(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=? AND id=?"));
+ assert.deepEqual(query.args,["tenant-1","provider-event-1"]);
+ assert.doesNotMatch(query.sql,/payload|digest|signature/i);
+});
+
+test("Remote MCP billing.provider_events.get denies missing billing scope before event lookup", async () => {
+ const db=dbMock({keyScopes:["usage:read"],providerEvent:{id:"provider-event-1"}});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2202,method:"tools/call",params:{name:"billing.provider_events.get",arguments:{eventId:"provider-event-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=? AND id=?")),false);
 });
