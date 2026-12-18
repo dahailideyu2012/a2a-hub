@@ -138,6 +138,10 @@ export async function routeApiRequest(request, env) {
       const handler = createMcpHandler({
         services: {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
+          getAgent: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
+            return getAgent(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId);
+          },
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           createApiKey: async (authIdentity, args) => {
