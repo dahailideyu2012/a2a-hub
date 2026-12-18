@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, getApiKeyUsageSummary, handleApiKeyUsageSummaryRequest, listApiKeyUsageEvents, getApiKeyUsageEvent, handleApiKeyUsageEventDetailRequest, handleApiKeyUsageEventsRequest, PLAN_LIMITS } from "./usage-metering.js";
+import { getUsageSummary, recordUsage, prepareUsageReservation, handleUsageRequest, listUsageEvents, getAgentUsageSummary, handleAgentUsageRequest, listAgentUsageEvents, handleAgentUsageEventsRequest, getUsageDailySeries, getAgentUsageDailySeries, handleAgentUsageDailyRequest, getApiKeyUsageDailySeries, handleApiKeyUsageDailyRequest, getApiKeyUsageSummary, handleApiKeyUsageSummaryRequest, listApiKeyUsageEvents, getApiKeyUsageEvent, handleApiKeyUsageEventDetailRequest, handleApiKeyUsageEventsRequest, getTenantUsageConcentration, getApiKeyUsageConcentration, getUsageDailyByEventType, listPlanEntitlements, PLAN_LIMITS } from "./usage-metering.js";
 
 function fakeDb({ tenant = { plan_code: "free", status: "active" }, includedUnits, existing = null, used = 0, changes = 1, events = [], agentUsage = null, agentUsageCursor = null, apiKeyUsageEvent = null } = {}) {
   const calls = [];
@@ -374,4 +374,36 @@ test("Agent usage event detail is bound to tenant, Agent and event", async () =>
  assert.doesNotMatch(JSON.stringify(event),/private-key/);
  const missing={prepare(sql){return {bind(){return {async first(){return null;}};}};}};
  assert.equal(await getAgentUsageEvent(missing,"tenant-1","foreign-agent","foreign-event"),null);
+});
+
+test("tenant usage concentration is bounded and joins Agents only within tenant",async()=>{
+ const db={calls:[],prepare(sql){return{bind(...args){return{async all(){db.calls.push({sql,args});return{results:[{agent_id:"agent-1",display_name:"Vision",protocol:"a2a",status:"active",event_count:3,units:12,last_event_at:180}]};}};}};}};
+ const result=await getTenantUsageConcentration(db,"tenant-1",{since:100,until:200,limit:10});
+ assert.deepEqual(result,{period:{since:100,until:200},items:[{agentId:"agent-1",agentName:"Vision",protocol:"a2a",status:"active",eventCount:3,units:12,lastEventAt:180}]});
+ assert.match(db.calls[0].sql,/a\.tenant_id=u\.tenant_id AND a\.id=u\.agent_id/);
+ assert.match(db.calls[0].sql,/WHERE u\.tenant_id=\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200,10]);
+});
+test("API-key usage concentration exposes metadata only and preserves tenant join",async()=>{
+ const db={calls:[],prepare(sql){return{bind(...args){return{async all(){db.calls.push({sql,args});return{results:[{api_key_id:"key-1",label:"Worker",status:"revoked",event_count:2,units:9,last_event_at:190}]};}};}};}};
+ const result=await getApiKeyUsageConcentration(db,"tenant-1",{since:100,until:200});
+ assert.equal(result.items[0].apiKeyId,"key-1");
+ assert.equal(result.items[0].status,"revoked");
+ assert.doesNotMatch(JSON.stringify(result),/key_hash|key_prefix|secret/);
+ assert.match(db.calls[0].sql,/k\.tenant_id=u\.tenant_id AND k\.id=u\.api_key_id/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200,20]);
+});
+test("daily usage by event type is tenant scoped and rejects overlong ranges",async()=>{
+ const db={calls:[],prepare(sql){return{bind(...args){return{async all(){db.calls.push({sql,args});return{results:[{day:"2026-12-18",event_type:"task.completed",event_count:2,units:7}]};}};}};}};
+ const result=await getUsageDailyByEventType(db,"tenant-1",{since:100,until:200});
+ assert.deepEqual(result.days,[{day:"2026-12-18",eventType:"task.completed",eventCount:2,units:7}]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
+ assert.match(db.calls[0].sql,/GROUP BY day,event_type/);
+ await assert.rejects(()=>getUsageDailyByEventType(db,"tenant-1",{since:0,until:367*86400}),/366 days/);
+});
+test("plan entitlement catalog returns active plan allowances only",async()=>{
+ const db={calls:[],prepare(sql){return{async all(){db.calls.push({sql});return{results:[{plan_code:"free",included_units:1000},{plan_code:"pro",included_units:100000}]};}};}};
+ const result=await listPlanEntitlements(db);
+ assert.deepEqual(result,{plans:[{plan:"free",includedUnits:1000},{plan:"pro",includedUnits:100000}]});
+ assert.match(db.calls[0].sql,/FROM plan_catalog WHERE active=1/);
 });
