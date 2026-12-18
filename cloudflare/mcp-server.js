@@ -86,6 +86,12 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "billing.subscriptions.summary",
+    description: "Summarize subscription counts by status and plan for the authenticated tenant.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "billing:read", service: "getBillingSubscriptionSummary",
+  },
+  {
     name: "api_keys.list",
     description: "List API keys in the authenticated tenant using safe metadata only.",
     inputSchema: { type: "object", properties: {
