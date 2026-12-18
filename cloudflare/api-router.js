@@ -1,4 +1,4 @@
-import { authenticateRequest, handleApiKeyRequest, issueApiKey, revokeApiKey, revokeApiKeys } from "./api-keys.js";
+import { authenticateRequest, handleApiKeyRequest, issueApiKey, getApiKey, revokeApiKey, revokeApiKeys } from "./api-keys.js";
 import { handleApiKeyRotationRequest, rotateApiKey } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
@@ -156,6 +156,7 @@ export async function routeApiRequest(request, env) {
             const reasonCode = args.reasonCode ?? "unspecified";
             return { ...(await revokeApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, args.keyIds, authIdentity.keyId ?? null, Math.floor(Date.now() / 1000), reasonCode)), reasonCode };
           },
+          getApiKey: (authIdentity, args) => getApiKey(env.A2A_HUB_DB, authIdentity.tenantId, args.keyId),
           rotateApiKey: async (authIdentity, args) => {
             const actorScopes = authIdentity.scopes || [];
             const isAdmin = actorScopes.some(scope => scope === "*" || scope === "keys:admin");
