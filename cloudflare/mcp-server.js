@@ -148,6 +148,14 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "agents.heartbeat",
+    description: "Mark an Agent active in the authenticated tenant after a successful heartbeat.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["agentId"], additionalProperties: false },
+    scope: "agents:write", service: "heartbeatAgent",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
