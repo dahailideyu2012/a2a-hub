@@ -53,6 +53,14 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "discoverAgents",
   },
   {
+    name: "billing.invoices.get",
+    description: "Get one invoice and its safe financial metadata in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      invoiceId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["invoiceId"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingInvoice",
+  },
+  {
     name: "messages.send",
     description: "Submit a tenant-scoped message using an idempotency key.",
     inputSchema: { type: "object", properties: {

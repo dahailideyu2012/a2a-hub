@@ -207,3 +207,20 @@ test("MCP API-key usage event detail enforces keys:read at the Worker service bo
  assert.equal(allowed.status,200);
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u") && x.args?.[0]==="tenant-1"));
 });
+
+
+test("MCP billing.invoices.get is tenant-bound at the Worker service boundary", async () => {
+ const db=dbMock({keyScopes:[...scopes,"billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:461,method:"tools/call",params:{name:"billing.invoices.get",arguments:{invoiceId:"invoice-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const lookup=db.calls.find(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=? AND id=? LIMIT 1"));
+ assert.ok(lookup);
+ assert.deepEqual(lookup.args,["tenant-1","invoice-1"]);
+});
+
+test("MCP billing.invoices.get rechecks billing:read before the database lookup", async () => {
+ const db=dbMock({keyScopes:["agents:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:462,method:"tools/call",params:{name:"billing.invoices.get",arguments:{invoiceId:"invoice-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=? AND id=? LIMIT 1")),false);
+});
