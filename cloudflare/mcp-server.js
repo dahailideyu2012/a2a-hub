@@ -200,6 +200,14 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getBillingInvoiceSummary",
   },
   {
+    name: "billing.provider_events.summary",
+    description: "Summarize provider event processing counts by status and type in the authenticated tenant without exposing webhook payloads.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 0 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderEventSummary",
+  },
+  {
     name: "billing.provider_events.get",
     description: "Get safe processing metadata for one provider event in the authenticated tenant; webhook payloads and signatures are never returned.",
     inputSchema: { type: "object", properties: { eventId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["eventId"], additionalProperties: false },
