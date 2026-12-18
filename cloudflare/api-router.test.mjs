@@ -184,3 +184,26 @@ test("API-key usage event history enforces keys:read at the Worker service bound
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("SELECT id FROM api_keys WHERE tenant_id=? AND id=? LIMIT 1")),false);
 });
+
+
+test("API-key usage event detail REST route is tenant/key/event bound", async () => {
+ const db=dbMock();
+ const response=await routeApiRequest(authorized("/v1/api-keys/key-1/usage/events/evt-1"),{A2A_HUB_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"usage_event_not_found");
+ const lookup=db.calls.find(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u") && x.sql?.includes("u.id=?"));
+ assert.ok(lookup);
+ assert.deepEqual(lookup.args,["tenant-1","key-1","evt-1"]);
+});
+
+test("MCP API-key usage event detail enforces keys:read at the Worker service boundary", async () => {
+ const deniedDb=dbMock({keyScopes:["usage:read"]});
+ const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:332,method:"tools/call",params:{name:"api_keys.usage_events.get",arguments:{apiKeyId:"key-1",eventId:"evt-1"}}}}),{A2A_HUB_DB:deniedDb});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u") && x.sql?.includes("u.id=?")),false);
+
+ const db=dbMock({keyScopes:["usage:read","keys:read"]});
+ const allowed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:333,method:"tools/call",params:{name:"api_keys.usage_events.get",arguments:{apiKeyId:"key-1",eventId:"evt-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal(allowed.status,200);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u") && x.args?.[0]==="tenant-1"));
+});
