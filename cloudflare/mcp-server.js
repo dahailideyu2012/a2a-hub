@@ -232,6 +232,14 @@ const TOOL_DEFINITIONS = [
   },
 
   {
+    name: "billing.subscription_events.get",
+    description: "Get one safe subscription lifecycle event in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["eventId"], additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionEvent",
+  },
+  {
     name: "audit.events.get",
     description: "Get one safe audit event in the authenticated tenant.",
     inputSchema: { type: "object", properties: {

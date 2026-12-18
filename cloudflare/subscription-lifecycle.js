@@ -76,6 +76,23 @@ export async function scheduleSubscriptionCancellation(
   return { scheduled: true, replayed: false, eventId };
 }
 
+export async function getSubscriptionEvent(db, tenantId, eventId) {
+  validId(tenantId, "tenantId");
+  validId(eventId, "eventId");
+  const row = await db.prepare(
+    "SELECT id,subscription_id,event_type,from_status,to_status,occurred_at FROM subscription_events WHERE tenant_id=? AND id=? LIMIT 1"
+  ).bind(tenantId, eventId).first();
+  if (!row) return null;
+  return {
+    id: row.id,
+    subscriptionId: row.subscription_id,
+    eventType: row.event_type,
+    fromStatus: row.from_status,
+    toStatus: row.to_status,
+    occurredAt: Number(row.occurred_at),
+  };
+}
+
 export async function listSubscriptionEvents(db, tenantId, options = {}) {
   validId(tenantId, "tenantId");
   const limit = options.limit ?? 50;
