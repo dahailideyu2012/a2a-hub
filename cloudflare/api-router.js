@@ -249,7 +249,10 @@ export async function routeApiRequest(request, env) {
             if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
             return getUsageDailyByEventType(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
-          listPlanEntitlements: () => listPlanEntitlements(env.A2A_HUB_DB),
+          listPlanEntitlements: (authIdentity) => {
+            if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return listPlanEntitlements(env.A2A_HUB_DB);
+          },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getUsageEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
