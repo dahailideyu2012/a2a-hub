@@ -4,7 +4,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getAgentUsageDailySeries, getApiKeyUsageDailySeries, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getUsageEvent, getAgentUsageDailySeries, getApiKeyUsageDailySeries, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
@@ -214,6 +214,10 @@ export async function routeApiRequest(request, env) {
           },
 
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
+          getUsageEvent: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getUsageEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId);
+          },
           getAgentUsageEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
             return getAgentUsageEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.agentId, args.eventId);

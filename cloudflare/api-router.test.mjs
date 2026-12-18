@@ -4,12 +4,13 @@ import { routeApiRequest } from "./api-router.js";
 
 const token = "a2a_live_" + "A".repeat(43);
 const scopes = ["agents:read","agents:write","messages:send","messages:read","messages:cancel","tasks:write","tasks:read","tasks:cancel","usage:read","keys:read","keys:write","sessions:read","sessions:write","agents:read","usage:read"];
-function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
+function dbMock({ rateLimit = true, usageError = false, keyScopes = scopes, usageEvent = null, agent = { id:"agent-1", tenant_id:"tenant-1", external_id:"a1", display_name:"Agent One", protocol:"a2a", endpoint:null, status:"active", capabilities_json:"{}", created_at:1, updated_at:1 } } = {}) {
  const calls=[];
  return {calls,async batch(statements){calls.push({batch:true,statements:statements.map((statement)=>({sql:statement.sql,args:statement.args}))});return statements.map(()=>({meta:{changes:1}}));},prepare(sql){return {bind(...args){return {sql,args,
   async first(){
    calls.push({sql,args});
    if(usageError && sql.includes("SUM(u.units)")) throw new Error("simulated D1 read failure");
+   if(sql.includes("FROM usage_events WHERE tenant_id=? AND id=?")) return usageEvent;
    if(sql.includes("api_rate_limits")) return rateLimit ? {count:1} : null; if(sql.includes("FROM api_keys k JOIN tenants")) return {key_id:"key-1",tenant_id:"tenant-1",scopes_json:JSON.stringify(keyScopes),expires_at:null,tenant_status:"active"};
    if(sql.includes("FROM agents WHERE tenant_id=? AND id=?")) return agent;
    return null;
@@ -313,4 +314,24 @@ test("Remote MCP daily usage tools deny missing resource scope before queries", 
  const key=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1604,method:"tools/call",params:{name:"api_keys.usage.daily",arguments:{apiKeyId:"key-1"}}}}),{A2A_HUB_DB:keyDb});
  assert.equal((await key.json()).result.isError,true);
  assert.equal(keyDb.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u")&&x.sql?.includes("GROUP BY day")),false);
+});
+
+
+test("Remote MCP usage.events.get returns a safe tenant-bound event projection", async () => {
+ const event={id:"event-1",event_type:"task.submitted",units:2,agent_id:"agent-1",occurred_at:200};
+ const db=dbMock({keyScopes:["usage:read"],usageEvent:event});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1801,method:"tools/call",params:{name:"usage.events.get",arguments:{eventId:"event-1"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.deepEqual(body.result.structuredContent,{id:"event-1",eventType:"task.submitted",units:2,agentId:"agent-1",occurredAt:200});
+ const query=db.calls.find(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND id=?"));
+ assert.deepEqual(query.args,["tenant-1","event-1"]);
+ assert.doesNotMatch(query.sql,/api_key_id|request_id|payload|secret/i);
+});
+
+test("Remote MCP usage.events.get denies missing usage scope before event lookup", async () => {
+ const db=dbMock({keyScopes:["agents:read"],usageEvent:{id:"event-1"}});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1802,method:"tools/call",params:{name:"usage.events.get",arguments:{eventId:"event-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND id=?")),false);
 });
