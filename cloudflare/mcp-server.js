@@ -148,6 +148,44 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "sessions.create",
+    description: "Create a session for an active Agent in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      sessionId: { type: "string", minLength: 1, maxLength: 128 },
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["sessionId", "agentId"], additionalProperties: false },
+    scope: "sessions:write", service: "createSession",
+  },
+  {
+    name: "sessions.heartbeat",
+    description: "Refresh the lease of an online Agent session in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      sessionId: { type: "string", minLength: 1, maxLength: 128 },
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["sessionId", "agentId"], additionalProperties: false },
+    scope: "sessions:write", service: "heartbeatSession",
+  },
+  {
+    name: "sessions.events.list",
+    description: "List bounded, ordered events from an Agent session in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      sessionId: { type: "string", minLength: 1, maxLength: 128 },
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      after: { type: "integer", minimum: 0 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+    }, required: ["sessionId", "agentId"], additionalProperties: false },
+    scope: "sessions:read", service: "listSessionEvents",
+  },
+  {
+    name: "sessions.close",
+    description: "Close an online Agent session in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      sessionId: { type: "string", minLength: 1, maxLength: 128 },
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["sessionId", "agentId"], additionalProperties: false },
+    scope: "sessions:write", service: "closeSession",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

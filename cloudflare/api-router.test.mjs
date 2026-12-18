@@ -255,3 +255,70 @@ test("Remote MCP exposes api_keys.list as a tenant-scoped read tool",async()=>{c
 test("MCP api_keys.list applies filters and safe projection using authenticated tenant",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:941,method:"tools/call",params:{name:"api_keys.list",arguments:{status:"active",scope:"usage:read",limit:20,createdSince:100,createdUntil:200}}}}),{A2A_HUB_DB:db});const body=await r.json();assert.equal(body.result.isError,false);const q=db.calls.find(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")&&x.sql?.includes("json_each(api_keys.scopes_json)"));assert.ok(q);assert.deepEqual(q.args,["tenant-1","active","usage:read",100,200,21]);assert.doesNotMatch(q.sql,/key_hash|secret/i);});
 test("MCP api_keys.list checks keys:read before API-key inventory query",async()=>{const db=dbMock({keyScopes:["usage:read"]});const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:942,method:"tools/call",params:{name:"api_keys.list",arguments:{}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).result.isError,true);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
 test("MCP api_keys.list rejects caller-supplied tenant identifiers",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:943,method:"tools/call",params:{name:"api_keys.list",arguments:{tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).error.code,-32602);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
+
+
+test("Remote MCP sessions.create routes through the tenant and active Agent boundary", async () => {
+ const db=dbMock();
+ let captured, objectName;
+ const env={A2A_HUB_DB:db,AGENT_SESSIONS:{
+  idFromName(name){objectName=name;return "session-do";},
+  get(id){assert.equal(id,"session-do");return {async fetch(request){captured=request;return new Response(JSON.stringify({session:{sessionId:"sess-1",status:"online"}}),{status:201});}};}
+ }};
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1270,method:"tools/call",params:{name:"sessions.create",arguments:{sessionId:"sess-1",agentId:"agent-1"}}}}),env);
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ assert.equal(objectName,"session:tenant-1:sess-1");
+ assert.equal(new URL(captured.url).pathname,"/sessions/sess-1");
+ assert.equal(captured.method,"POST");
+ assert.equal(captured.headers.get("x-a2a-tenant-id"),"tenant-1");
+ assert.equal(captured.headers.get("x-a2a-agent-id"),"agent-1");
+ assert.deepEqual(await captured.json(),{agentId:"agent-1"});
+});
+
+test("Remote MCP sessions.events.list uses the session read scope and bounded cursor", async () => {
+ const db=dbMock({keyScopes:[...scopes,"sessions:read"]});
+ let captured;
+ const env={A2A_HUB_DB:db,AGENT_SESSIONS:{
+  idFromName(){return "session-do";},
+  get(){return {async fetch(request){captured=request;return new Response(JSON.stringify({events:[{sequence:5}],nextCursor:5,hasMore:false}));}};}
+ }};
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1271,method:"tools/call",params:{name:"sessions.events.list",arguments:{sessionId:"sess-1",agentId:"agent-1",after:4,limit:20}}}}),env);
+ assert.equal((await response.json()).result.isError,false);
+ assert.equal(captured.method,"GET");
+ assert.equal(new URL(captured.url).pathname,"/sessions/sess-1/events");
+ assert.equal(new URL(captured.url).searchParams.get("after"),"4");
+ assert.equal(new URL(captured.url).searchParams.get("limit"),"20");
+ assert.equal(captured.headers.get("x-a2a-tenant-id"),"tenant-1");
+});
+
+test("Remote MCP session heartbeat and close are routed as tenant-bound writes", async () => {
+ const db=dbMock();
+ const paths=[];
+ const env={A2A_HUB_DB:db,AGENT_SESSIONS:{
+  idFromName(){return "session-do";},
+  get(){return {async fetch(request){paths.push({path:new URL(request.url).pathname,method:request.method,tenant:request.headers.get("x-a2a-tenant-id")});return new Response(JSON.stringify({status:"ok"}));}};}
+ }};
+ for (const [id,name] of [[1272,"sessions.heartbeat"],[1273,"sessions.close"]]) {
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id,method:"tools/call",params:{name,arguments:{sessionId:"sess-1",agentId:"agent-1"}}}}),env);
+  assert.equal((await response.json()).result.isError,false);
+ }
+ assert.deepEqual(paths,[
+  {path:"/sessions/sess-1/heartbeat",method:"POST",tenant:"tenant-1"},
+  {path:"/sessions/sess-1/close",method:"POST",tenant:"tenant-1"},
+ ]);
+});
+
+test("Remote MCP session tools reject missing scopes and inactive Agents before Durable Object access", async () => {
+ const deniedDb=dbMock({keyScopes:["sessions:read"]});
+ let accessed=false;
+ const deniedEnv={A2A_HUB_DB:deniedDb,AGENT_SESSIONS:{idFromName(){accessed=true;return "do";},get(){accessed=true;return {fetch(){throw new Error("must not access");}};}}};
+ const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1274,method:"tools/call",params:{name:"sessions.create",arguments:{sessionId:"sess-1",agentId:"agent-1"}}}}),deniedEnv);
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(accessed,false);
+
+ const inactiveDb=dbMock({agent:null});
+ const inactiveEnv={A2A_HUB_DB:inactiveDb,AGENT_SESSIONS:{idFromName(){accessed=true;return "do";},get(){accessed=true;return {fetch(){throw new Error("must not access");}};}}};
+ const inactive=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1275,method:"tools/call",params:{name:"sessions.create",arguments:{sessionId:"sess-2",agentId:"agent-1"}}}}),inactiveEnv);
+ assert.equal((await inactive.json()).result.isError,true);
+ assert.equal(accessed,false);
+});
