@@ -2,9 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { rotateApiKey, handleApiKeyRotationRequest } from "./api-key-rotation.js";
 
-function dbMock(results = [{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]) {
+function dbMock(results = [{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}], targetScopes = ["tasks:read"]) {
  const calls=[];
- return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;}};},async batch(statements){calls.push(...statements.map(s=>({sql:s.sql,args:s.args})));return results;}};
+ return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){
+  calls.push({sql,args:this.args});
+  if(sql.includes("SELECT old.scopes_json FROM api_keys old")) {
+   if(targetScopes === null) return null;
+   return {scopes_json:typeof targetScopes === "string" ? targetScopes : JSON.stringify(targetScopes)};
+  }
+  return null;
+ }};},async batch(statements){calls.push(...statements.map(s=>({sql:s.sql,args:s.args})));return results;}};
 }
 
 test("rotation atomically inserts replacement, revokes prior key and audits without storing raw secret", async()=>{
@@ -110,4 +117,39 @@ test("rotation route restricts grace windows to keys:admin and accepts admin gra
  const allowed=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({gracePeriodSeconds:30})}),adminDb,{tenantId:"tenant-1",scopes:["keys:write","keys:admin"]},"key-1");
  assert.equal(allowed.status,201);
  assert.equal((await allowed.json()).key.previousKeyRevoked,false);
+});
+
+
+test("delegated REST rotation intersects omitted scopes with the active target key", async () => {
+ const db=dbMock(undefined,["keys:admin","tasks:read","usage:read"]);
+ const response=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-target/rotate",{method:"POST"}),db,
+  {tenantId:"tenant-1",keyId:"actor",scopes:["keys:write","usage:read"]},"key-target");
+ assert.equal(response.status,201);
+ const lookup=db.calls.find(x=>x.sql.includes("SELECT old.scopes_json FROM api_keys old"));
+ assert.deepEqual(lookup.args,["tenant-1","key-target",lookup.args[2]]);
+ const insert=db.calls.find(x=>x.sql.includes("INSERT INTO api_keys"));
+ assert.equal(insert.args[3],JSON.stringify(["usage:read"]));
+});
+
+test("delegated REST rotation expands a target wildcard only to caller scopes", async () => {
+ const db=dbMock(undefined,["*"]);
+ const response=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-target/rotate",{method:"POST"}),db,
+  {tenantId:"tenant-1",keyId:"actor",scopes:["keys:write","tasks:read"]},"key-target");
+ assert.equal(response.status,201);
+ const insert=db.calls.find(x=>x.sql.includes("INSERT INTO api_keys"));
+ assert.equal(insert.args[3],JSON.stringify(["keys:write","tasks:read"]));
+});
+
+test("delegated REST rotation fails closed for missing or malformed target scope state", async () => {
+ const missingDb=dbMock(undefined,null);
+ const missing=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/missing/rotate",{method:"POST"}),missingDb,
+  {tenantId:"tenant-1",scopes:["keys:write"]},"missing");
+ assert.equal(missing.status,404);
+ assert.equal(missingDb.calls.some(x=>x.sql.includes("INSERT INTO api_keys")),false);
+
+ const malformedDb=dbMock(undefined,"not-json");
+ const malformed=await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-target/rotate",{method:"POST"}),malformedDb,
+  {tenantId:"tenant-1",scopes:["keys:write"]},"key-target");
+ assert.equal(malformed.status,503);
+ assert.equal(malformedDb.calls.some(x=>x.sql.includes("INSERT INTO api_keys")),false);
 });
