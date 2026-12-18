@@ -130,6 +130,24 @@ export async function getUsageEvent(db, tenantId, eventId) {
   return { id: row.id, eventType: row.event_type, units: Number(row.units), agentId: row.agent_id ?? null, occurredAt: Number(row.occurred_at) };
 }
 
+export async function handleUsageEventDetailRequest(request, db, identity, eventId) {
+  if (!identity?.tenantId) return json({ error: "unauthorized" }, 401);
+  if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+  if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "usage:read")) return json({ error: "insufficient_scope" }, 403);
+  let id;
+  try { id = decodeURIComponent(eventId); validId(id, "eventId"); }
+  catch { return json({ error: "invalid_usage_event_id" }, 400); }
+  if (new URL(request.url).search) return json({ error: "invalid_usage_parameter" }, 400);
+  try {
+    const event = await getUsageEvent(db, identity.tenantId, id);
+    return event ? json({ event }) : json({ error: "usage_event_not_found" }, 404);
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+    return json({ error: "usage_unavailable" }, 503);
+  }
+}
+
+
 export async function getAgentUsageSummary(db,tenantId,agentId,{since,until,now=Math.floor(Date.now()/1000)}={}){
   validId(tenantId,"tenantId");
   validId(agentId,"agentId");
