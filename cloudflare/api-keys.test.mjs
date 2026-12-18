@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, getApiKey, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null, changes = 1) {
   const calls = [];
@@ -373,4 +373,18 @@ test("API key scope catalog is scope-first and only exposes assignable scopes", 
  const adminBody=await admin.json();
  assert.ok(adminBody.items.length>=15);
  assert.equal(adminBody.wildcardAssignable,true);
+});
+
+test("API-key detail is tenant-bound and returns only safe metadata", async () => {
+ const row={id:"key-1",label:"automation",key_prefix:"a2a_live_abc",scopes_json:'["usage:read"]',status:"active",created_at:10,expires_at:500,last_used_at:20};
+ const store=fakeDb(row);
+ const result=await getApiKey(store,"tenant-1","key-1");
+ assert.deepEqual(result,{id:"key-1",label:"automation",prefix:"a2a_live_abc",scopes:["usage:read"],status:"active",createdAt:10,expiresAt:500,lastUsedAt:20});
+ assert.match(store.calls[0].sql,/WHERE tenant_id=\? AND id=\?/);
+ assert.deepEqual(store.calls[0].args,["tenant-1","key-1"]);
+ assert.doesNotMatch(store.calls[0].sql,/key_hash|secret/i);
+ const missing=fakeDb(null);
+ assert.equal(await getApiKey(missing,"tenant-1","foreign-key"),null);
+ await assert.rejects(()=>getApiKey(missing,"tenant-1","bad id"),/keyId is invalid/);
+ assert.equal(missing.calls.length,0);
 });
