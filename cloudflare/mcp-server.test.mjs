@@ -188,3 +188,15 @@ test("agents.usage_events.get requires usage:read and rejects tenant overrides",
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+test("agents.heartbeat validates Agent ID and invokes the scoped service", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{heartbeatAgent:async(auth,args)=>{seen={auth,args};return {status:"active"};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:1249,method:"tools/call",params:{name:"agents.heartbeat",arguments:{agentId:"agent-1"}}}),{tenantId:"tenant-hb",scopes:["agents:write"]});
+ const body=await response.json();
+ assert.deepEqual(seen.args,{agentId:"agent-1"});
+ assert.equal(seen.auth.tenantId,"tenant-hb");
+ assert.deepEqual(body.result.structuredContent,{status:"active"});
+ const invalid=await handle(req({jsonrpc:"2.0",id:1250,method:"tools/call",params:{name:"agents.heartbeat",arguments:{agentId:"agent-1",tenantId:"tenant-x"}}}),{tenantId:"tenant-hb",scopes:["agents:write"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+});
