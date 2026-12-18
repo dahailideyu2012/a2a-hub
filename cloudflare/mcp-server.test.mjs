@@ -149,3 +149,27 @@ test("API-key rotation MCP requires keys:write and validates grace period and sc
  assert.equal((await extra.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+
+test("API-key detail MCP tool passes authenticated tenant and returns safe metadata", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{getApiKey:async(auth,args)=>{seen={auth,args};return {id:"key-1",label:"automation",prefix:"a2a_live_prefix",scopes:["usage:read"],status:"active"};}}});
+ const scoped={tenantId:"tenant-key",keyId:"actor-key",scopes:["keys:read"]};
+ const response=await handle(req({jsonrpc:"2.0",id:350,method:"tools/call",params:{name:"api_keys.get",arguments:{keyId:"key-1"}}}),scoped);
+ const result=(await response.json()).result.structuredContent;
+ assert.equal(seen.auth.tenantId,"tenant-key");
+ assert.deepEqual(seen.args,{keyId:"key-1"});
+ assert.equal(result.id,"key-1");
+ assert.equal(result.key_hash,undefined);
+});
+
+test("API-key detail MCP tool enforces keys:read before service invocation", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getApiKey:async()=>{called=true;return {};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:351,method:"tools/call",params:{name:"api_keys.get",arguments:{keyId:"key-1"}}}),{tenantId:"tenant-key",scopes:["keys:write"]});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(called,false);
+ const invalid=await handle(req({jsonrpc:"2.0",id:352,method:"tools/call",params:{name:"api_keys.get",arguments:{keyId:"key-1",tenantId:"tenant-other"}}}),{tenantId:"tenant-key",scopes:["keys:read"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
