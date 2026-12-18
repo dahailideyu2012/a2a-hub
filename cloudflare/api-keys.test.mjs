@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, getApiKey, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null, changes = 1) {
   const calls = [];
@@ -373,4 +373,21 @@ test("API key scope catalog is scope-first and only exposes assignable scopes", 
  const adminBody=await admin.json();
  assert.ok(adminBody.items.length>=15);
  assert.equal(adminBody.wildcardAssignable,true);
+});
+
+
+test("API-key detail is tenant-bound and returns only the safe inventory projection", async () => {
+ const row={id:"key-1",label:"automation",key_prefix:"a2a_live_prefix",scopes_json:'["tasks:read","usage:read"]',status:"active",created_at:100,expires_at:900,last_used_at:200,key_hash:"must-not-return"};
+ const db=fakeDb(row);
+ const key=await getApiKey(db,"tenant-1","key-1");
+ assert.deepEqual(key,{id:"key-1",label:"automation",prefix:"a2a_live_prefix",scopes:["tasks:read","usage:read"],status:"active",createdAt:100,expiresAt:900,lastUsedAt:200});
+ assert.equal(db.calls.length,1);
+ assert.deepEqual(db.calls[0].args,["tenant-1","key-1"]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND id=\? LIMIT 1/);
+ assert.doesNotMatch(db.calls[0].sql,/key_hash|secret|raw_key/);
+ assert.equal(JSON.stringify(key).includes("must-not-return"),false);
+ assert.equal(await getApiKey(fakeDb(null),"tenant-1","foreign-key"),null);
+ const invalidDb=fakeDb(row);
+ await assert.rejects(()=>getApiKey(invalidDb,"tenant-1","../foreign"),/keyId is invalid/);
+ assert.equal(invalidDb.calls.length,0);
 });
