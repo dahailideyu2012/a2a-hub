@@ -89,7 +89,7 @@ export class AgentSessionCoordinator {
       }
       const session = await this.state.storage.get(key);
       if (!session || session.agentId !== agentId) return json({ error: "session_not_found" }, 404);
-      if (session.expiresAt && session.expiresAt <= Math.floor(Date.now() / 1000)) return json({ error: "session_expired" }, 410);
+      if (session.expiresAt !== undefined && session.expiresAt !== null && session.expiresAt <= Math.floor(Date.now() / 1000)) return json({ error: "session_expired" }, 410);
       if (action === "session" && request.method === "GET") {
         return json({ session: {
           sessionId: session.sessionId, agentId: session.agentId, status: session.status,
