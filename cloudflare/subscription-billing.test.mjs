@@ -458,3 +458,29 @@ test("provider event detail validates identifiers before database access", async
  await assert.rejects(()=>getBillingProviderEvent(db,"tenant-1","bad id"),/eventId is invalid/);
  assert.equal(db.calls.length,0);
 });
+
+
+test("provider event history applies optional received-time bounds with tenant and cursor filters",async()=>{
+ const db=dbMock({allRows:[{id:"e-time",provider:"stripe",provider_event_id:"evt-time",event_type:"invoice.paid",status:"applied",received_at:150,processed_at:160,rejection_code:null}]});
+ const out=await listBillingProviderEvents(db,"tenant-1",{since:100,until:200,status:"applied",type:"invoice.paid",limit:5});
+ assert.equal(out.items[0].id,"e-time");
+ assert.match(db.calls[0].sql,/tenant_id=\? AND id>\? AND status=\? AND event_type=\? AND received_at>=\? AND received_at<\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1","","applied","invoice.paid",100,200,6]);
+ await assert.rejects(()=>listBillingProviderEvents(db,"tenant-1",{since:200,until:100}),/time range is invalid/);
+ await assert.rejects(()=>listBillingProviderEvents(db,"tenant-1",{since:0,until:367*86400}),/366 days/);
+});
+
+test("provider event REST history accepts bounded time filters and rejects malformed values before DB",async()=>{
+ const identity={tenantId:"tenant-1",scopes:["billing:read"]};
+ const db=dbMock({allRows:[{id:"e-time",provider:"stripe",provider_event_id:"evt-time",event_type:"invoice.paid",status:"applied",received_at:150,processed_at:160,rejection_code:null}]});
+ const response=await handleBillingReadRequest(new Request("https://hub/v1/billing/events?since=100&until=200"),db,identity);
+ assert.equal(response.status,200);
+ assert.ok(db.calls[0].sql.includes("received_at>=?"));
+ assert.ok(db.calls[0].sql.includes("received_at<?"));
+ for(const query of ["?since=", "?until=nope", "?since=200&until=100", "?since=1&since=2"]) {
+  const store=dbMock();
+  const invalid=await handleBillingReadRequest(new Request("https://hub/v1/billing/events"+query),store,identity);
+  assert.equal(invalid.status,400,query);
+  assert.equal(store.calls.length,0);
+ }
+});

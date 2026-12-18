@@ -181,16 +181,21 @@ export async function upsertInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()
   return {accepted:true,providerInvoiceId:prepared.providerInvoiceId};
 }
 
-export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",status="",type=""}={}) {
+export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",status="",type="",since,until}={}) {
   valid(tenantId,"tenantId");
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
   if(after&&!ID.test(after))throw new TypeError("cursor is invalid");
   if(status&&!["pending","applied","rejected"].includes(status))throw new TypeError("status is invalid");
   if(type&&!ID.test(type))throw new TypeError("type is invalid");
+  if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative safe integer");
+  if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative safe integer");
+  if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*86400))throw new RangeError("provider event time range is invalid or exceeds 366 days");
   const clauses=["tenant_id=?","id>?"];
   const args=[tenantId,after];
   if(status){clauses.push("status=?");args.push(status);}
   if(type){clauses.push("event_type=?");args.push(type);}
+  if(since!==undefined){clauses.push("received_at>=?");args.push(since);}
+  if(until!==undefined){clauses.push("received_at<?");args.push(until);}
   args.push(limit+1);
   const result=await db.prepare("SELECT id,provider,provider_event_id,event_type,status,received_at,processed_at,rejection_code FROM billing_provider_events WHERE "+clauses.join(" AND ")+" ORDER BY id ASC LIMIT ?").bind(...args).all();
   const rows=result.results||[];
@@ -254,13 +259,21 @@ export async function handleBillingReadRequest(request,db,identity){
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/subscription")return json({subscription:await getSubscription(db,identity.tenantId)});
     if(request.method==="GET"&&url.pathname==="/v1/billing/events"){
-      const allowed=new Set(["limit","after","status","type"]);
+      const allowed=new Set(["limit","after","status","type","since","until"]);
       const keys=[...url.searchParams.keys()];
       if(keys.some(k=>!allowed.has(k))||keys.some(k=>url.searchParams.getAll(k).length!==1))return json({error:"invalid_billing_parameter"},400);
       if(["status","type"].some(k=>url.searchParams.has(k)&&url.searchParams.get(k)===""))return json({error:"invalid_billing_parameter"},400);
-      const raw=url.searchParams.get("limit");
-      if(raw!==null&&!/^\d+$/.test(raw))return json({error:"invalid_limit"},400);
-      return json(await listBillingProviderEvents(db,identity.tenantId,{limit:raw===null?50:Number(raw),after:url.searchParams.get("after")||"",status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||""}));
+      const integer=(name)=>{
+        const raw=url.searchParams.get(name);
+        if(raw===null)return undefined;
+        if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw)))throw new TypeError(name+" must be a safe integer");
+        return Number(raw);
+      };
+      return json(await listBillingProviderEvents(db,identity.tenantId,{
+        limit:integer("limit")??50,after:url.searchParams.get("after")||"",
+        status:url.searchParams.get("status")||"",type:url.searchParams.get("type")||"",
+        since:integer("since"),until:integer("until"),
+      }));
     }
     if(request.method==="GET"&&url.pathname==="/v1/billing/invoices/summary"){
       if(url.search)return json({error:"invalid_billing_parameter"},400);

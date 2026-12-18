@@ -213,6 +213,7 @@ const TOOL_DEFINITIONS = [
       after: { type: "string", maxLength: 128 },
       status: { type: "string", maxLength: 32 },
       type: { type: "string", maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 0 },
     }, additionalProperties: false },
     scope: "billing:read", service: "listBillingProviderEvents",
   },
