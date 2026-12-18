@@ -239,6 +239,49 @@ export async function getBillingProviderEventDailySummary(db,tenantId,{since,unt
   }))};
 }
 
+
+export async function getBillingProviderEventLatencySummary(db,tenantId,{since,until}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isSafeInteger(since)||since<0)throw new TypeError("since must be a non-negative safe integer");
+  if(!Number.isSafeInteger(until)||until<0)throw new TypeError("until must be a non-negative safe integer");
+  if(until<=since||until-since>90*86400)throw new RangeError("provider event latency range is invalid or exceeds 90 days");
+  const result=await db.prepare(
+    "SELECT provider,status,COUNT(*) AS event_count,AVG(processed_at-received_at) AS average_seconds,MIN(processed_at-received_at) AS minimum_seconds,MAX(processed_at-received_at) AS maximum_seconds FROM billing_provider_events WHERE tenant_id=? AND received_at>=? AND received_at<? AND processed_at IS NOT NULL AND processed_at>=received_at GROUP BY provider,status ORDER BY provider ASC,status ASC"
+  ).bind(tenantId,since,until).all();
+  return {groups:(result.results||[]).map(row=>({
+    provider:row.provider,status:row.status,eventCount:Number(row.event_count||0),
+    averageProcessingSeconds:row.average_seconds===null?null:Number(Number(row.average_seconds).toFixed(2)),
+    minimumProcessingSeconds:row.minimum_seconds===null?null:Number(row.minimum_seconds),
+    maximumProcessingSeconds:row.maximum_seconds===null?null:Number(row.maximum_seconds),
+  }))};
+}
+
+export async function getBillingInvoiceOutstandingAgingSummary(db,tenantId,{asOf}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isSafeInteger(asOf)||asOf<0)throw new TypeError("asOf must be a non-negative safe integer");
+  const result=await db.prepare(
+    "SELECT currency,age_bucket,COUNT(*) AS invoice_count,COALESCE(SUM(outstanding_amount),0) AS outstanding_amount FROM (SELECT currency,amount_due-amount_paid AS outstanding_amount,CASE WHEN ?-COALESCE(issued_at,created_at)<31*86400 THEN '0-30' WHEN ?-COALESCE(issued_at,created_at)<61*86400 THEN '31-60' WHEN ?-COALESCE(issued_at,created_at)<91*86400 THEN '61-90' ELSE '91+' END AS age_bucket FROM billing_invoices WHERE tenant_id=? AND status='open' AND amount_due>amount_paid AND COALESCE(issued_at,created_at)<=?) GROUP BY currency,age_bucket ORDER BY currency ASC,CASE age_bucket WHEN '0-30' THEN 0 WHEN '31-60' THEN 1 WHEN '61-90' THEN 2 ELSE 3 END ASC"
+  ).bind(asOf,asOf,asOf,tenantId,asOf).all();
+  return {groups:(result.results||[]).map(row=>({
+    currency:row.currency,agingBucket:row.age_bucket,
+    invoiceCount:Number(row.invoice_count||0),outstandingAmount:Number(row.outstanding_amount||0),
+  }))};
+}
+
+export async function getBillingSubscriptionRenewalSummary(db,tenantId,{since,until}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isSafeInteger(since)||since<0)throw new TypeError("since must be a non-negative safe integer");
+  if(!Number.isSafeInteger(until)||until<0)throw new TypeError("until must be a non-negative safe integer");
+  if(until<=since||until-since>366*86400)throw new RangeError("subscription renewal range is invalid or exceeds 366 days");
+  const result=await db.prepare(
+    "SELECT status,plan_code,cancel_at_period_end,COUNT(*) AS subscription_count,MIN(current_period_end) AS first_period_end,MAX(current_period_end) AS last_period_end FROM subscriptions WHERE tenant_id=? AND status IN ('active','trialing','past_due') AND current_period_end>=? AND current_period_end<? GROUP BY status,plan_code,cancel_at_period_end ORDER BY status ASC,plan_code ASC,cancel_at_period_end ASC"
+  ).bind(tenantId,since,until).all();
+  return {groups:(result.results||[]).map(row=>({
+    status:row.status,plan:row.plan_code,cancelAtPeriodEnd:Boolean(row.cancel_at_period_end),
+    subscriptionCount:Number(row.subscription_count||0),firstPeriodEnd:row.first_period_end,lastPeriodEnd:row.last_period_end,
+  }))};
+}
+
 export async function getBillingProviderEvent(db,tenantId,eventId) {
   valid(tenantId,"tenantId");
   valid(eventId,"eventId");

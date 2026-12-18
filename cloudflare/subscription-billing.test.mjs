@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,getBillingProviderEvent,getBillingProviderEventSummary,getBillingProviderEventDailySummary,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,getBillingProviderEvent,getBillingProviderEventSummary,getBillingProviderEventDailySummary,getBillingProviderEventLatencySummary,getBillingInvoiceOutstandingAgingSummary,getBillingSubscriptionRenewalSummary,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -531,5 +531,46 @@ test("provider event daily summary requires a valid range of at most 90 days bef
  await assert.rejects(()=>getBillingProviderEventDailySummary(db,"tenant-1",{since:100}),/until must be/);
  await assert.rejects(()=>getBillingProviderEventDailySummary(db,"tenant-1",{since:200,until:100}),/range is invalid/);
  await assert.rejects(()=>getBillingProviderEventDailySummary(db,"tenant-1",{since:0,until:91*86400}),/90 days/);
+ assert.equal(db.calls.length,0);
+});
+
+test("provider event latency summary is tenant scoped, bounded and excludes invalid processing durations",async()=>{
+ const db=dbMock({allRows:[{provider:"stripe",status:"applied",event_count:3,average_seconds:2.345,minimum_seconds:1,maximum_seconds:5}]});
+ const result=await getBillingProviderEventLatencySummary(db,"tenant-1",{since:100,until:200});
+ assert.deepEqual(result,{groups:[{provider:"stripe",status:"applied",eventCount:3,averageProcessingSeconds:2.35,minimumProcessingSeconds:1,maximumProcessingSeconds:5}]});
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND received_at>=\? AND received_at<\?/);
+ assert.match(db.calls[0].sql,/processed_at>=received_at/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
+});
+test("provider event latency summary rejects invalid windows before database access",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>getBillingProviderEventLatencySummary(db,"tenant-1",{since:200,until:100}),/range is invalid/);
+ await assert.rejects(()=>getBillingProviderEventLatencySummary(db,"tenant-1",{since:0,until:91*86400}),/90 days/);
+ assert.equal(db.calls.length,0);
+});
+test("outstanding invoice aging summary groups open unpaid minor-unit balances by age",async()=>{
+ const db=dbMock({allRows:[{currency:"USD",age_bucket:"31-60",invoice_count:2,outstanding_amount:12500}]});
+ const result=await getBillingInvoiceOutstandingAgingSummary(db,"tenant-1",{asOf:2000000000});
+ assert.deepEqual(result,{groups:[{currency:"USD",agingBucket:"31-60",invoiceCount:2,outstandingAmount:12500}]});
+ assert.match(db.calls[0].sql,/tenant_id=\? AND status='open' AND amount_due>amount_paid/);
+ assert.match(db.calls[0].sql,/COALESCE\(issued_at,created_at\)/);
+ assert.deepEqual(db.calls[0].args,[2000000000,2000000000,2000000000,"tenant-1",2000000000]);
+});
+test("outstanding invoice aging summary rejects unsafe asOf before database access",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>getBillingInvoiceOutstandingAgingSummary(db,"tenant-1",{asOf:Number.MAX_SAFE_INTEGER+1}),/safe integer/);
+ assert.equal(db.calls.length,0);
+});
+test("subscription renewal summary groups only tenant subscriptions ending in the bounded window",async()=>{
+ const db=dbMock({allRows:[{status:"active",plan_code:"pro",cancel_at_period_end:0,subscription_count:4,first_period_end:300,last_period_end:500}]});
+ const result=await getBillingSubscriptionRenewalSummary(db,"tenant-1",{since:100,until:600});
+ assert.deepEqual(result,{groups:[{status:"active",plan:"pro",cancelAtPeriodEnd:false,subscriptionCount:4,firstPeriodEnd:300,lastPeriodEnd:500}]});
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND status IN/);
+ assert.match(db.calls[0].sql,/current_period_end>=\? AND current_period_end<\?/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,600]);
+});
+test("subscription renewal summary rejects invalid windows before database access",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>getBillingSubscriptionRenewalSummary(db,"tenant-1",{since:0,until:367*86400}),/366 days/);
  assert.equal(db.calls.length,0);
 });
