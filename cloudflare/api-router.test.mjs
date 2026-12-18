@@ -288,3 +288,34 @@ test("Remote MCP billing read tools reject missing billing:read before tenant qu
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?")),false);
 });
+
+ 
+test("Remote MCP agents.list is tenant-bound with bounded pagination and filters", async () => {
+ const db=dbMock({keyScopes:["agents:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1501,method:"tools/call",params:{name:"agents.list",arguments:{limit:5,status:"active",protocol:"a2a"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM agents WHERE tenant_id=? AND (?='' OR status=?)"));
+ assert.ok(query); assert.deepEqual(query.args,["tenant-1","active","active","a2a","a2a","",6]);
+});
+test("Remote MCP agents.get returns only the authenticated tenant's Agent", async () => {
+ const db=dbMock({keyScopes:["agents:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1502,method:"tools/call",params:{name:"agents.get",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM agents WHERE tenant_id=? AND id=? LIMIT 1"));
+ assert.ok(query); assert.deepEqual(query.args,["tenant-1","agent-1"]);
+});
+test("Remote MCP agents.heartbeat and agents.disable use tenant-bound writes", async () => {
+ const db=dbMock({keyScopes:["agents:write"]});
+ const heartbeat=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1503,method:"tools/call",params:{name:"agents.heartbeat",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await heartbeat.json()).result.structuredContent,true);
+ const disabled=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1504,method:"tools/call",params:{name:"agents.disable",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await disabled.json()).result.structuredContent,true);
+ assert.ok(db.calls.some(x=>x.sql?.includes("UPDATE agents SET status='active'")&&x.args[1]==="tenant-1"&&x.args[2]==="agent-1"));
+ assert.ok(db.calls.some(x=>x.sql?.includes("UPDATE agents SET status='disabled'")&&x.args[1]==="tenant-1"&&x.args[2]==="agent-1"));
+});
+test("Remote MCP agents.disable denies missing agents:write before any update", async () => {
+ const db=dbMock({keyScopes:["agents:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1505,method:"tools/call",params:{name:"agents.disable",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("UPDATE agents SET status='disabled'")),false);
+});
