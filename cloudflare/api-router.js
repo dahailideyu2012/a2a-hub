@@ -9,6 +9,7 @@ import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
+import { handleUsageEventsCsvExport } from "./usage-events-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { createMcpHandler } from "./mcp-server.js";
 
@@ -105,6 +106,8 @@ export async function routeApiRequest(request, env) {
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
+    const apiKeyUsageEventsCsvMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/events\/export\.csv$/.exec(path);
+    if (apiKeyUsageEventsCsvMatch) return handleUsageEventsCsvExport(request, env.A2A_HUB_DB, identity, "api_key", apiKeyUsageEventsCsvMatch[1]);
     const apiKeyUsageEventDetailMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/events\/([^/]+)$/.exec(path);
     if (apiKeyUsageEventDetailMatch) return handleApiKeyUsageEventDetailRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageEventDetailMatch[1], apiKeyUsageEventDetailMatch[2]);
     const apiKeyUsageEventsMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/events$/.exec(path);
@@ -120,6 +123,8 @@ export async function routeApiRequest(request, env) {
     if (agentDailyCsvMatch) return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "agent", agentDailyCsvMatch[1]);
     const agentUsageDailyMatch = /^\/v1\/agents\/([^/]+)\/usage\/daily$/.exec(path);
     if (agentUsageDailyMatch) return handleAgentUsageDailyRequest(request, env.A2A_HUB_DB, identity, agentUsageDailyMatch[1]);
+    const agentUsageEventsCsvMatch = /^\/v1\/agents\/([^/]+)\/usage\/events\/export\.csv$/.exec(path);
+    if (agentUsageEventsCsvMatch) return handleUsageEventsCsvExport(request, env.A2A_HUB_DB, identity, "agent", agentUsageEventsCsvMatch[1]);
     const agentUsageEventDetailMatch = /^\/v1\/agents\/([^/]+)\/usage\/events\/([^/]+)$/.exec(path);
     if (agentUsageEventDetailMatch) return handleAgentUsageEventDetailRequest(request, env.A2A_HUB_DB, identity, agentUsageEventDetailMatch[1], agentUsageEventDetailMatch[2]);
     const agentUsageEventsMatch = /^\/v1\/agents\/([^/]+)\/usage\/events$/.exec(path);
@@ -130,6 +135,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/usage/daily/export.csv") return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "tenant");
+    if (path === "/v1/usage/events/export.csv") return handleUsageEventsCsvExport(request, env.A2A_HUB_DB, identity, "tenant");
     if (path === "/v1/usage" || path === "/v1/usage/events" || path === "/v1/usage/daily") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/audit/events" || path === "/v1/audit/events/export.csv") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription-events") return handleSubscriptionEventHistoryRequest(request, env.A2A_HUB_DB, identity);
