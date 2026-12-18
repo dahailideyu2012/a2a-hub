@@ -74,6 +74,29 @@ const TOOL_DEFINITIONS = [
     scope: "messages:send", service: "sendMessage",
   },
   {
+    name: "tasks.get",
+    description: "Get one A2A task in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:read", service: "getTask",
+  },
+  {
+    name: "tasks.list",
+    description: "List tenant A2A tasks with bounded pagination and optional context/status filters.",
+    inputSchema: { type: "object", properties: {
+      contextId: { type: "string", minLength: 1, maxLength: 128 },
+      status: { type: "string", minLength: 1, maxLength: 32 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "tasks:read", service: "listTasks",
+  },
+  {
+    name: "tasks.cancel",
+    description: "Cancel an eligible pending A2A task in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:cancel", service: "cancelTask",
+  },
+  {
     name: "tasks.submit",
     description: "Submit a tenant-scoped A2A task.",
     inputSchema: { type: "object", properties: {
