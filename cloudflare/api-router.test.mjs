@@ -288,3 +288,38 @@ test("Remote MCP billing read tools reject missing billing:read before tenant qu
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?")),false);
 });
+
+ 
+test("Remote MCP audit.events.list uses tenant-bound audit service and bounded filters", async () => {
+ const db=dbMock({keyScopes:["audit:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1401,method:"tools/call",params:{name:"audit.events.list",arguments:{since:100,until:200,limit:10,action:"api_key.rotate",resourceType:"api_key",outcome:"success"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?"));
+ assert.ok(query);
+ assert.deepEqual(query.args.slice(0,3),["tenant-1",100,200]);
+ assert.match(query.sql,/ORDER BY id ASC LIMIT/);
+});
+ 
+test("Remote MCP audit.events.list requires audit:read before database access", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1402,method:"tools/call",params:{name:"audit.events.list",arguments:{}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?")),false);
+});
+ 
+test("Remote MCP billing.subscription_events.list is tenant-bound and cursor-limited", async () => {
+ const db=dbMock({keyScopes:["billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1403,method:"tools/call",params:{name:"billing.subscription_events.list",arguments:{since:100,until:200,limit:5,subscriptionId:"sub-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM subscription_events WHERE tenant_id=?"));
+ assert.ok(query);
+ assert.deepEqual(query.args,["tenant-1",100,200,"sub-1","sub-1",6]);
+});
+ 
+test("Remote MCP subscription event listing rejects tenant override through strict schema", async () => {
+ const db=dbMock({keyScopes:["billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1404,method:"tools/call",params:{name:"billing.subscription_events.list",arguments:{tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).error.code,-32602);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM subscription_events WHERE tenant_id=?")),false);
+});
