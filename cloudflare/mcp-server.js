@@ -211,6 +211,25 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "agents.usage.summary",
+    description: "Summarize usage for one Agent in the authenticated tenant over a bounded time range.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["agentId"], additionalProperties: false },
+    scope: "usage:read", service: "getAgentUsageSummary",
+  },
+  {
+    name: "agents.usage_events.list",
+    description: "List safe usage events for one Agent in the authenticated tenant with bounded cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 }, after: { type: "string", maxLength: 128 },
+    }, required: ["agentId"], additionalProperties: false },
+    scope: "usage:read", service: "listAgentUsageEvents",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

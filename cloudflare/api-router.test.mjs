@@ -288,3 +288,25 @@ test("Remote MCP billing read tools reject missing billing:read before tenant qu
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?")),false);
 });
+
+ 
+test("Remote MCP agents.usage.summary requires both Agent and usage scopes and binds tenant", async () => {
+ const db=dbMock({keyScopes:["agents:read","usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1411,method:"tools/call",params:{name:"agents.usage.summary",arguments:{agentId:"agent-1",since:100,until:200}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM agents a LEFT JOIN usage_events"));
+ assert.ok(query); assert.deepEqual(query.args,[100,200,"tenant-1","agent-1"]);
+});
+test("Remote MCP agents.usage_events.list is tenant/Agent-bound with bounded pagination", async () => {
+ const db=dbMock({keyScopes:["agents:read","usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1412,method:"tools/call",params:{name:"agents.usage_events.list",arguments:{agentId:"agent-1",since:100,until:200,limit:7}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND agent_id=?"));
+ assert.ok(query); assert.deepEqual(query.args,["tenant-1","agent-1",100,200,8]);
+});
+test("Remote MCP Agent usage tools deny missing agents:read before usage queries", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1413,method:"tools/call",params:{name:"agents.usage_events.list",arguments:{agentId:"agent-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM usage_events WHERE tenant_id=? AND agent_id=?")),false);
+});
