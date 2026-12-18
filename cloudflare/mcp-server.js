@@ -283,6 +283,47 @@ const TOOL_DEFINITIONS = [
     scope: "audit:read", service: "getAuditEvent",
   },
   {
+    name: "audit.events.daily_summary",
+    description: "Read tenant-scoped daily audit event counts grouped by UTC day, action and outcome over a bounded period.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditDailySummary",
+  },
+  {
+    name: "audit.events.actor_summary",
+    description: "Summarize audit event counts by actor key, action and outcome without exposing event metadata.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditActorSummary",
+  },
+  {
+    name: "audit.events.resource_summary",
+    description: "Summarize audit event counts by resource type, action and outcome without exposing resource IDs or metadata.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditResourceSummary",
+  },
+  {
+    name: "audit.events.outcome_summary",
+    description: "Summarize tenant audit event counts and time bounds by outcome over a bounded period.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditOutcomeSummary",
+  },
+  {
+    name: "audit.events.top_actions",
+    description: "Rank tenant audit actions by event count over a bounded period with a maximum 50-row result.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 50 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditTopActions",
+  },
+  {
     name: "usage.events.get",
     description: "Get one safe usage event in the authenticated tenant.",
     inputSchema: { type: "object", properties: {

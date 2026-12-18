@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendAuditEvent, listAuditEvents, handleAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
+import { appendAuditEvent, listAuditEvents, getAuditDailySummary, getAuditActorSummary, getAuditResourceSummary, getAuditOutcomeSummary, getAuditTopActions, handleAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
 
 function db(rows = []) {
   const calls = [];
@@ -175,4 +175,50 @@ test("audit resourceId filter validates list and CSV HTTP requests before DB", a
   const exported = await handleAuditRequest(new Request("https://hub/v1/audit/events/export.csv?since=1&until=200&resourceId=key-2"), exportDb, identity);
   assert.equal(exported.status, 200);
   assert.ok(exportDb.calls[0].sql.includes("resource_id=?"));
+});
+
+test("audit daily summary is tenant scoped and groups by UTC day, action and outcome",async()=>{
+ const store=db([{day:"2026-12-18",action:"api_key.revoked",outcome:"success",event_count:2}]);
+ const result=await getAuditDailySummary(store,"tenant-1",{since:100,until:200});
+ assert.deepEqual(result.days,[{day:"2026-12-18",action:"api_key.revoked",outcome:"success",eventCount:2}]);
+ assert.match(store.calls[0].sql,/WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+ assert.deepEqual(store.calls[0].args,["tenant-1",100,200]);
+});
+test("audit actor summary exposes only actor identifiers and aggregate metadata",async()=>{
+ const store=db([{actor_key_id:"key-1",action:"api_key.rotated",outcome:"success",event_count:3,first_occurred_at:110,last_occurred_at:190}]);
+ const result=await getAuditActorSummary(store,"tenant-1",{since:100,until:200});
+ assert.deepEqual(result.groups,[{actorKeyId:"key-1",action:"api_key.rotated",outcome:"success",eventCount:3,firstOccurredAt:110,lastOccurredAt:190}]);
+ assert.match(store.calls[0].sql,/GROUP BY actor_key_id,action,outcome/);
+ assert.deepEqual(store.calls[0].args,["tenant-1",100,200]);
+ assert.doesNotMatch(store.calls[0].sql,/metadata_json|secret|token/i);
+});
+test("audit resource summary groups by safe resource type without resource IDs",async()=>{
+ const store=db([{resource_type:"api_key",action:"api_key.revoked",outcome:"denied",event_count:1,first_occurred_at:120,last_occurred_at:120}]);
+ const result=await getAuditResourceSummary(store,"tenant-1",{since:100,until:200});
+ assert.equal(result.groups[0].resourceType,"api_key");
+ assert.match(store.calls[0].sql,/GROUP BY resource_type,action,outcome/);
+ assert.doesNotMatch(store.calls[0].sql,/resource_id|metadata_json/i);
+});
+test("audit summaries reject invalid and overlong ranges before database access",async()=>{
+ const store=db();
+ await assert.rejects(()=>getAuditDailySummary(store,"tenant-1",{since:200,until:100}),/range is invalid/);
+ await assert.rejects(()=>getAuditActorSummary(store,"tenant-1",{since:0,until:367*86400}),/366 days/);
+ assert.equal(store.calls.length,0);
+});
+
+test("audit outcome summary aggregates only outcome counts within the tenant",async()=>{
+ const store=db([{outcome:"denied",event_count:4,first_occurred_at:110,last_occurred_at:190}]);
+ const result=await getAuditOutcomeSummary(store,"tenant-1",{since:100,until:200});
+ assert.deepEqual(result.groups,[{outcome:"denied",eventCount:4,firstOccurredAt:110,lastOccurredAt:190}]);
+ assert.match(store.calls[0].sql,/WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+ assert.doesNotMatch(store.calls[0].sql,/metadata_json|resource_id/i);
+});
+test("audit top actions applies bounded limit and deterministic ordering",async()=>{
+ const store=db([{action:"api_key.rotated",outcome:"success",event_count:7,last_occurred_at:190}]);
+ const result=await getAuditTopActions(store,"tenant-1",{since:100,until:200,limit:10});
+ assert.equal(result.items[0].eventCount,7);
+ assert.match(store.calls[0].sql,/ORDER BY event_count DESC,action ASC,outcome ASC LIMIT \?/);
+ assert.deepEqual(store.calls[0].args,["tenant-1",100,200,10]);
+ await assert.rejects(()=>getAuditTopActions(store,"tenant-1",{since:100,until:200,limit:51}),/limit must be 1-50/);
+ assert.equal(store.calls.length,1);
 });
