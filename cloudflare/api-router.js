@@ -4,7 +4,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
@@ -120,6 +120,8 @@ export async function routeApiRequest(request, env) {
     if (agentDailyCsvMatch) return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "agent", agentDailyCsvMatch[1]);
     const agentUsageDailyMatch = /^\/v1\/agents\/([^/]+)\/usage\/daily$/.exec(path);
     if (agentUsageDailyMatch) return handleAgentUsageDailyRequest(request, env.A2A_HUB_DB, identity, agentUsageDailyMatch[1]);
+    const agentUsageEventDetailMatch = /^\/v1\/agents\/([^/]+)\/usage\/events\/([^/]+)$/.exec(path);
+    if (agentUsageEventDetailMatch) return handleAgentUsageEventDetailRequest(request, env.A2A_HUB_DB, identity, agentUsageEventDetailMatch[1], agentUsageEventDetailMatch[2]);
     const agentUsageEventsMatch = /^\/v1\/agents\/([^/]+)\/usage\/events$/.exec(path);
     if (agentUsageEventsMatch) return handleAgentUsageEventsRequest(request, env.A2A_HUB_DB, identity, agentUsageEventsMatch[1]);
     const agentUsageMatch = /^\/v1\/agents\/([^/]+)\/usage$/.exec(path);
