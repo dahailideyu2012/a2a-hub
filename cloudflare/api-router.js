@@ -4,7 +4,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getUsageEvent, getAgentUsageDailySeries, getApiKeyUsageDailySeries, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getUsageEvent, getTenantUsageConcentration, getApiKeyUsageConcentration, getUsageDailyByEventType, listPlanEntitlements, getAgentUsageDailySeries, getApiKeyUsageDailySeries, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest, getAuditEvent } from "./api-key-audit.js";
 import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
@@ -236,6 +236,22 @@ export async function routeApiRequest(request, env) {
           getAuditEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
             return getAuditEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId);
+          },
+          getTenantUsageConcentration: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read") || !hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getTenantUsageConcentration(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getApiKeyUsageConcentration: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read") || !hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getApiKeyUsageConcentration(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getUsageDailyByEventType: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getUsageDailyByEventType(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          listPlanEntitlements: (authIdentity) => {
+            if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return listPlanEntitlements(env.A2A_HUB_DB);
           },
           getUsageSummary: (authIdentity) => getUsageSummary(env.A2A_HUB_DB, authIdentity.tenantId),
           getUsageEvent: (authIdentity, args) => {

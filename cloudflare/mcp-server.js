@@ -291,6 +291,38 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "getUsageEvent",
   },
   {
+    name: "usage.agents.top_consumers",
+    description: "Rank tenant Agents by usage units and event count over a required bounded period.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "usage:read", service: "getTenantUsageConcentration",
+  },
+  {
+    name: "usage.api_keys.top_consumers",
+    description: "Rank tenant API keys by usage units and event count over a required bounded period without exposing credentials.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "usage:read", service: "getApiKeyUsageConcentration",
+  },
+  {
+    name: "usage.daily_by_type",
+    description: "Read daily tenant usage counts and units grouped by event type over a bounded period.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "usage:read", service: "getUsageDailyByEventType",
+  },
+  {
+    name: "usage.plans.list",
+    description: "List active plan entitlement allowances in units; no prices or payment data are exposed.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "usage:read", service: "listPlanEntitlements",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

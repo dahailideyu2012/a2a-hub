@@ -22,6 +22,53 @@ function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
 
+
+export async function getTenantUsageConcentration(db,tenantId,{since,until,limit=20}={}) {
+  validId(tenantId,"tenantId");
+  if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
+  if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since||until-since>366*86400)throw new RangeError("usage time range is invalid or exceeds 366 days");
+  const result=await db.prepare(
+    "SELECT u.agent_id,a.display_name,a.protocol,a.status,COUNT(*) AS event_count,COALESCE(SUM(u.units),0) AS units,MAX(u.occurred_at) AS last_event_at FROM usage_events u LEFT JOIN agents a ON a.tenant_id=u.tenant_id AND a.id=u.agent_id WHERE u.tenant_id=? AND u.occurred_at>=? AND u.occurred_at<? GROUP BY u.agent_id,a.display_name,a.protocol,a.status ORDER BY units DESC,event_count DESC,u.agent_id ASC LIMIT ?"
+  ).bind(tenantId,since,until,limit).all();
+  return {period:{since,until},items:(result.results||[]).map(row=>({
+    agentId:row.agent_id??null,agentName:row.display_name??null,protocol:row.protocol??null,status:row.status??null,
+    eventCount:Number(row.event_count||0),units:Number(row.units||0),lastEventAt:row.last_event_at??null,
+  }))};
+}
+
+export async function getApiKeyUsageConcentration(db,tenantId,{since,until,limit=20}={}) {
+  validId(tenantId,"tenantId");
+  if(!Number.isInteger(limit)||limit<1||limit>100)throw new RangeError("limit must be 1-100");
+  if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since||until-since>366*86400)throw new RangeError("usage time range is invalid or exceeds 366 days");
+  const result=await db.prepare(
+    "SELECT u.api_key_id,k.label,k.status,COUNT(*) AS event_count,COALESCE(SUM(u.units),0) AS units,MAX(u.occurred_at) AS last_event_at FROM usage_events u LEFT JOIN api_keys k ON k.tenant_id=u.tenant_id AND k.id=u.api_key_id WHERE u.tenant_id=? AND u.api_key_id IS NOT NULL AND u.occurred_at>=? AND u.occurred_at<? GROUP BY u.api_key_id,k.label,k.status ORDER BY units DESC,event_count DESC,u.api_key_id ASC LIMIT ?"
+  ).bind(tenantId,since,until,limit).all();
+  return {period:{since,until},items:(result.results||[]).map(row=>({
+    apiKeyId:row.api_key_id,label:row.label??null,status:row.status??null,
+    eventCount:Number(row.event_count||0),units:Number(row.units||0),lastEventAt:row.last_event_at??null,
+  }))};
+}
+
+export async function getUsageDailyByEventType(db,tenantId,{since,until}={}) {
+  validId(tenantId,"tenantId");
+  if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since||until-since>366*86400)throw new RangeError("usage daily range is invalid or exceeds 366 days");
+  const result=await db.prepare(
+    "SELECT strftime('%Y-%m-%d',occurred_at,'unixepoch') AS day,event_type,COUNT(*) AS event_count,COALESCE(SUM(units),0) AS units FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? GROUP BY day,event_type ORDER BY day ASC,event_type ASC"
+  ).bind(tenantId,since,until).all();
+  return {period:{since,until},days:(result.results||[]).map(row=>({
+    day:row.day,eventType:row.event_type,eventCount:Number(row.event_count||0),units:Number(row.units||0),
+  }))};
+}
+
+export async function listPlanEntitlements(db) {
+  const result=await db.prepare(
+    "SELECT plan_code,included_units FROM plan_catalog WHERE active=1 ORDER BY included_units ASC,plan_code ASC"
+  ).bind().all();
+  return {plans:(result.results||[]).map(row=>({
+    plan:row.plan_code,includedUnits:Number(row.included_units||0),
+  }))};
+}
+
 export async function getUsageSummary(db, tenantId, now = Math.floor(Date.now() / 1000)) {
   validId(tenantId, "tenantId");
   const start = monthStart(now);
