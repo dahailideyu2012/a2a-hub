@@ -2,7 +2,7 @@ import { authenticateRequest, handleApiKeyRequest, issueApiKey, revokeApiKey, re
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
-import { handleMessageRequest, createMessage } from "./message-api.js";
+import { handleMessageRequest, createMessage, getMessage, listMessages, cancelMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
@@ -141,6 +141,22 @@ export async function routeApiRequest(request, env) {
         services: {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
+          getMessage: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessage(env.A2A_HUB_DB, authIdentity.tenantId, args.messageId);
+          },
+          listMessages: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return listMessages(env.A2A_HUB_DB, authIdentity.tenantId, {
+              conversationId: args.conversationId, limit: args.limit ?? 50, cursor: args.cursor ?? null,
+            });
+          },
+          cancelMessage: async (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:cancel")) throw new Error("insufficient_scope");
+            if (typeof args.messageId !== "string" || !args.messageId.trim() || args.messageId.length > 128) throw new TypeError("messageId is invalid");
+            const canceled = await cancelMessage(env.A2A_HUB_DB, authIdentity.tenantId, args.messageId);
+            return canceled ? { status: "cancelled" } : { notCancellable: true };
+          },
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
           createApiKey: async (authIdentity, args) => {
             const requestedScopes = args.scopes ?? [];
