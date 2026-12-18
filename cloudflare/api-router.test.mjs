@@ -416,3 +416,22 @@ test("Remote MCP billing.provider_events.get denies missing billing scope before
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=? AND id=?")),false);
 });
+
+
+test("Remote MCP billing.provider_events.list forwards bounded received-time filters", async () => {
+ const db=dbMock({keyScopes:["billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2301,method:"tools/call",params:{name:"billing.provider_events.list",arguments:{since:100,until:200,limit:10,status:"applied",type:"invoice.paid"}}}}),{A2A_HUB_DB:db});
+ const body=await response.json();
+ assert.equal(body.result.isError,false);
+ const query=db.calls.find(x=>x.sql?.includes("FROM billing_provider_events WHERE"));
+ assert.deepEqual(query.args,["tenant-1","","applied","invoice.paid",100,200,11]);
+ assert.ok(query.sql.includes("received_at>=?"));
+ assert.ok(query.sql.includes("received_at<?"));
+});
+
+test("Remote MCP billing.provider_events.list denies missing billing scope before provider-event query", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2302,method:"tools/call",params:{name:"billing.provider_events.list",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE")),false);
+});
