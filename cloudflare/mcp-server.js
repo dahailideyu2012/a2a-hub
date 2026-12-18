@@ -86,6 +86,17 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:write", service: "submitTask",
   },
   {
+    name: "billing.subscriptions.list",
+    description: "List subscriptions in the authenticated tenant with bounded filters and stable cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 }, status: { type: "string", maxLength: 16 },
+      planCode: { type: "string", maxLength: 128 }, provider: { type: "string", maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 0 },
+    }, additionalProperties: false },
+    scope: "billing:read", service: "listBillingSubscriptions",
+  },
+  {
     name: "api_keys.list",
     description: "List API keys in the authenticated tenant using safe metadata only.",
     inputSchema: { type: "object", properties: {
