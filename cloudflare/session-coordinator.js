@@ -147,9 +147,10 @@ export class AgentSessionCoordinator {
         const after = Number(url.searchParams.get("after") || 0);
         const limit = Number(url.searchParams.get("limit") || 50);
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EVENTS) return json({ error: "invalid_cursor" }, 400);
-        const stored = await this.state.storage.list({ prefix: eventPrefix(tenantId, sessionId), startAfter: eventKey(tenantId, sessionId, after), limit });
-        const events = [...stored.values()];
-        return json({ events, nextCursor: events.length ? events[events.length - 1].sequence : after, hasMore: events.length === limit });
+        const stored = await this.state.storage.list({ prefix: eventPrefix(tenantId, sessionId), startAfter: eventKey(tenantId, sessionId, after), limit: limit + 1 });
+        const found = [...stored.values()];
+        const events = found.slice(0, limit);
+        return json({ events, nextCursor: events.length ? events[events.length - 1].sequence : after, hasMore: found.length > limit });
       }
       if (action === "close" && request.method === "POST") {
         const closedAt = Math.floor(Date.now() / 1000);
