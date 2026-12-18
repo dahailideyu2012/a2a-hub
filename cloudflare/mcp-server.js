@@ -53,6 +53,14 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "discoverAgents",
   },
   {
+    name: "billing.subscriptions.get",
+    description: "Get one subscription and its safe entitlement metadata in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      subscriptionId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["subscriptionId"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingSubscription",
+  },
+  {
     name: "messages.send",
     description: "Submit a tenant-scoped message using an idempotency key.",
     inputSchema: { type: "object", properties: {
