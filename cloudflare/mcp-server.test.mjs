@@ -236,3 +236,24 @@ test("audit.events.list enforces audit:read and rejects invalid bounds and tenan
   assert.equal((await extra.json()).error.code,-32602);
   assert.equal(called,false);
 });
+
+
+test("audit event detail MCP tool passes authenticated tenant and returns safe event", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{getAuditEvent:async(auth,args)=>{seen={auth,args};return {id:"evt-1",action:"api_key.revoked",metadata:{reason:"rotation"}};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:380,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"evt-1"}}}),{tenantId:"tenant-audit",scopes:["audit:read"]});
+ const result=(await response.json()).result.structuredContent;
+ assert.equal(seen.auth.tenantId,"tenant-audit");
+ assert.deepEqual(seen.args,{eventId:"evt-1"});
+ assert.equal(result.id,"evt-1");
+});
+
+test("audit event detail MCP tool denies missing scope and tenant overrides before service", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getAuditEvent:async()=>{called=true;return {};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:381,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"evt-1"}}}),{tenantId:"tenant-audit",scopes:["billing:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ const invalid=await handle(req({jsonrpc:"2.0",id:382,method:"tools/call",params:{name:"audit.events.get",arguments:{eventId:"evt-1",tenantId:"tenant-other"}}}),{tenantId:"tenant-audit",scopes:["audit:read"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});

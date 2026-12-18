@@ -249,3 +249,14 @@ test("MCP audit.events.list denies missing audit:read before audit query", async
   assert.equal((await response.json()).result.isError,true);
   assert.equal(db.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?")),false);
 });
+
+
+test("audit event detail REST route uses authenticated tenant binding", async () => {
+ const db=dbMock({keyScopes:[...scopes,"audit:read"]});
+ const response=await routeApiRequest(authorized("/v1/audit/events/audit-1"),{A2A_HUB_DB:db});
+ assert.equal(response.status,404);
+ assert.equal((await response.json()).error,"audit_event_not_found");
+ const lookup=db.calls.find(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=? AND id=? LIMIT 1"));
+ assert.ok(lookup);
+ assert.deepEqual(lookup.args,["tenant-1","audit-1"]);
+});

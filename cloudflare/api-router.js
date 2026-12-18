@@ -5,7 +5,7 @@ import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.j
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, getUsageSummary, listUsageEvents, getUsageDailySeries } from "./usage-metering.js";
-import { handleAuditRequest, listAuditEvents } from "./api-key-audit.js";
+import { handleAuditRequest, getAuditEvent, listAuditEvents } from "./api-key-audit.js";
 import { handleBillingReadRequest, getBillingProviderEvent, listBillingProviderEvents } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, listSubscriptionEvents, scheduleSubscriptionCancellation } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
@@ -123,7 +123,7 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/usage/daily/export.csv") return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "tenant");
     if (path === "/v1/usage" || path === "/v1/usage/events" || path === "/v1/usage/daily") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
-    if (path === "/v1/audit/events" || path === "/v1/audit/events/export.csv") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/audit/events" || path === "/v1/audit/events/export.csv" || path.startsWith("/v1/audit/events/")) return handleAuditRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscription-events") return handleSubscriptionEventHistoryRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscriptions" || path === "/v1/billing/subscriptions/summary" || (path.startsWith("/v1/billing/subscriptions/") && !path.slice("/v1/billing/subscriptions/".length).includes("/"))) return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
     if (path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionLifecycleRequest(request, env.A2A_HUB_DB, identity);
@@ -144,6 +144,7 @@ export async function routeApiRequest(request, env) {
           }),
           listBillingProviderEvents: (authIdentity, args) => listBillingProviderEvents(env.A2A_HUB_DB, authIdentity.tenantId, args),
           listAuditEvents: (authIdentity, args) => listAuditEvents(env.A2A_HUB_DB, authIdentity.tenantId, args),
+          getAuditEvent: (authIdentity, args) => getAuditEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId),
           getBillingProviderEvent: (authIdentity, args) => getBillingProviderEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId),
         },
       });

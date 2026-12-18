@@ -80,6 +80,27 @@ export async function listAuditEvents(db, tenantId, options = {}) {
   return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
 }
 
+export async function getAuditEvent(db, tenantId, eventId) {
+  if (typeof tenantId !== "string" || !ID.test(tenantId)) throw new TypeError("tenantId is invalid");
+  if (typeof eventId !== "string" || !ID.test(eventId)) throw new TypeError("eventId is invalid");
+  const row = await db.prepare(
+    "SELECT id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at FROM audit_events WHERE tenant_id=? AND id=? LIMIT 1"
+  ).bind(tenantId, eventId).first();
+  if (!row) return null;
+  let metadata = {};
+  try { metadata = safeMetadata(JSON.parse(row.metadata_json || "{}")); } catch { metadata = {}; }
+  return {
+    id: row.id,
+    actorKeyId: row.actor_key_id ?? null,
+    action: row.action,
+    resourceType: row.resource_type,
+    resourceId: row.resource_id ?? null,
+    outcome: row.outcome,
+    metadata,
+    occurredAt: Number(row.occurred_at),
+  };
+}
+
 function auditCsvCell(value) {
   let text = String(value ?? "");
   if (/^[\t\r\n]/.test(text) || /^[\s]*[=+\-@]/.test(text)) text = "'" + text;
@@ -124,8 +145,21 @@ export async function handleAuditRequest(request, db, identity) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, "");
   const exporting = path === "/v1/audit/events/export.csv";
-  if (request.method !== "GET" || (path !== "/v1/audit/events" && !exporting)) return json({ error: "not_found" }, 404);
+  const detailMatch = exporting ? null : /^\/v1\/audit\/events\/([^/]+)$/.exec(path);
+  if (request.method !== "GET" || (path !== "/v1/audit/events" && !exporting && !detailMatch)) return json({ error: "not_found" }, 404);
   if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "audit:read")) return json({ error: "insufficient_scope" }, 403);
+  if (detailMatch) {
+    if (url.search) return json({ error: "invalid_audit_parameter" }, 400);
+    let eventId;
+    try { eventId = decodeURIComponent(detailMatch[1]); } catch { return json({ error: "invalid_event_id" }, 400); }
+    try {
+      const event = await getAuditEvent(db, identity.tenantId, eventId);
+      return event ? json({ event }) : json({ error: "audit_event_not_found" }, 404);
+    } catch (error) {
+      if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
+      return json({ error: "audit_unavailable" }, 503);
+    }
+  }
   const allowed = new Set(exporting
     ? ["since", "until", "limit", "action", "resourceType", "outcome", "actorKeyId"]
     : ["since", "until", "limit", "after", "action", "resourceType", "outcome", "actorKeyId"]);
