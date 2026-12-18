@@ -4,7 +4,7 @@ import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
-import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, getUsageSummary, getUsageEvent, listApiKeyUsageEvents, getApiKeyUsageEvent } from "./usage-metering.js";
+import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleUsageEventDetailRequest, getUsageSummary, getUsageEvent, listApiKeyUsageEvents, getApiKeyUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
 import { handleBillingReadRequest } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
@@ -105,6 +105,8 @@ export async function routeApiRequest(request, env) {
       try { keyId = decodeURIComponent(rotateKeyMatch[1]); } catch { return json({ error: "invalid_api_key_id" }, 400); }
       return handleApiKeyRotationRequest(request, env.A2A_HUB_DB, identity, keyId);
     }
+    const tenantUsageEventDetailMatch = /^\/v1\/usage\/events\/([^/]+)$/.exec(path);
+    if (tenantUsageEventDetailMatch) return handleUsageEventDetailRequest(request, env.A2A_HUB_DB, identity, tenantUsageEventDetailMatch[1]);
     const apiKeyUsageEventDetailMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/events\/([^/]+)$/.exec(path);
     if (apiKeyUsageEventDetailMatch) return handleApiKeyUsageEventDetailRequest(request, env.A2A_HUB_DB, identity, apiKeyUsageEventDetailMatch[1], apiKeyUsageEventDetailMatch[2]);
     const apiKeyUsageEventsMatch = /^\/v1\/api-keys\/([^/]+)\/usage\/events$/.exec(path);
