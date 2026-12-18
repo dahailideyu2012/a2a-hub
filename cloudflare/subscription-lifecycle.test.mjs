@@ -143,7 +143,7 @@ test("subscription event history binds cursor to tenant, time range and subscrip
   assert.match(db.calls[0].sql, /tenant_id=\? AND id=\? AND occurred_at>=\? AND occurred_at<\?/);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "evt-cursor", 100, 300, "sub-1", "sub-1", "", "", "", "", "", ""]);
   assert.match(db.calls[1].sql, /occurred_at<\? OR \(occurred_at=\? AND id<\?\)/);
-  assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 300, "sub-1", "sub-1", "", "", "", "", "", "", "", "", 200, 200, "evt-cursor", 6]);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 300, "sub-1", "sub-1", "", "", "", "", "", "", 200, 200, "evt-cursor", 6]);
 });
 
 test("subscription event history route checks scope and rejects malformed parameters before DB", async () => {
