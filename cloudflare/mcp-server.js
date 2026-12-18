@@ -148,6 +148,15 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "billing.subscriptions.cancel",
+    description: "Schedule cancellation at the end of the billing period for a subscription in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      subscriptionId: { type: "string", minLength: 1, maxLength: 128 },
+      idempotencyKey: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["subscriptionId", "idempotencyKey"], additionalProperties: false },
+    scope: "billing:write", service: "cancelBillingSubscription",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
