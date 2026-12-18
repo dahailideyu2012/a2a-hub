@@ -250,3 +250,6 @@ test("Agent usage event detail REST route rejects query overrides", async () => 
  assert.equal((await response.json()).error,"invalid_usage_parameter");
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM agents a INNER JOIN usage_events u") && x.sql?.includes("u.id=?")),false);
 });
+
+test("billing invoice CSV export is routed through the authenticated billing gateway",async()=>{const db=dbMock({keyScopes:[...scopes,"billing:read"]});const r=await routeApiRequest(authorized("/v1/billing/invoices/export.csv?since=1&until=20"),{A2A_HUB_DB:db});assert.equal(r.status,200);assert.match(r.headers.get("content-type"),/text\/csv/);assert.ok(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?")));});
+test("billing invoice CSV export checks billing scope before invoice reads",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/v1/billing/invoices/export.csv"),{A2A_HUB_DB:db});assert.equal(r.status,403);assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices")),false);});
