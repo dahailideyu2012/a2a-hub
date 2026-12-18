@@ -605,7 +605,7 @@ test("subscription cancellation horizon groups only scheduled tenant cancellatio
  assert.deepEqual(result.groups,[{status:"active",plan:"pro",horizon:"8-30",subscriptionCount:3,firstPeriodEnd:1000,lastPeriodEnd:2000}]);
  assert.match(db.calls[0].sql,/tenant_id=\? AND status IN/);
  assert.match(db.calls[0].sql,/cancel_at_period_end=1/);
- assert.deepEqual(db.calls[0].args,[604900,2678500,7862500,"tenant-1",100,3000]);
+ assert.deepEqual(db.calls[0].args,[691300,2678500,7862500,"tenant-1",100,3000]);
 });
 test("subscription cancellation horizon rejects overlong windows before query",async()=>{
  const db=dbMock();
