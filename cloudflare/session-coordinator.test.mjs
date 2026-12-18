@@ -148,3 +148,28 @@ test("closed sessions cannot be revived by heartbeat or reopened as a stream", a
   }));
   assert.equal(stream.status, 409);
 });
+
+
+test("session detail returns safe lifecycle metadata without tenant internals", async () => {
+  const doObject = new AgentSessionCoordinator(stateMock(), {});
+  await doObject.fetch(req("/sessions/s1", "POST", { agentId: "agent-1" }));
+  await doObject.fetch(req("/sessions/s1/events", "POST", { eventId: "e1", type: "task.progress", payload: { percent: 20 } }));
+  const response = await doObject.fetch(req("/sessions/s1"));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.session.sessionId, "s1");
+  assert.equal(body.session.agentId, "agent-1");
+  assert.equal(body.session.status, "online");
+  assert.equal(body.session.sequence, 1);
+  assert.equal(body.session.closedAt, null);
+  assert.equal(Object.prototype.hasOwnProperty.call(body.session, "tenantId"), false);
+});
+
+test("session detail distinguishes missing and expired sessions", async () => {
+  const missing = new AgentSessionCoordinator(stateMock("session:tenant-1:missing"), {});
+  assert.equal((await missing.fetch(req("/sessions/missing"))).status, 404);
+  const state = stateMock("session:tenant-1:s1");
+  const expired = new AgentSessionCoordinator(state, {});
+  await state.storage.put("session:tenant-1:s1", { tenantId:"tenant-1",sessionId:"s1",agentId:"agent-1",status:"online",sequence:0,createdAt:1,heartbeatAt:1,expiresAt:0 });
+  assert.equal((await expired.fetch(req("/sessions/s1"))).status, 410);
+});
