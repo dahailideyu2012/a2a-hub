@@ -188,3 +188,11 @@ test("agents.usage_events.get requires usage:read and rejects tenant overrides",
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+test("api_keys.rotate schema rejects tenant overrides and invalid bounds", async () => {
+ const handle=createMcpHandler({services:{rotateApiKey:async()=>({id:"new-key"})}});
+ const override=await handle(req({jsonrpc:"2.0",id:1251,method:"tools/call",params:{name:"api_keys.rotate",arguments:{keyId:"old-key",tenantId:"tenant-other"}}}),{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal((await override.json()).error.code,-32602);
+ const missing=await handle(req({jsonrpc:"2.0",id:1252,method:"tools/call",params:{name:"api_keys.rotate",arguments:{}}}),{tenantId:"tenant-1",scopes:["keys:write"]});
+ assert.equal((await missing.json()).error.code,-32602);
+});
