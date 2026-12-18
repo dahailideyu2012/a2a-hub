@@ -217,6 +217,28 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getBillingProviderEventDailySummary",
   },
   {
+    name: "billing.provider_events.latency_summary",
+    description: "Summarize safe processing latency by provider and status for the authenticated tenant over a required bounded time range.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderEventLatencySummary",
+  },
+  {
+    name: "billing.invoices.outstanding_aging",
+    description: "Summarize open unpaid invoice balances by currency and age bucket as of a required timestamp; amounts remain integer minor units.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 } }, required: ["asOf"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingInvoiceOutstandingAgingSummary",
+  },
+  {
+    name: "billing.subscriptions.renewal_summary",
+    description: "Summarize tenant subscriptions whose current period ends within a required bounded time window.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingSubscriptionRenewalSummary",
+  },
+  {
     name: "billing.provider_events.get",
     description: "Get safe processing metadata for one provider event in the authenticated tenant; webhook payloads and signatures are never returned.",
     inputSchema: { type: "object", properties: { eventId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["eventId"], additionalProperties: false },
