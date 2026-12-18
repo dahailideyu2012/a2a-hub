@@ -207,3 +207,20 @@ test("MCP API-key usage event detail enforces keys:read at the Worker service bo
  assert.equal(allowed.status,200);
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events u") && x.args?.[0]==="tenant-1"));
 });
+
+
+test("MCP agents.usage_events.get binds tenant, Agent and event at the Worker boundary", async () => {
+ const db=dbMock({keyScopes:[...scopes,"usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:480,method:"tools/call",params:{name:"agents.usage_events.get",arguments:{agentId:"agent-1",eventId:"usage-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal(response.status,200);
+ const lookup=db.calls.find(x=>x.sql?.includes("FROM agents a INNER JOIN usage_events u") && x.sql?.includes("u.id=?"));
+ assert.ok(lookup);
+ assert.deepEqual(lookup.args,["tenant-1","agent-1","usage-1"]);
+});
+
+test("MCP agents.usage_events.get rechecks agents:read before database access", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:481,method:"tools/call",params:{name:"agents.usage_events.get",arguments:{agentId:"agent-1",eventId:"usage-1"}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM agents a INNER JOIN usage_events u")),false);
+});

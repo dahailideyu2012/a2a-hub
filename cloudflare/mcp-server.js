@@ -47,6 +47,15 @@ function validateArguments(schema, value) {
 
 const TOOL_DEFINITIONS = [
   {
+    name: "agents.usage_events.get",
+    description: "Get one safe usage event for an Agent in the authenticated tenant.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      eventId: { type: "string", minLength: 1, maxLength: 128 },
+    }, required: ["agentId", "eventId"], additionalProperties: false },
+    scope: "usage:read", service: "getAgentUsageEvent",
+  },
+  {
     name: "agents.discover",
     description: "Find active Agents registered in the authenticated tenant by capability.",
     inputSchema: { type: "object", properties: { capability: { type: "string", minLength: 1, maxLength: 80 } }, required: ["capability"], additionalProperties: false },
