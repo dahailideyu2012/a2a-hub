@@ -255,3 +255,36 @@ test("Remote MCP exposes api_keys.list as a tenant-scoped read tool",async()=>{c
 test("MCP api_keys.list applies filters and safe projection using authenticated tenant",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:941,method:"tools/call",params:{name:"api_keys.list",arguments:{status:"active",scope:"usage:read",limit:20,createdSince:100,createdUntil:200}}}}),{A2A_HUB_DB:db});const body=await r.json();assert.equal(body.result.isError,false);const q=db.calls.find(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")&&x.sql?.includes("json_each(api_keys.scopes_json)"));assert.ok(q);assert.deepEqual(q.args,["tenant-1","active","usage:read",100,200,21]);assert.doesNotMatch(q.sql,/key_hash|secret/i);});
 test("MCP api_keys.list checks keys:read before API-key inventory query",async()=>{const db=dbMock({keyScopes:["usage:read"]});const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:942,method:"tools/call",params:{name:"api_keys.list",arguments:{}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).result.isError,true);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
 test("MCP api_keys.list rejects caller-supplied tenant identifiers",async()=>{const db=dbMock();const r=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:943,method:"tools/call",params:{name:"api_keys.list",arguments:{tenantId:"tenant-2"}}}}),{A2A_HUB_DB:db});assert.equal((await r.json()).error.code,-32602);assert.equal(db.calls.some(x=>x.sql?.includes("FROM api_keys WHERE tenant_id=?")),false);});
+
+
+test("Remote MCP billing invoice and subscription lists are tenant-bound and cursor-limited", async () => {
+ const db=dbMock({keyScopes:["billing:read"]});
+ const invoices=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1340,method:"tools/call",params:{name:"billing.invoices.list",arguments:{limit:10}}}}),{A2A_HUB_DB:db});
+ assert.equal((await invoices.json()).result.isError,false);
+ const invoiceQuery=db.calls.find(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=? ORDER BY created_at DESC"));
+ assert.deepEqual(invoiceQuery.args,["tenant-1",11]);
+
+ const subscriptions=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1341,method:"tools/call",params:{name:"billing.subscriptions.list",arguments:{status:"active",planCode:"pro",limit:5}}}}),{A2A_HUB_DB:db});
+ assert.equal((await subscriptions.json()).result.isError,false);
+ const subscriptionQuery=db.calls.find(x=>x.sql?.includes("FROM subscriptions s JOIN plan_catalog p"));
+ assert.deepEqual(subscriptionQuery.args,["tenant-1","active","active","pro","pro","","",null,null,null,null,6]);
+});
+
+test("Remote MCP billing invoice detail, summaries and provider event metadata remain tenant-bound", async () => {
+ const db=dbMock({keyScopes:["billing:read"]});
+ await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1342,method:"tools/call",params:{name:"billing.invoices.get",arguments:{invoiceId:"inv-1"}}}}),{A2A_HUB_DB:db});
+ assert.deepEqual(db.calls.find(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=? AND id=?")).args,["tenant-1","inv-1"]);
+ await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1343,method:"tools/call",params:{name:"billing.invoices.summary",arguments:{}}}}),{A2A_HUB_DB:db});
+ assert.deepEqual(db.calls.find(x=>x.sql?.includes("GROUP BY currency,status")).args,["tenant-1"]);
+ await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1344,method:"tools/call",params:{name:"billing.provider_events.list",arguments:{status:"applied",limit:10}}}}),{A2A_HUB_DB:db});
+ const events=db.calls.find(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=?"));
+ assert.deepEqual(events.args,["tenant-1","","applied",11]);
+ assert.doesNotMatch(events.sql,/payload|secret|signature/i);
+});
+
+test("Remote MCP billing read tools reject missing billing:read before tenant queries", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1345,method:"tools/call",params:{name:"billing.invoices.list",arguments:{}}}}),{A2A_HUB_DB:db});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_invoices WHERE tenant_id=?")),false);
+});
