@@ -85,6 +85,7 @@ const TOOL_DEFINITIONS = [
     }, required: ["contextId", "initiatorAgentId", "idempotencyKey", "task"], additionalProperties: false },
     scope: "tasks:write", service: "submitTask",
   },
+  {
     name: "tasks.get",
     description: "Get one task in the authenticated tenant.",
     inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
