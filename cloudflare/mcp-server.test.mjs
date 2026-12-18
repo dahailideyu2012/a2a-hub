@@ -188,3 +188,11 @@ test("agents.usage_events.get requires usage:read and rejects tenant overrides",
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+test("api_keys.get requires a strict keyId and rejects caller tenant overrides", async () => {
+ const handle=createMcpHandler({services:{getApiKey:async()=>({id:"key-1"})}});
+ const override=await handle(req({jsonrpc:"2.0",id:1257,method:"tools/call",params:{name:"api_keys.get",arguments:{keyId:"key-1",tenantId:"tenant-other"}}}),{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal((await override.json()).error.code,-32602);
+ const missing=await handle(req({jsonrpc:"2.0",id:1258,method:"tools/call",params:{name:"api_keys.get",arguments:{}}}),{tenantId:"tenant-1",scopes:["keys:read"]});
+ assert.equal((await missing.json()).error.code,-32602);
+});

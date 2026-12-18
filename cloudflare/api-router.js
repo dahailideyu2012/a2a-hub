@@ -1,4 +1,4 @@
-import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, revokeApiKey, revokeApiKeys } from "./api-keys.js";
+import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, getApiKey, revokeApiKey, revokeApiKeys } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
@@ -142,6 +142,10 @@ export async function routeApiRequest(request, env) {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
+          getApiKey: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKey(env.A2A_HUB_DB, authIdentity.tenantId, args.keyId);
+          },
           listApiKeys: (authIdentity, args) => {
             if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
             return listApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, {
