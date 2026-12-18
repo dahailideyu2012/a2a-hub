@@ -200,6 +200,10 @@ export async function routeApiRequest(request, env) {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getBillingProviderEventSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
+          getBillingProviderEventDailySummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getBillingProviderEventDailySummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
           getBillingProviderEvent: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getBillingProviderEvent(env.A2A_HUB_DB, authIdentity.tenantId, args.eventId);
