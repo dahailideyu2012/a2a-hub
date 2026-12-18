@@ -207,6 +207,15 @@ const TOOL_DEFINITIONS = [
     }, additionalProperties: false },
     scope: "billing:read", service: "getBillingProviderEventSummary",
   },
+
+  {
+    name: "billing.provider_events.daily_summary",
+    description: "Read daily provider event processing counts by status for the authenticated tenant over a required bounded UTC time range.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderEventDailySummary",
+  },
   {
     name: "billing.provider_events.get",
     description: "Get safe processing metadata for one provider event in the authenticated tenant; webhook payloads and signatures are never returned.",
