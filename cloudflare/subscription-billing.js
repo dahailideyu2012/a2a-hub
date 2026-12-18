@@ -209,6 +209,23 @@ export async function listBillingProviderEvents(db,tenantId,{limit=50,after="",s
   };
 }
 
+export async function getBillingProviderEventSummary(db,tenantId,{since,until}={}) {
+  valid(tenantId,"tenantId");
+  if(since!==undefined&&(!Number.isSafeInteger(since)||since<0))throw new TypeError("since must be a non-negative safe integer");
+  if(until!==undefined&&(!Number.isSafeInteger(until)||until<0))throw new TypeError("until must be a non-negative safe integer");
+  if(since!==undefined&&until!==undefined&&(until<=since||until-since>366*86400))throw new RangeError("provider event time range is invalid or exceeds 366 days");
+  const clauses=["tenant_id=?"],args=[tenantId];
+  if(since!==undefined){clauses.push("received_at>=?");args.push(since);}
+  if(until!==undefined){clauses.push("received_at<?");args.push(until);}
+  const result=await db.prepare(
+    "SELECT status,event_type,COUNT(*) AS event_count,MIN(received_at) AS first_received_at,MAX(received_at) AS last_received_at FROM billing_provider_events WHERE "+clauses.join(" AND ")+" GROUP BY status,event_type ORDER BY status ASC,event_type ASC"
+  ).bind(...args).all();
+  return {groups:(result.results||[]).map(row=>({
+    status:row.status,type:row.event_type,eventCount:Number(row.event_count||0),
+    firstReceivedAt:row.first_received_at??null,lastReceivedAt:row.last_received_at??null,
+  }))};
+}
+
 export async function getBillingProviderEvent(db,tenantId,eventId) {
   valid(tenantId,"tenantId");
   valid(eventId,"eventId");

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,getBillingProviderEvent,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary} from "./subscription-billing.js";
+import {getSubscription,getBillingInvoice,listBillingInvoices,listBillingProviderEvents,getBillingProviderEvent,getBillingProviderEventSummary,applyVerifiedSubscriptionEvent,upsertInvoiceSnapshot,handleBillingReadRequest,getBillingInvoiceSummary,listBillingSubscriptions,getBillingSubscription,getBillingSubscriptionSummary} from "./subscription-billing.js";
 function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]}={}){
  const calls=[];
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
@@ -483,4 +483,28 @@ test("provider event REST history accepts bounded time filters and rejects malfo
   assert.equal(invalid.status,400,query);
   assert.equal(store.calls.length,0);
  }
+});
+
+
+test("provider event summary aggregates only tenant-scoped safe status and type counts",async()=>{
+ const db=dbMock({allRows:[
+  {status:"applied",event_type:"invoice.paid",event_count:3,first_received_at:100,last_received_at:300},
+  {status:"rejected",event_type:"invoice.failed",event_count:1,first_received_at:200,last_received_at:200},
+ ]});
+ const result=await getBillingProviderEventSummary(db,"tenant-1",{since:50,until:400});
+ assert.deepEqual(result,{groups:[
+  {status:"applied",type:"invoice.paid",eventCount:3,firstReceivedAt:100,lastReceivedAt:300},
+  {status:"rejected",type:"invoice.failed",eventCount:1,firstReceivedAt:200,lastReceivedAt:200},
+ ]});
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND received_at>=\? AND received_at<\?/);
+ assert.match(db.calls[0].sql,/GROUP BY status,event_type/);
+ assert.deepEqual(db.calls[0].args,["tenant-1",50,400]);
+ assert.doesNotMatch(db.calls[0].sql,/payload|digest|signature/i);
+});
+
+test("provider event summary validates bounded timestamps before database access",async()=>{
+ const db=dbMock();
+ await assert.rejects(()=>getBillingProviderEventSummary(db,"tenant-1",{since:400,until:300}),/time range is invalid/);
+ await assert.rejects(()=>getBillingProviderEventSummary(db,"tenant-1",{since:0,until:367*86400}),/366 days/);
+ assert.equal(db.calls.length,0);
 });
