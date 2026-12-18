@@ -299,7 +299,7 @@ export async function getBillingSubscriptionCancellationHorizonSummary(db,tenant
   if(until<=since||until-since>366*86400)throw new RangeError("subscription cancellation horizon must be at most 366 days");
   const result=await db.prepare(
     "SELECT status,plan_code,CASE WHEN current_period_end<? THEN '0-7' WHEN current_period_end<? THEN '8-30' WHEN current_period_end<? THEN '31-90' ELSE '91+' END AS horizon_bucket,COUNT(*) AS subscription_count,MIN(current_period_end) AS first_period_end,MAX(current_period_end) AS last_period_end FROM subscriptions WHERE tenant_id=? AND status IN ('active','trialing','past_due') AND cancel_at_period_end=1 AND current_period_end>=? AND current_period_end<? GROUP BY status,plan_code,horizon_bucket ORDER BY status ASC,plan_code ASC,CASE horizon_bucket WHEN '0-7' THEN 0 WHEN '8-30' THEN 1 WHEN '31-90' THEN 2 ELSE 3 END ASC"
-  ).bind(since+7*86400,since+31*86400,since+91*86400,tenantId,since,until).all();
+  ).bind(since+8*86400,since+31*86400,since+91*86400,tenantId,since,until).all();
   return {groups:(result.results||[]).map(row=>({
     status:row.status,plan:row.plan_code,horizon:row.horizon_bucket,
     subscriptionCount:Number(row.subscription_count||0),firstPeriodEnd:row.first_period_end,lastPeriodEnd:row.last_period_end,
