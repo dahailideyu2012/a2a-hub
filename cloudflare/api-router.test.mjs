@@ -475,3 +475,24 @@ test("Remote MCP billing.provider_events.daily_summary denies missing billing sc
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=? AND received_at>=?")),false);
 });
+
+test("Remote MCP audit analytics enforce audit scope and tenant-bound queries",async()=>{
+ const db=dbMock({keyScopes:["audit:read"]});
+ const calls=[
+  {name:"audit.events.daily_summary",match:"GROUP BY day,action,outcome"},
+  {name:"audit.events.actor_summary",match:"GROUP BY actor_key_id,action,outcome"},
+  {name:"audit.events.resource_summary",match:"GROUP BY resource_type,action,outcome"},
+ ];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2000+i,method:"tools/call",params:{name:item.name,arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match));
+  assert.ok(query,item.name);
+  assert.deepEqual(query.args,["tenant-1",100,200]);
+ }
+ const denied=dbMock({keyScopes:["billing:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:2004,method:"tools/call",params:{name:"audit.events.actor_summary",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:denied});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(denied.calls.some(x=>x.sql?.includes("FROM audit_events WHERE tenant_id=?")),false);
+});
