@@ -167,3 +167,24 @@ test("API-key usage event detail MCP requires usage:read and rejects caller tena
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+
+test("billing.subscriptions.get MCP tool passes the authenticated tenant and identifier", async () => {
+ let seen;
+ const handle=createMcpHandler({services:{getBillingSubscription:async(auth,args)=>{seen={auth,args};return {id:"subscription-1",tenantId:"tenant-billing",status:"active"};}}});
+ const response=await handle(req({jsonrpc:"2.0",id:462,method:"tools/call",params:{name:"billing.subscriptions.get",arguments:{subscriptionId:"subscription-1"}}}),{tenantId:"tenant-billing",scopes:["billing:read"]});
+ const result=(await response.json()).result.structuredContent;
+ assert.equal(seen.auth.tenantId,"tenant-billing");
+ assert.deepEqual(seen.args,{subscriptionId:"subscription-1"});
+ assert.equal(result.id,"subscription-1");
+});
+
+test("billing.subscriptions.get MCP rejects missing scope and caller-supplied tenant IDs", async () => {
+ let called=false;
+ const handle=createMcpHandler({services:{getBillingSubscription:async()=>{called=true;return {};}}});
+ const denied=await handle(req({jsonrpc:"2.0",id:463,method:"tools/call",params:{name:"billing.subscriptions.get",arguments:{subscriptionId:"subscription-1"}}}),{tenantId:"tenant-billing",scopes:["agents:read"]});
+ assert.equal((await denied.json()).result.isError,true);
+ const invalid=await handle(req({jsonrpc:"2.0",id:464,method:"tools/call",params:{name:"billing.subscriptions.get",arguments:{subscriptionId:"subscription-1",tenantId:"tenant-other"}}}),{tenantId:"tenant-billing",scopes:["billing:read"]});
+ assert.equal((await invalid.json()).error.code,-32602);
+ assert.equal(called,false);
+});
