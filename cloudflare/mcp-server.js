@@ -85,6 +85,29 @@ const TOOL_DEFINITIONS = [
     }, required: ["contextId", "initiatorAgentId", "idempotencyKey", "task"], additionalProperties: false },
     scope: "tasks:write", service: "submitTask",
   },
+    name: "tasks.get",
+    description: "Get one task in the authenticated tenant.",
+    inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:read", service: "getTask",
+  },
+  {
+    name: "tasks.list",
+    description: "List tasks in the authenticated tenant with bounded filtering and cursor pagination.",
+    inputSchema: { type: "object", properties: {
+      contextId: { type: "string", minLength: 1, maxLength: 128 },
+      status: { type: "string", minLength: 1, maxLength: 32 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+      after: { type: "string", maxLength: 128 },
+    }, additionalProperties: false },
+    scope: "tasks:read", service: "listTasks",
+  },
+  {
+    name: "tasks.cancel",
+    description: "Cancel a pending task in the authenticated tenant when it has not been claimed for execution.",
+    inputSchema: { type: "object", properties: { taskId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["taskId"], additionalProperties: false },
+    scope: "tasks:cancel", service: "cancelTask",
+  },
+  {
   {
     name: "api_keys.create",
     description: "Create a tenant API key. The raw key is returned once; store it securely and never log it.",
