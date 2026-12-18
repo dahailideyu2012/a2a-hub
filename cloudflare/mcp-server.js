@@ -148,6 +148,16 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "api_keys.rotate",
+    description: "Rotate one API key in the authenticated tenant. The replacement secret is returned once.",
+    inputSchema: { type: "object", properties: {
+      keyId: { type: "string", minLength: 1, maxLength: 128 },
+      scopes: { type: "array", maxItems: 32, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 64 } },
+      gracePeriodSeconds: { type: "integer", minimum: 0, maximum: 3600 },
+    }, required: ["keyId"], additionalProperties: false },
+    scope: "keys:write", service: "rotateApiKey",
+  },
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
