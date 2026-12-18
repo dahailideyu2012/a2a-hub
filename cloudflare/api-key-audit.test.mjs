@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendAuditEvent, listAuditEvents, getAuditDailySummary, getAuditActorSummary, getAuditResourceSummary, handleAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
+import { appendAuditEvent, listAuditEvents, getAuditDailySummary, getAuditActorSummary, getAuditResourceSummary, getAuditOutcomeSummary, getAuditTopActions, handleAuditRequest, exportAuditEventsCsv } from "./api-key-audit.js";
 
 function db(rows = []) {
   const calls = [];
@@ -204,4 +204,21 @@ test("audit summaries reject invalid and overlong ranges before database access"
  await assert.rejects(()=>getAuditDailySummary(store,"tenant-1",{since:200,until:100}),/range is invalid/);
  await assert.rejects(()=>getAuditActorSummary(store,"tenant-1",{since:0,until:367*86400}),/366 days/);
  assert.equal(store.calls.length,0);
+});
+
+test("audit outcome summary aggregates only outcome counts within the tenant",async()=>{
+ const store=db([{outcome:"denied",event_count:4,first_occurred_at:110,last_occurred_at:190}]);
+ const result=await getAuditOutcomeSummary(store,"tenant-1",{since:100,until:200});
+ assert.deepEqual(result.groups,[{outcome:"denied",eventCount:4,firstOccurredAt:110,lastOccurredAt:190}]);
+ assert.match(store.calls[0].sql,/WHERE tenant_id=\? AND occurred_at>=\? AND occurred_at<\?/);
+ assert.doesNotMatch(store.calls[0].sql,/metadata_json|resource_id/i);
+});
+test("audit top actions applies bounded limit and deterministic ordering",async()=>{
+ const store=db([{action:"api_key.rotated",outcome:"success",event_count:7,last_occurred_at:190}]);
+ const result=await getAuditTopActions(store,"tenant-1",{since:100,until:200,limit:10});
+ assert.equal(result.items[0].eventCount,7);
+ assert.match(store.calls[0].sql,/ORDER BY event_count DESC,action ASC,outcome ASC LIMIT \?/);
+ assert.deepEqual(store.calls[0].args,["tenant-1",100,200,10]);
+ await assert.rejects(()=>getAuditTopActions(store,"tenant-1",{since:100,until:200,limit:51}),/limit must be 1-50/);
+ assert.equal(store.calls.length,1);
 });
