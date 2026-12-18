@@ -188,3 +188,11 @@ test("agents.usage_events.get requires usage:read and rejects tenant overrides",
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+test("billing.subscriptions.cancel requires strict subscription and idempotency identifiers", async () => {
+ const handle=createMcpHandler({services:{cancelBillingSubscription:async()=>({scheduled:true})}});
+ const missing=await handle(req({jsonrpc:"2.0",id:1255,method:"tools/call",params:{name:"billing.subscriptions.cancel",arguments:{subscriptionId:"sub-1"}}}),{tenantId:"tenant-1",scopes:["billing:write"]});
+ assert.equal((await missing.json()).error.code,-32602);
+ const override=await handle(req({jsonrpc:"2.0",id:1256,method:"tools/call",params:{name:"billing.subscriptions.cancel",arguments:{subscriptionId:"sub-1",idempotencyKey:"idem-1",tenantId:"tenant-2"}}}),{tenantId:"tenant-1",scopes:["billing:write"]});
+ assert.equal((await override.json()).error.code,-32602);
+});
