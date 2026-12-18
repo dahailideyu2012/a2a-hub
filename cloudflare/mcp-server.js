@@ -226,17 +226,26 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "billing.invoices.outstanding_aging",
-    description: "Summarize open unpaid invoice balances by currency and age bucket as of a required timestamp; amounts remain integer minor units.",
-    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 } }, required: ["asOf"], additionalProperties: false },
+    description: "Summarize open unpaid invoice balances by currency and age bucket as of a required timestamp; optional provider filter; amounts remain integer minor units.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 }, provider: { type: "string", minLength: 1, maxLength: 64 } }, required: ["asOf"], additionalProperties: false },
     scope: "billing:read", service: "getBillingInvoiceOutstandingAgingSummary",
   },
   {
     name: "billing.subscriptions.renewal_summary",
-    description: "Summarize tenant subscriptions whose current period ends within a required bounded time window.",
+    description: "Summarize tenant subscriptions whose current period ends within a required bounded time window, with optional plan and status filters.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      plan: { type: "string", minLength: 1, maxLength: 64 }, status: { type: "string", enum: ["active", "trialing", "past_due"] },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingSubscriptionRenewalSummary",
+  },
+  {
+    name: "billing.subscriptions.cancellation_horizon",
+    description: "Summarize tenant subscriptions scheduled to cancel at period end, grouped into bounded period-end horizons.",
     inputSchema: { type: "object", properties: {
       since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
     }, required: ["since", "until"], additionalProperties: false },
-    scope: "billing:read", service: "getBillingSubscriptionRenewalSummary",
+    scope: "billing:read", service: "getBillingSubscriptionCancellationHorizonSummary",
   },
   {
     name: "billing.provider_events.get",
