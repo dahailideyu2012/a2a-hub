@@ -175,3 +175,51 @@ test("subscription event history rejects a cursor outside the current tenant or 
   assert.equal(db.calls.length, 1);
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND id=\?/);
 });
+
+
+test("subscription event filters are applied to both cursor lookup and page query", async () => {
+  const db = mockDb({
+    prior: { id: "evt-cursor", subscription_id: "sub-1", occurred_at: 200 },
+    allRows: [{ id: "evt-next", subscription_id: "sub-1", event_type: "subscription.updated", from_status: "active", to_status: "past_due", occurred_at: 190 }],
+  });
+  const result = await listSubscriptionEvents(db, "tenant-1", {
+    since: 100, until: 300, subscriptionId: "sub-1", eventType: "subscription.updated",
+    fromStatus: "active", toStatus: "past_due", after: "evt-cursor", limit: 5,
+  });
+  assert.equal(result.items[0].id, "evt-next");
+  assert.match(db.calls[0].sql, /event_type=\? AND \(\?='' OR from_status=\?\) AND \(\?='' OR to_status=\?\)/);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 300, "sub-1", "sub-1", "subscription.updated", "subscription.updated", "active", "active", "past_due", "past_due", "evt-cursor"]);
+  assert.match(db.calls[1].sql, /event_type=\?.*from_status=\?.*to_status=\?.*occurred_at</);
+  assert.deepEqual(db.calls[1].args, ["tenant-1", 100, 300, "sub-1", "sub-1", "subscription.updated", "subscription.updated", "active", "active", "past_due", "past_due", 200, 200, "evt-cursor", 6]);
+});
+
+test("subscription event filter values are validated before querying", async () => {
+  for (const options of [
+    { eventType: "bad value" }, { fromStatus: "unknown" }, { toStatus: "unknown" },
+  ]) {
+    const db = mockDb();
+    await assert.rejects(() => listSubscriptionEvents(db, "tenant-1", { since: 100, until: 300, ...options }));
+    assert.equal(db.calls.length, 0);
+  }
+});
+
+test("subscription event HTTP route accepts the new filters and rejects duplicate or empty values", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["billing:read"] };
+  const db = mockDb();
+  const valid = await handleSubscriptionEventHistoryRequest(
+    new Request("https://hub/v1/billing/subscription-events?eventType=subscription.updated&fromStatus=active&toStatus=past_due"),
+    db, identity,
+  );
+  assert.equal(valid.status, 200);
+  assert.ok(db.calls[0].sql.includes("event_type=?"));
+  assert.ok(db.calls[0].sql.includes("from_status=?"));
+  assert.ok(db.calls[0].sql.includes("to_status=?"));
+  for (const query of ["?eventType=", "?fromStatus=active&fromStatus=past_due", "?toStatus=unknown", "?eventType=bad%20value"]) {
+    const store = mockDb();
+    const response = await handleSubscriptionEventHistoryRequest(
+      new Request("https://hub/v1/billing/subscription-events" + query), store, identity,
+    );
+    assert.equal(response.status, 400, query);
+    if (query !== "?toStatus=unknown") assert.equal(store.calls.length, 0);
+  }
+});
