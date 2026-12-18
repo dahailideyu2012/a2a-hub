@@ -211,6 +211,27 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "listBillingProviderEvents",
   },
   {
+    name: "agents.usage.daily",
+    description: "Read daily usage totals for one Agent in the authenticated tenant over a bounded time range.",
+    inputSchema: { type: "object", properties: {
+      agentId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      eventType: { type: "string", maxLength: 64 },
+    }, required: ["agentId"], additionalProperties: false },
+    scope: "usage:read", service: "getAgentUsageDailySeries",
+  },
+  {
+    name: "api_keys.usage.daily",
+    description: "Read daily usage totals for one API key in the authenticated tenant over a bounded time range.",
+    inputSchema: { type: "object", properties: {
+      apiKeyId: { type: "string", minLength: 1, maxLength: 128 },
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+      eventType: { type: "string", maxLength: 64 },
+    }, required: ["apiKeyId"], additionalProperties: false },
+    scope: "usage:read", service: "getApiKeyUsageDailySeries",
+  },
+
+  {
     name: "usage.summary",
     description: "Read the authenticated tenant's current usage and plan allowance.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
