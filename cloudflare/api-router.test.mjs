@@ -475,3 +475,23 @@ test("Remote MCP billing.provider_events.daily_summary denies missing billing sc
  assert.equal((await response.json()).result.isError,true);
  assert.equal(db.calls.some(x=>x.sql?.includes("FROM billing_provider_events WHERE tenant_id=? AND received_at>=?")),false);
 });
+
+test("Remote MCP provider operations analytics enforce billing scope and tenant fences",async()=>{
+ const db=dbMock({keyScopes:["billing:read"]});
+ const calls=[
+  {name:"billing.provider_events.stale_pending_summary",arguments:{asOf:1000,minAgeSeconds:300},match:"status='pending'"},
+  {name:"billing.provider_events.rejection_summary",arguments:{since:100,until:200},match:"status='rejected'"},
+  {name:"billing.provider_events.daily_provider_summary",arguments:{since:100,until:200},match:"GROUP BY day,provider,status"},
+ ];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1500+i,method:"tools/call",params:{name:item.name,arguments:item.arguments}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match)&&x.args?.includes("tenant-1"));
+  assert.ok(query,item.name);
+ }
+ const denied=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:1504,method:"tools/call",params:{name:"billing.provider_events.rejection_summary",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:denied});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(denied.calls.some(x=>x.sql?.includes("FROM billing_provider_events")),false);
+});

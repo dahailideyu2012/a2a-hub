@@ -239,6 +239,48 @@ export async function getBillingProviderEventDailySummary(db,tenantId,{since,unt
   }))};
 }
 
+
+export async function getBillingProviderEventStalePendingSummary(db,tenantId,{asOf,minAgeSeconds=3600}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isSafeInteger(asOf)||asOf<0)throw new TypeError("asOf must be a non-negative safe integer");
+  if(!Number.isSafeInteger(minAgeSeconds)||minAgeSeconds<60||minAgeSeconds>30*86400)throw new RangeError("minAgeSeconds must be 60 seconds to 30 days");
+  const cutoff=asOf-minAgeSeconds;
+  const result=await db.prepare(
+    "SELECT provider,event_type,COUNT(*) AS event_count,MIN(received_at) AS oldest_received_at,MAX(received_at) AS newest_received_at FROM billing_provider_events WHERE tenant_id=? AND status='pending' AND received_at<=? GROUP BY provider,event_type ORDER BY provider ASC,event_type ASC"
+  ).bind(tenantId,cutoff).all();
+  return {cutoff,groups:(result.results||[]).map(row=>({
+    provider:row.provider,type:row.event_type,eventCount:Number(row.event_count||0),
+    oldestReceivedAt:row.oldest_received_at,newestReceivedAt:row.newest_received_at,
+  }))};
+}
+
+export async function getBillingProviderEventRejectionSummary(db,tenantId,{since,until}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isSafeInteger(since)||since<0)throw new TypeError("since must be a non-negative safe integer");
+  if(!Number.isSafeInteger(until)||until<0)throw new TypeError("until must be a non-negative safe integer");
+  if(until<=since||until-since>90*86400)throw new RangeError("provider event rejection range is invalid or exceeds 90 days");
+  const result=await db.prepare(
+    "SELECT provider,COALESCE(rejection_code,'unspecified') AS rejection_code,COUNT(*) AS event_count,MIN(received_at) AS first_received_at,MAX(received_at) AS last_received_at FROM billing_provider_events WHERE tenant_id=? AND status='rejected' AND received_at>=? AND received_at<? GROUP BY provider,COALESCE(rejection_code,'unspecified') ORDER BY provider ASC,rejection_code ASC"
+  ).bind(tenantId,since,until).all();
+  return {groups:(result.results||[]).map(row=>({
+    provider:row.provider,rejectionCode:row.rejection_code,eventCount:Number(row.event_count||0),
+    firstReceivedAt:row.first_received_at,lastReceivedAt:row.last_received_at,
+  }))};
+}
+
+export async function getBillingProviderEventDailyProviderSummary(db,tenantId,{since,until}={}) {
+  valid(tenantId,"tenantId");
+  if(!Number.isSafeInteger(since)||since<0)throw new TypeError("since must be a non-negative safe integer");
+  if(!Number.isSafeInteger(until)||until<0)throw new TypeError("until must be a non-negative safe integer");
+  if(until<=since||until-since>90*86400)throw new RangeError("provider event daily range is invalid or exceeds 90 days");
+  const result=await db.prepare(
+    "SELECT date(received_at,'unixepoch') AS day,provider,status,COUNT(*) AS event_count FROM billing_provider_events WHERE tenant_id=? AND received_at>=? AND received_at<? GROUP BY day,provider,status ORDER BY day ASC,provider ASC,status ASC"
+  ).bind(tenantId,since,until).all();
+  return {days:(result.results||[]).map(row=>({
+    day:row.day,provider:row.provider,status:row.status,eventCount:Number(row.event_count||0),
+  }))};
+}
+
 export async function getBillingProviderEvent(db,tenantId,eventId) {
   valid(tenantId,"tenantId");
   valid(eventId,"eventId");
