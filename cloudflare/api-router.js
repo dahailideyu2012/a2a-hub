@@ -6,7 +6,7 @@ import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent } from "./usage-metering.js";
 import { handleAuditRequest } from "./api-key-audit.js";
-import { handleBillingReadRequest } from "./subscription-billing.js";
+import { handleBillingReadRequest, listBillingProviderEvents } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
@@ -142,6 +142,13 @@ export async function routeApiRequest(request, env) {
           discoverAgents: (authIdentity, args) => discoverAgents(env.A2A_HUB_DB, authIdentity.tenantId, args.capability, args),
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
+          listBillingProviderEvents: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return listBillingProviderEvents(env.A2A_HUB_DB, authIdentity.tenantId, {
+              limit: args.limit ?? 50, after: args.after ?? "",
+              status: args.status ?? "", type: args.type ?? "",
+            });
+          },
           listApiKeys: (authIdentity, args) => {
             if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
             return listApiKeys(env.A2A_HUB_DB, authIdentity.tenantId, {
