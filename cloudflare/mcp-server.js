@@ -217,6 +217,30 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getBillingProviderEventDailySummary",
   },
   {
+    name: "billing.provider_events.stale_pending_summary",
+    description: "Summarize stale pending provider events by provider and type for the authenticated tenant using a minimum age threshold.",
+    inputSchema: { type: "object", properties: {
+      asOf: { type: "integer", minimum: 0 }, minAgeSeconds: { type: "integer", minimum: 60, maximum: 2592000 },
+    }, required: ["asOf"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderEventStalePendingSummary",
+  },
+  {
+    name: "billing.provider_events.rejection_summary",
+    description: "Summarize rejected provider events by safe rejection code over a required bounded time range.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderEventRejectionSummary",
+  },
+  {
+    name: "billing.provider_events.daily_provider_summary",
+    description: "Read daily provider event counts grouped by provider and status for the authenticated tenant over a required bounded time range.",
+    inputSchema: { type: "object", properties: {
+      since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 },
+    }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderEventDailyProviderSummary",
+  },
+  {
     name: "billing.provider_events.get",
     description: "Get safe processing metadata for one provider event in the authenticated tenant; webhook payloads and signatures are never returned.",
     inputSchema: { type: "object", properties: { eventId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["eventId"], additionalProperties: false },
