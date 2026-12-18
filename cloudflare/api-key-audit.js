@@ -145,7 +145,7 @@ export async function handleAuditRequest(request, db, identity) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, "");
   const exporting = path === "/v1/audit/events/export.csv";
-  const detailMatch = exporting ? null : /^\\/v1\\/audit\\/events\\/([^/]+)$/.exec(path);
+  const detailMatch = exporting ? null : /^\/v1\/audit\/events\/([^/]+)$/.exec(path);
   if (request.method !== "GET" || (path !== "/v1/audit/events" && !exporting && !detailMatch)) return json({ error: "not_found" }, 404);
   if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "audit:read")) return json({ error: "insufficient_scope" }, 403);
   if (detailMatch) {
