@@ -8,7 +8,7 @@ import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequ
 import { handleAuditRequest, getAuditEvent } from "./api-key-audit.js";
 import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
-  listBillingProviderEvents, getBillingProviderEvent, getBillingProviderEventSummary, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
+  listBillingProviderEvents, getBillingProviderEvent, getBillingProviderEventSummary, getBillingProviderEventDailySummary, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
 } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent, listSubscriptionEvents } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
