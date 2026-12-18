@@ -200,6 +200,12 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getBillingInvoiceSummary",
   },
   {
+    name: "billing.provider_events.get",
+    description: "Get safe processing metadata for one provider event in the authenticated tenant; webhook payloads and signatures are never returned.",
+    inputSchema: { type: "object", properties: { eventId: { type: "string", minLength: 1, maxLength: 128 } }, required: ["eventId"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderEvent",
+  },
+  {
     name: "billing.provider_events.list",
     description: "List provider event processing metadata for the authenticated tenant without exposing webhook payloads.",
     inputSchema: { type: "object", properties: {
