@@ -92,6 +92,28 @@ export async function getAuditResourceSummary(db,tenantId,{since,until}={}) {
   }))};
 }
 
+export async function getAuditOutcomeSummary(db,tenantId,{since,until}={}) {
+  validateAuditSummaryRange(tenantId,{since,until});
+  const result=await db.prepare(
+    "SELECT outcome,COUNT(*) AS event_count,MIN(occurred_at) AS first_occurred_at,MAX(occurred_at) AS last_occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? GROUP BY outcome ORDER BY outcome ASC"
+  ).bind(tenantId,since,until).all();
+  return {period:{since,until},groups:(result.results||[]).map(row=>({
+    outcome:row.outcome,eventCount:Number(row.event_count||0),
+    firstOccurredAt:row.first_occurred_at,lastOccurredAt:row.last_occurred_at,
+  }))};
+}
+
+export async function getAuditTopActions(db,tenantId,{since,until,limit=20}={}) {
+  validateAuditSummaryRange(tenantId,{since,until});
+  if(!Number.isInteger(limit)||limit<1||limit>50)throw new RangeError("limit must be 1-50");
+  const result=await db.prepare(
+    "SELECT action,outcome,COUNT(*) AS event_count,MAX(occurred_at) AS last_occurred_at FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? GROUP BY action,outcome ORDER BY event_count DESC,action ASC,outcome ASC LIMIT ?"
+  ).bind(tenantId,since,until,limit).all();
+  return {period:{since,until},items:(result.results||[]).map(row=>({
+    action:row.action,outcome:row.outcome,eventCount:Number(row.event_count||0),lastOccurredAt:row.last_occurred_at,
+  }))};
+}
+
 export async function listAuditEvents(db, tenantId, options = {}) {
   if (typeof tenantId !== "string" || !ID.test(tenantId)) throw new TypeError("tenantId is invalid");
   const limit = options.limit ?? 50;
