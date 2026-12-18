@@ -109,7 +109,6 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:cancel", service: "cancelTask",
   },
   {
-  {
     name: "api_keys.create",
     description: "Create a tenant API key. The raw key is returned once; store it securely and never log it.",
     inputSchema: { type: "object", properties: {
