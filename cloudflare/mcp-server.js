@@ -403,6 +403,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "keys:read", service: "getApiKeyScopeDistribution",
   },
+  {
+    name: "audit.events.hourly_summary",
+    description: "Summarize tenant audit events by UTC hour, action and outcome over a bounded 31-day window.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditHourlySummary",
+  },
+  {
+    name: "audit.events.top_actors",
+    description: "Rank tenant audit actors by event volume with denied/failure counts and no event metadata.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditTopActors",
+  },
+  {
+    name: "audit.events.denial_daily",
+    description: "Summarize denied tenant audit events by UTC day and action.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditDenialDaily",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
