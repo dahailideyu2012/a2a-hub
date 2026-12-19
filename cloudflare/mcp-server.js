@@ -385,6 +385,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "usage:read", service: "getUsageSummary",
   },
+  {
+    name: "api_keys.expiry_horizon",
+    description: "Summarize active tenant API keys by expiry horizon, including expired, 7/30/90-day and non-expiring buckets.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyExpiryHorizon",
+  },
+  {
+    name: "api_keys.age_summary",
+    description: "Summarize active tenant API keys by age buckets measured from creation time.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyAgeSummary",
+  },
+  {
+    name: "api_keys.scope_distribution",
+    description: "Count active tenant API keys by granted scope without exposing key material or identifiers.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyScopeDistribution",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
