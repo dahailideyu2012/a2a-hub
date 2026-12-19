@@ -616,3 +616,31 @@ test("task outbox and execution lease analytics enforce tasks scope and tenant f
  for(const item of calls)assert.ok(names.includes(item.name));
  assert.equal(new Set(names).size,names.length);
 });
+
+test("task dispatch health analytics enforce tasks scope, tenant fences and registry uniqueness",async()=>{
+ const db=dbMock({keyScopes:["tasks:read"]});
+ const calls=[
+  {name:"tasks.outbox_dispatch_latency",args:{since:100,until:200},match:"status='dispatched' AND dispatched_at IS NOT NULL"},
+  {name:"tasks.outbox_retry_buckets",args:{},match:"FROM task_outbox WHERE tenant_id=? GROUP BY status,attempt_bucket"},
+  {name:"tasks.execution_attempt_summary",args:{},match:"FROM a2a_tasks WHERE tenant_id=? AND status IN ('submitted','working','completed','failed')"},
+ ];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9300+i,method:"tools/call",params:{name:item.name,arguments:item.args}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match));
+  assert.ok(query,item.name);
+  assert.ok(query.args.includes("tenant-1"),item.name);
+ }
+ const denied=dbMock({keyScopes:["usage:read"]});
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9310+i,method:"tools/call",params:{name:item.name,arguments:item.args}}}),{A2A_HUB_DB:denied});
+  assert.equal((await response.json()).result.isError,true,item.name);
+  assert.equal(denied.calls.some(x=>x.sql?.includes(item.match)),false,item.name);
+ }
+ const listed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9320,method:"tools/list"}}),{A2A_HUB_DB:db});
+ const names=(await listed.json()).result.tools.map(x=>x.name);
+ for(const item of calls)assert.ok(names.includes(item.name));
+ assert.equal(new Set(names).size,names.length);
+});
