@@ -539,3 +539,31 @@ test("Remote MCP invoice collection analytics enforce billing scope and tenant f
  const names=(await listed.json()).result.tools.map(x=>x.name);
  for(const item of calls)assert.ok(names.includes(item.name));
 });
+
+
+test("Remote MCP Agent operations analytics enforce dual scopes and tenant fences", async () => {
+ const db=dbMock({keyScopes:["agents:read","usage:read"]});
+ const calls=[
+  {name:"agents.inventory_summary",args:{},match:"FROM agents WHERE tenant_id=?"},
+  {name:"agents.activity_daily",args:{since:100,until:200},match:"FROM usage_events u INNER JOIN agents a"},
+  {name:"agents.idle_summary",args:{since:100,until:200},match:"FROM agents a LEFT JOIN usage_events"},
+ ];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:5100+i,method:"tools/call",params:{name:item.name,arguments:item.args}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match));
+  assert.ok(query,item.name);
+  assert.ok(query.args.includes("tenant-1"),item.name);
+ }
+ for(const name of ["agents.activity_daily","agents.idle_summary"]){
+  const denied=dbMock({keyScopes:["agents:read"]});
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:5110,method:"tools/call",params:{name,arguments:{since:100,until:200}}}}),{A2A_HUB_DB:denied});
+  assert.equal((await response.json()).result.isError,true,name);
+  assert.equal(denied.calls.some(x=>x.sql?.includes("usage_events")),false,name);
+ }
+ const listed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:5120,method:"tools/list"}}),{A2A_HUB_DB:db});
+ const names=(await listed.json()).result.tools.map(x=>x.name);
+ for(const item of calls)assert.ok(names.includes(item.name));
+ assert.equal(new Set(names).size,names.length);
+});
