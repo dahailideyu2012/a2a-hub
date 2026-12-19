@@ -565,3 +565,27 @@ test("Remote MCP API key operations analytics enforce keys scope and tenant fenc
  for(const item of calls)assert.ok(names.includes(item.name));
  assert.equal(new Set(names).size,names.length);
 });
+
+
+test("agents:read analytics tools enforce scope, tenant fences and registry uniqueness",async()=>{
+ const db=dbMock({keyScopes:["agents:read"]});
+ const calls=[  {name:"agents.capability_summary",match:"FROM agents a"},
+  {name:"agents.endpoint_summary",match:"FROM agents WHERE tenant_id=?"},
+  {name:"agents.registration_daily",match:"FROM agents WHERE tenant_id=? AND created_at>=?"}];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8100+i,method:"tools/call",params:{name:item.name,arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match));
+  assert.ok(query,item.name);
+  assert.ok(query.args.includes("tenant-1"),item.name);
+ }
+ const denied=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8110,method:"tools/call",params:{name:calls[0].name,arguments:{}}}}),{A2A_HUB_DB:denied});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(denied.calls.some(x=>x.sql?.includes(calls[0].match)),false);
+ const listed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8120,method:"tools/list"}}),{A2A_HUB_DB:db});
+ const names=(await listed.json()).result.tools.map(x=>x.name);
+ for(const item of calls)assert.ok(names.includes(item.name));
+ assert.equal(new Set(names).size,names.length);
+});

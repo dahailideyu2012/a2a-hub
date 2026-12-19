@@ -403,6 +403,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "keys:read", service: "getApiKeyScopeDistribution",
   },
+  {
+    name: "agents.capability_summary",
+    description: "Count tenant Agents by declared boolean capability and named skill without exposing endpoints.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentCapabilitySummary",
+  },
+  {
+    name: "agents.endpoint_summary",
+    description: "Summarize endpoint configuration presence by Agent status without returning endpoint URLs.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentEndpointSummary",
+  },
+  {
+    name: "agents.registration_daily",
+    description: "Summarize Agent registrations by UTC day, protocol and status over a bounded 366-day window.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentRegistrationDaily",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
