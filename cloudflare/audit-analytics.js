@@ -2,7 +2,7 @@ const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const DAY=86400;
 function validTenant(tenantId){if(typeof tenantId!=="string"||!ID.test(tenantId))throw new TypeError("tenantId is invalid");}
 function validRange(tenantId,{since,until}={}){validTenant(tenantId);if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since)throw new RangeError("audit analytics range is invalid");if(until-since>366*DAY)throw new RangeError("audit analytics range exceeds 366 days");}
-export async function getAuditActorOutcomeDaily(db,tenantId,{since,until}={}){
+export async function getAuditOutcomeDaily(db,tenantId,{since,until}={}){
  validRange(tenantId,{since,until});
  const result=await db.prepare("SELECT strftime('%Y-%m-%d',occurred_at,'unixepoch') AS day,outcome,COUNT(*) AS event_count FROM audit_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? GROUP BY day,outcome ORDER BY day ASC,outcome ASC").bind(tenantId,since,until).all();
  return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,outcome:r.outcome,eventCount:Number(r.event_count||0)}))};
