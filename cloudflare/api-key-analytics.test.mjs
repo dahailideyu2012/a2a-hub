@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
+import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily, getApiKeyLastUsedDaily, getApiKeyExpiryDaily, getApiKeyPrivilegeTierSummary } from "./api-key-analytics.js";
 
 function dbMock(rows = []) {
   const calls = [];
@@ -57,7 +57,7 @@ test("API key last-used daily groups historical use by UTC day and status", asyn
   assert.match(db.calls[0].sql, /last_used_at>=\? AND last_used_at</);
   assert.match(db.calls[0].sql, /GROUP BY day,status/);
   const bad = dbMock();
-  await assert.rejects(() => getApiKeyLastUsedDaily(bad, "tenant-1", { since: 0, until: 367 * DAY }), /366 days/);
+  await assert.rejects(() => getApiKeyLastUsedDaily(bad, "tenant-1", { since: 0, until: 367 * 86400 }), /366 days/);
   assert.equal(bad.calls.length, 0);
 });
 
