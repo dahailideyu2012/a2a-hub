@@ -298,7 +298,7 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getSubscriptionChurnDaily",
   },
   {
-    name: "billing.subscriptions.activation_daily",
+    name: "billing.subscriptions.created_daily",
     description: "Read daily subscription creation counts grouped by plan, provider and lifecycle status over a bounded UTC period.",
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, provider: { type: "string", maxLength: 128 }, planCode: { type: "string", maxLength: 128 } }, required: ["since","until"], additionalProperties: false },
     scope: "billing:read", service: "getSubscriptionActivationDaily",
