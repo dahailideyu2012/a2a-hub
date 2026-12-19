@@ -71,3 +71,10 @@ export async function getTaskExecutionAttemptsDaily(db,tenantId,{since,until}={}
   .bind(tenantId,since,until).all();
  return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,status:r.status,attemptBucket:r.attempt_bucket,taskCount:Number(r.task_count||0),totalAttempts:Number(r.total_attempts||0),maxAttempts:Number(r.max_attempts||0)}))};
 }
+
+export async function getTaskCompletionDaily(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',completed_at,'unixepoch') AS day,COUNT(*) AS task_count,AVG(completed_at-created_at) AS average_seconds,MIN(completed_at-created_at) AS minimum_seconds,MAX(completed_at-created_at) AS maximum_seconds FROM a2a_tasks WHERE tenant_id=? AND status='completed' AND completed_at IS NOT NULL AND completed_at>=created_at AND completed_at>=? AND completed_at<? GROUP BY day ORDER BY day ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,taskCount:Number(r.task_count||0),averageSeconds:r.average_seconds==null?null:Number(r.average_seconds),minimumSeconds:r.minimum_seconds==null?null:Number(r.minimum_seconds),maximumSeconds:r.maximum_seconds==null?null:Number(r.maximum_seconds)}))};
+}
