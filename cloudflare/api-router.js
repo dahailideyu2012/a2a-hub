@@ -2,7 +2,7 @@ import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, rev
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
-import { getAgentRegistryStatusSummary, getAgentRegistryCreatedDaily, getAgentRegistryActivityDaily } from "./agent-registry-analytics.js";
+import { getAgentRegistryStatusSummary, getAgentRegistryCreatedDaily, getAgentRegistryActivityDaily, getAgentRegistryEndpointCoverage } from "./agent-registry-analytics.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getUsageEvent, getAgentUsageDailySeries, getApiKeyUsageDailySeries, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent, getUsageDailySummary, getUsageEventTypeSummary, getUsageHourlySummary, getUsageAgentSummary, getUsageApiKeySummary } from "./usage-metering.js";
@@ -152,6 +152,10 @@ export async function routeApiRequest(request, env) {
           getAgentRegistryStatusSummary: (authIdentity) => {
             if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
             return getAgentRegistryStatusSummary(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getAgentRegistryEndpointCoverage: (authIdentity) => {
+            if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
+            return getAgentRegistryEndpointCoverage(env.A2A_HUB_DB, authIdentity.tenantId);
           },
           getAgentRegistryCreatedDaily: (authIdentity, args) => {
             if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
