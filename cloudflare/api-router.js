@@ -14,6 +14,7 @@ import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryReque
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate } from "./billing-analytics.js";
+import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution } from "./api-key-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -208,6 +209,18 @@ export async function routeApiRequest(request, env) {
           getInvoiceCollectionRate: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getInvoiceCollectionRate(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getApiKeyExpiryHorizon: (authIdentity) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyExpiryHorizon(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getApiKeyAgeSummary: (authIdentity) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyAgeSummary(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getApiKeyScopeDistribution: (authIdentity) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyScopeDistribution(env.A2A_HUB_DB, authIdentity.tenantId);
           },
           getBillingProviderEventSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
