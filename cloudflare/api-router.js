@@ -10,6 +10,7 @@ import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
   listBillingProviderEvents, getBillingProviderEvent, getBillingProviderEventSummary, getBillingProviderEventDailySummary, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
 } from "./subscription-billing.js";
+import { getSubscriptionPlanMix, getSubscriptionChurnDaily, getSubscriptionCreatedDaily } from "./subscription-analytics.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent, listSubscriptionEvents } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
@@ -179,6 +180,18 @@ export async function routeApiRequest(request, env) {
           getBillingSubscription: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getBillingSubscription(env.A2A_HUB_DB, authIdentity.tenantId, args.subscriptionId);
+          },
+          getSubscriptionPlanMix: (authIdentity) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getSubscriptionPlanMix(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getSubscriptionChurnDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getSubscriptionChurnDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getSubscriptionCreatedDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getSubscriptionCreatedDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingSubscriptionSummary: (authIdentity) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
