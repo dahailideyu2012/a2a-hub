@@ -15,7 +15,7 @@ test("API key expiry horizon uses exact UTC-second boundaries and active tenant 
   assert.deepEqual(db.calls[0].args, [now, now + 7 * 86400, now + 30 * 86400, now + 90 * 86400, "tenant-1"]);
   assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND status='active'/);
   assert.match(db.calls[0].sql, /expires_at IS NULL/);
-  assert.equal((db.calls[0].sql.match(/expires_at<=\\?/g) || []).length, 3);
+  assert.equal((db.calls[0].sql.match(/expires_at<=\\?/g) || []).length, 4);
 });
 
 test("API key age summary groups active keys into deterministic age buckets", async () => {
