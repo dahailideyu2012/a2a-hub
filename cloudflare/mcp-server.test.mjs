@@ -188,3 +188,19 @@ test("agents.usage_events.get requires usage:read and rejects tenant overrides",
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+test("Agent registry analytics tools require agents:read and reject caller tenant fields", async()=>{
+ const handle=createMcpHandler({services:{
+  getAgentRegistryStatusSummary:async(auth)=>({tenantId:auth.tenantId}),
+  getAgentRegistryCreatedDaily:async(auth,args)=>({tenantId:auth.tenantId,args}),
+  getAgentRegistryActivityDaily:async(auth,args)=>({tenantId:auth.tenantId,args}),
+ }});
+ const listed=await (await handle(req({jsonrpc:"2.0",id:601,method:"tools/list"}),{tenantId:"tenant-9",scopes:["agents:read"]})).json();
+ for(const name of ["agents.registry.status_summary","agents.registry.created_daily","agents.registry.activity_daily"]) assert.ok(listed.result.tools.some(t=>t.name===name));
+ const allowed=await (await handle(req({jsonrpc:"2.0",id:602,method:"tools/call",params:{name:"agents.registry.created_daily",arguments:{since:10,until:20}}}),{tenantId:"tenant-9",scopes:["agents:read"]})).json();
+ assert.equal(allowed.result.structuredContent.tenantId,"tenant-9");
+ const denied=await (await handle(req({jsonrpc:"2.0",id:603,method:"tools/call",params:{name:"agents.registry.status_summary",arguments:{}}}),{tenantId:"tenant-9",scopes:["messages:read"]})).json();
+ assert.equal(denied.result.isError,true);
+ const extra=await (await handle(req({jsonrpc:"2.0",id:604,method:"tools/call",params:{name:"agents.registry.activity_daily",arguments:{since:10,until:20,tenantId:"tenant-evil"}}}),{tenantId:"tenant-9",scopes:["agents:read"]})).json();
+ assert.equal(extra.error.code,-32602);
+});
