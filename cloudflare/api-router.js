@@ -8,6 +8,7 @@ import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getUsageEvent, getAgentUsageDailySeries, getApiKeyUsageDailySeries, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent, getUsageDailySummary, getUsageEventTypeSummary, getUsageHourlySummary, getUsageAgentSummary, getUsageApiKeySummary } from "./usage-metering.js";
 import { handleAuditRequest, getAuditEvent, getAuditDailySummary, getAuditActorSummary, getAuditResourceSummary, getAuditOutcomeSummary, getAuditTopActions } from "./api-key-audit.js";
 import { getAuditOutcomeDaily, getAuditResourceTypeDaily, getAuditFailureAgeSummary } from "./audit-analytics.js";
+import { getAuditActionRiskDaily, getAuditActionRiskSummary, getAuditResourceRiskSummary } from "./audit-risk-analytics.js";
 import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
   listBillingProviderEvents, getBillingProviderEvent, getBillingProviderEventSummary, getBillingProviderEventDailySummary, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
@@ -411,6 +412,18 @@ export async function routeApiRequest(request, env) {
           getAuditFailureAgeSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
             return getAuditFailureAgeSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAuditActionRiskDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
+            return getAuditActionRiskDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAuditActionRiskSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
+            return getAuditActionRiskSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAuditResourceRiskSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
+            return getAuditResourceRiskSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getUsageDailySummary: (authIdentity, args) => { if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope"); return getUsageDailySummary(env.A2A_HUB_DB, authIdentity.tenantId, args); },
           getUsageEventTypeSummary: (authIdentity, args) => { if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope"); return getUsageEventTypeSummary(env.A2A_HUB_DB, authIdentity.tenantId, args); },
