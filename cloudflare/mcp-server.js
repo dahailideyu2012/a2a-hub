@@ -554,6 +554,24 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:read", service: "getTaskExecutionLeaseSummary",
   },
   {
+    name: "tasks.outbox_age_summary",
+    description: "Summarize task outbox record age and retry attempts by dispatch status using a bounded as-of window.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 }, maxAgeSeconds: { type: "integer", minimum: 1, maximum: 31622400 } }, required: ["asOf"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOutboxAgeSummary",
+  },
+  {
+    name: "tasks.outbox_next_attempt_daily",
+    description: "Summarize scheduled task outbox retry times by UTC day and status over a bounded range.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOutboxNextAttemptDaily",
+  },
+  {
+    name: "tasks.execution_lease_expiry_daily",
+    description: "Summarize working task execution lease expirations by UTC day and current active/expired state.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, asOf: { type: "integer", minimum: 0 } }, required: ["since", "until", "asOf"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskExecutionLeaseExpiryDaily",
+  },
+  {
     name: "messages.status_summary",
     description: "Summarize authenticated-tenant message counts and creation bounds by lifecycle status.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
