@@ -290,6 +290,24 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getInvoiceCollectionRate",
   },
   {
+    name: "billing.invoices.issued_daily",
+    description: "Summarize tenant invoice counts and integer minor-unit amounts due by UTC issue day, status, currency and provider.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since","until"], additionalProperties: false },
+    scope: "billing:read", service: "getInvoiceIssuedDaily",
+  },
+  {
+    name: "billing.invoices.outstanding_daily",
+    description: "Summarize positive unpaid balances for open tenant invoices by UTC issue day, currency and provider.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since","until"], additionalProperties: false },
+    scope: "billing:read", service: "getInvoiceOutstandingDaily",
+  },
+  {
+    name: "billing.invoices.payment_latency_daily",
+    description: "Summarize paid tenant invoice processing latency by UTC payment day, currency and provider, excluding invalid negative durations.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since","until"], additionalProperties: false },
+    scope: "billing:read", service: "getInvoicePaymentLatencyDaily",
+  },
+  {
     name: "billing.subscriptions.renewal_horizon",
     description: "Summarize active, trialing and past-due tenant subscriptions by current-period renewal horizon, plan and status.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
