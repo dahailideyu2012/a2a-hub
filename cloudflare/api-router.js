@@ -17,7 +17,7 @@ import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate, getSubscriptionRenewalHorizon, getSubscriptionCreatedDaily, getBillingProviderFailureDaily } from "./billing-analytics.js";
 import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
-import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary, getTaskExecutionAttemptsDaily } from "./task-analytics.js";
+import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary, getTaskExecutionAttemptsDaily, getTaskCompletionDaily } from "./task-analytics.js";
 import { getMessageStatusSummary, getMessageCreatedDaily, getMessageDeliveryHealth } from "./message-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
@@ -301,6 +301,10 @@ export async function routeApiRequest(request, env) {
           getTaskExecutionAttemptsDaily: (authIdentity, args) => {
             if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
             return getTaskExecutionAttemptsDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getTaskCompletionDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskCompletionDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getMessageStatusSummary: (authIdentity) => {
             if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
