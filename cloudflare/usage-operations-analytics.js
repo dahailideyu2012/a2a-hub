@@ -33,7 +33,7 @@ export async function getUsagePeriodComparison(db, tenantId, { since, until } = 
     ...item,
     eventCountDelta: item.currentEventCount - item.previousEventCount,
     unitDelta: item.currentUnits - item.previousUnits,
-    unitChangeBps: item.previousUnits > 0 ? Math.round((item.currentUnits - item.previousUnits) * 10000 / item.previousUnits) : null,
+    unitChangeBps: item.previousUnits > 0 ? Math.round((item.currentUnits / item.previousUnits - 1) * 10000) : null,
   }));
   return { previousPeriod: { since: previousSince, until: since }, currentPeriod: { since, until }, groups: items };
 }
