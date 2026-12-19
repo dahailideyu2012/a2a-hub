@@ -68,6 +68,24 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "getAgentRegistryEndpointCoverage",
   },
   {
+    name: "agents.registry.age_summary",
+    description: "Summarize tenant Agent registration age by status and protocol using deterministic age buckets.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 2592000 } }, required: ["asOf"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentRegistryAgeSummary",
+  },
+  {
+    name: "agents.registry.last_update_age_summary",
+    description: "Summarize tenant Agent record update age by status and protocol; this measures record updates, not runtime heartbeats.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 2592000 } }, required: ["asOf"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentRegistryLastUpdateAgeSummary",
+  },
+  {
+    name: "agents.registry.endpoint_coverage_daily",
+    description: "Summarize endpoint configuration coverage for Agent registration cohorts by UTC creation day, status and protocol.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentRegistryEndpointCoverageDaily",
+  },
+  {
     name: "agents.registry.status_summary",
     description: "Summarize authenticated-tenant Agent inventory by status and protocol.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

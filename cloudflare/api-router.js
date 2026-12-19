@@ -2,7 +2,7 @@ import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, rev
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
-import { getAgentRegistryStatusSummary, getAgentRegistryCreatedDaily, getAgentRegistryActivityDaily, getAgentRegistryEndpointCoverage } from "./agent-registry-analytics.js";
+import { getAgentRegistryStatusSummary, getAgentRegistryCreatedDaily, getAgentRegistryActivityDaily, getAgentRegistryEndpointCoverage, getAgentRegistryAgeSummary, getAgentRegistryLastUpdateAgeSummary, getAgentRegistryEndpointCoverageDaily } from "./agent-registry-analytics.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
 import { handleUsageRequest, handleAgentUsageRequest, handleAgentUsageEventsRequest, handleAgentUsageDailyRequest, handleApiKeyUsageDailyRequest, handleApiKeyUsageSummaryRequest, handleApiKeyUsageEventsRequest, handleApiKeyUsageEventDetailRequest, handleAgentUsageEventDetailRequest, getUsageSummary, getUsageEvent, getAgentUsageDailySeries, getApiKeyUsageDailySeries, listApiKeyUsageEvents, getApiKeyUsageEvent, getAgentUsageEvent, getUsageDailySummary, getUsageEventTypeSummary, getUsageHourlySummary, getUsageAgentSummary, getUsageApiKeySummary } from "./usage-metering.js";
@@ -164,6 +164,18 @@ export async function routeApiRequest(request, env) {
           getAgentRegistryActivityDaily: (authIdentity, args) => {
             if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
             return getAgentRegistryActivityDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAgentRegistryAgeSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
+            return getAgentRegistryAgeSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAgentRegistryLastUpdateAgeSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
+            return getAgentRegistryLastUpdateAgeSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAgentRegistryEndpointCoverageDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
+            return getAgentRegistryEndpointCoverageDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           sendMessage: (authIdentity, args) => createMessage(env.A2A_HUB_DB, authIdentity, args),
           submitTask: (authIdentity, args) => submitTask(env.A2A_HUB_DB, authIdentity, args),
