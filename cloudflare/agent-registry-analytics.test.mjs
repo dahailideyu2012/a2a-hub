@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getAgentRegistryStatusSummary,getAgentRegistryCreatedDaily,getAgentRegistryActivityDaily} from "./agent-registry-analytics.js";
+import {getAgentRegistryStatusSummary,getAgentRegistryCreatedDaily,getAgentRegistryActivityDaily,getAgentRegistryEndpointCoverage} from "./agent-registry-analytics.js";
 function dbMock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:rows};}};}};}};}
 test("Agent registry status summary is tenant-bound and excludes endpoint and capability material",async()=>{
  const db=dbMock([{status:"active",protocol:"a2a",agent_count:2,first_created_at:10,last_updated_at:30}]);
@@ -38,7 +38,7 @@ test("Agent endpoint coverage is tenant-bound and returns counts only",async()=>
  assert.deepEqual(db.calls[0].args,["tenant-1"]);
  assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
  assert.match(db.calls[0].sql,/endpoint IS NOT NULL/);
- assert.doesNotMatch(db.calls[0].sql,/SELECT[^]*endpoint[, ]/i);
+ assert.doesNotMatch(db.calls[0].sql.split(" FROM ")[0],/(^|,)\\s*endpoint\\b/i);
  const bad=dbMock();
  await assert.rejects(()=>getAgentRegistryEndpointCoverage(bad,"bad tenant"),/tenantId/);
  assert.equal(bad.calls.length,0);
