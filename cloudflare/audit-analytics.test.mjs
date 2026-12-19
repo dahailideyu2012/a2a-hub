@@ -1,0 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {getAuditHourlySummary,getAuditTopActors,getAuditDenialDaily} from "./audit-analytics.js";
+function mock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {sql,args,async all(){calls.push({sql,args});return {results:rows};}};}};}};}
+test("audit hourly summary is tenant-fenced and bounded to 31 days",async()=>{const db=mock([{hour:"2026-01-01T01:00:00Z",action:"key.read",outcome:"success",event_count:2}]);const r=await getAuditHourlySummary(db,"tenant-1",{since:100,until:200});assert.equal(r.hours[0].eventCount,2);assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);});
+test("audit top actors returns aggregate counts only with bounded limit",async()=>{const db=mock([{actor_key_id:"key-1",event_count:4,denied_count:1,failure_count:2,last_occurred_at:190}]);const r=await getAuditTopActors(db,"tenant-1",{since:100,until:200,limit:10});assert.equal(r.items[0].deniedCount,1);assert.match(db.calls[0].sql,/actor_key_id IS NOT NULL/);assert.match(db.calls[0].sql,/LIMIT \?/);assert.deepEqual(db.calls[0].args,["tenant-1",100,200,10]);});
+test("audit denial daily selects denied outcomes only",async()=>{const db=mock();await getAuditDenialDaily(db,"tenant-1",{since:100,until:200});assert.match(db.calls[0].sql,/outcome='denied'/);});
+test("audit analytics reject invalid ranges before database access",async()=>{const db=mock();await assert.rejects(()=>getAuditHourlySummary(db,"tenant-1",{since:0,until:32*86400+1}),/range/);await assert.rejects(()=>getAuditTopActors(db,"bad tenant",{since:1,until:2}),/tenantId/);assert.equal(db.calls.length,0);});
