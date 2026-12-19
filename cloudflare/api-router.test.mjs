@@ -571,7 +571,7 @@ test("agents:read analytics tools enforce scope, tenant fences and registry uniq
  const db=dbMock({keyScopes:["agents:read"]});
  const calls=[  {name:"agents.capability_summary",match:"FROM agents a"},
   {name:"agents.endpoint_summary",match:"FROM agents WHERE tenant_id=?"},
-  {name:"agents.registration_daily",match:"FROM agents WHERE tenant_id=?"}];
+  {name:"agents.registration_daily",match:"FROM agents WHERE tenant_id=? AND created_at>=?"}];
  for(let i=0;i<calls.length;i++){
   const item=calls[i];
   const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8100+i,method:"tools/call",params:{name:item.name,arguments:item.name==="agents.registration_daily"?{since:100,until:200}:{}}}}),{A2A_HUB_DB:db});
