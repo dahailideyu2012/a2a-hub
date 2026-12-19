@@ -385,6 +385,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "usage:read", service: "getUsageSummary",
   },
+  {
+    name: "usage.period_comparison",
+    description: "Compare tenant usage by event type across two adjacent equal-length periods; comparison windows are limited to 183 days.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 1 }, until: { type: "integer", minimum: 1 } }, required: ["since","until"], additionalProperties: false },
+    scope: "usage:read", service: "getUsagePeriodComparison",
+  },
+  {
+    name: "usage.quota_projection",
+    description: "Project current-month tenant usage against the plan allowance using observed month-to-date consumption; this is a unit forecast, not a price estimate.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "usage:read", service: "getUsageQuotaProjection",
+  },
+  {
+    name: "usage.peak_days",
+    description: "Rank tenant usage days by units and event count over a bounded period with a maximum 10-row result.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["since","until"], additionalProperties: false },
+    scope: "usage:read", service: "getUsagePeakDays",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
