@@ -530,6 +530,12 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:read", service: "getTaskExecutionLeaseSummary",
   },
   {
+    name: "tasks.execution_attempts_daily",
+    description: "Summarize tenant task execution-attempt counts by UTC creation day, lifecycle status and deterministic attempt bucket.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskExecutionAttemptsDaily",
+  },
+  {
     name: "messages.status_summary",
     description: "Summarize authenticated-tenant message counts and creation bounds by lifecycle status.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
