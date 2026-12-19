@@ -63,3 +63,26 @@ export async function getTaskExecutionLeaseSummary(db,tenantId,{asOf}={}){
  const result=await db.prepare("SELECT CASE WHEN execution_lease_until<=? THEN 'expired' ELSE 'active' END AS lease_state,COUNT(*) AS task_count,SUM(execution_attempts) AS total_attempts,MIN(execution_lease_until) AS earliest_lease_until,MAX(execution_lease_until) AS latest_lease_until FROM a2a_tasks WHERE tenant_id=? AND status='working' AND execution_lease_until IS NOT NULL GROUP BY lease_state ORDER BY CASE lease_state WHEN 'expired' THEN 0 ELSE 1 END").bind(asOf,tenantId).all();
  return {asOf,groups:(result.results||[]).map(r=>({leaseState:r.lease_state,taskCount:Number(r.task_count||0),totalAttempts:Number(r.total_attempts||0),earliestLeaseUntil:r.earliest_lease_until,latestLeaseUntil:r.latest_lease_until}))};
 }
+
+
+export async function getTaskOutboxAgeSummary(db,tenantId,{asOf,maxAgeSeconds=30*86400}={}){
+ const {since}=validateAsOf(tenantId,{asOf,maxAgeSeconds});
+ const result=await db.prepare("SELECT status,CASE WHEN created_at>=? THEN '0-1h' WHEN created_at>=? THEN '1-24h' WHEN created_at>=? THEN '1-7d' ELSE '7d+' END AS age_bucket,COUNT(*) AS outbox_count,SUM(COALESCE(attempts,0)) AS total_attempts,MAX(COALESCE(attempts,0)) AS max_attempts,MIN(created_at) AS first_created_at,MAX(created_at) AS last_created_at FROM task_outbox WHERE tenant_id=? AND created_at>=? AND created_at<=? GROUP BY status,age_bucket ORDER BY status ASC,CASE age_bucket WHEN '0-1h' THEN 0 WHEN '1-24h' THEN 1 WHEN '1-7d' THEN 2 ELSE 3 END ASC")
+  .bind(asOf-3600,asOf-86400,asOf-7*86400,tenantId,since,asOf).all();
+ return {asOf,since,groups:(result.results||[]).map(r=>({status:r.status,ageBucket:r.age_bucket,outboxCount:Number(r.outbox_count||0),totalAttempts:Number(r.total_attempts||0),maxAttempts:Number(r.max_attempts||0),firstCreatedAt:r.first_created_at,lastCreatedAt:r.last_created_at}))};
+}
+
+export async function getTaskOutboxNextAttemptDaily(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',next_attempt_at,'unixepoch') AS day,status,COUNT(*) AS outbox_count,MIN(next_attempt_at) AS earliest_next_attempt_at,MAX(next_attempt_at) AS latest_next_attempt_at FROM task_outbox WHERE tenant_id=? AND next_attempt_at IS NOT NULL AND next_attempt_at>=? AND next_attempt_at<? GROUP BY day,status ORDER BY day ASC,status ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,status:r.status,outboxCount:Number(r.outbox_count||0),earliestNextAttemptAt:r.earliest_next_attempt_at,latestNextAttemptAt:r.latest_next_attempt_at}))};
+}
+
+export async function getTaskExecutionLeaseExpiryDaily(db,tenantId,{since,until,asOf}={}){
+ validate(tenantId,{since,until});
+ if(!Number.isSafeInteger(asOf)||asOf<0)throw new RangeError("lease expiry asOf is invalid");
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',execution_lease_until,'unixepoch') AS day,CASE WHEN execution_lease_until<=? THEN 'expired' ELSE 'active' END AS lease_state,COUNT(*) AS task_count,SUM(COALESCE(execution_attempts,0)) AS total_attempts FROM a2a_tasks WHERE tenant_id=? AND status='working' AND execution_lease_until IS NOT NULL AND execution_lease_until>=? AND execution_lease_until<? GROUP BY day,lease_state ORDER BY day ASC,CASE lease_state WHEN 'expired' THEN 0 ELSE 1 END ASC")
+  .bind(asOf,tenantId,since,until).all();
+ return {period:{since,until},asOf,days:(result.results||[]).map(r=>({day:r.day,leaseState:r.lease_state,taskCount:Number(r.task_count||0),totalAttempts:Number(r.total_attempts||0)}))};
+}
