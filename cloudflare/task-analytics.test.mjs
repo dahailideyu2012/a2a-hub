@@ -1,0 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {getTaskStatusSummary,getTaskCreatedDaily,getTaskCompletionLatency} from "./task-analytics.js";
+function mock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {sql,args,async all(){calls.push({sql,args});return {results:rows};},async first(){calls.push({sql,args});return rows[0]||null;}};}};}};}
+test("task status summary is tenant-fenced and time-bounded",async()=>{const db=mock([{status:"completed",task_count:2,first_created_at:110,last_created_at:190}]);const r=await getTaskStatusSummary(db,"tenant-1",{since:100,until:200});assert.equal(r.groups[0].taskCount,2);assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/FROM a2a_tasks WHERE tenant_id=\?/);});
+test("task created daily groups by UTC day and status",async()=>{const db=mock();await getTaskCreatedDaily(db,"tenant-1",{since:100,until:200});assert.match(db.calls[0].sql,/strftime\('%Y-%m-%d'/);assert.match(db.calls[0].sql,/GROUP BY day,status/);});
+test("task completion latency excludes negative and unfinished tasks",async()=>{const db=mock([{completed_count:0,average_seconds:null,minimum_seconds:null,maximum_seconds:null}]);const r=await getTaskCompletionLatency(db,"tenant-1",{since:100,until:200});assert.equal(r.averageSeconds,null);assert.match(db.calls[0].sql,/status='completed'/);assert.match(db.calls[0].sql,/completed_at>=created_at/);});
+test("task analytics reject invalid range before query",async()=>{const db=mock();await assert.rejects(()=>getTaskStatusSummary(db,"tenant-1",{since:1,until:1}),/range/);assert.equal(db.calls.length,0);});

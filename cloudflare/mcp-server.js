@@ -403,6 +403,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "keys:read", service: "getApiKeyScopeDistribution",
   },
+  {
+    name: "tasks.status_summary",
+    description: "Summarize tenant A2A task counts and creation bounds by lifecycle status.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskStatusSummary",
+  },
+  {
+    name: "tasks.created_daily",
+    description: "Summarize tenant A2A task creation counts by UTC day and status.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskCreatedDaily",
+  },
+  {
+    name: "tasks.completion_latency",
+    description: "Summarize completed tenant task duration in seconds, excluding unfinished and negative durations.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskCompletionLatency",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
