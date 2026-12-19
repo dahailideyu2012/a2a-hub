@@ -13,6 +13,7 @@ import {
   listBillingProviderEvents, getBillingProviderEvent, getBillingProviderEventSummary, getBillingProviderEventDailySummary, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
 } from "./subscription-billing.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent, listSubscriptionEvents } from "./subscription-lifecycle.js";
+import { getSubscriptionEventDailySummary, getSubscriptionTransitionSummary, getSubscriptionEventTypeSummary } from "./subscription-event-analytics.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate, getSubscriptionRenewalHorizon, getSubscriptionCreatedDaily, getBillingProviderFailureDaily } from "./billing-analytics.js";
@@ -245,6 +246,18 @@ export async function routeApiRequest(request, env) {
           getSubscriptionRenewalHorizon: (authIdentity) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getSubscriptionRenewalHorizon(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getSubscriptionEventDailySummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getSubscriptionEventDailySummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getSubscriptionTransitionSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getSubscriptionTransitionSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getSubscriptionEventTypeSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getSubscriptionEventTypeSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getSubscriptionCreatedDaily: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
