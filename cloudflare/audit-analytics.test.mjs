@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getAuditActorOutcomeDaily,getAuditResourceTypeDaily,getAuditFailureAgeSummary} from "./audit-analytics.js";
+import {getAuditOutcomeDaily,getAuditResourceTypeDaily,getAuditFailureAgeSummary} from "./audit-analytics.js";
 import {TOOL_DEFINITIONS} from "./mcp-server.js";
 function dbMock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:rows};}};}};}};}
 test("audit outcome daily is tenant-bound, UTC grouped and half-open",async()=>{
  const db=dbMock([{day:"2026-12-19",outcome:"denied",event_count:2}]);
- const result=await getAuditActorOutcomeDaily(db,"tenant-1",{since:100,until:200});
+ const result=await getAuditOutcomeDaily(db,"tenant-1",{since:100,until:200});
  assert.deepEqual(result.days,[{day:"2026-12-19",outcome:"denied",eventCount:2}]);
  assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
  assert.match(db.calls[0].sql,/strftime\('%Y-%m-%d',occurred_at,'unixepoch'\)/);
@@ -29,9 +29,9 @@ test("audit failure age summary uses server asOf, deterministic buckets and excl
 });
 test("audit analytics reject invalid tenant, range and asOf before database access",async()=>{
  const db=dbMock();
- await assert.rejects(()=>getAuditActorOutcomeDaily(db,"bad tenant",{since:0,until:1}),/tenantId/);
+ await assert.rejects(()=>getAuditOutcomeDaily(db,"bad tenant",{since:0,until:1}),/tenantId/);
  await assert.rejects(()=>getAuditResourceTypeDaily(db,"tenant-1",{since:2,until:1}),/range/);
- await assert.rejects(()=>getAuditActorOutcomeDaily(db,"tenant-1",{since:0,until:367*86400}),/366 days/);
+ await assert.rejects(()=>getAuditOutcomeDaily(db,"tenant-1",{since:0,until:367*86400}),/366 days/);
  await assert.rejects(()=>getAuditFailureAgeSummary(db,"tenant-1",{asOf:7*86400-1}),/7 days/);
  assert.equal(db.calls.length,0);
 });
