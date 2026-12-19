@@ -38,7 +38,7 @@ test("Agent endpoint coverage is tenant-bound and returns counts only",async()=>
  assert.deepEqual(db.calls[0].args,["tenant-1"]);
  assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
  assert.match(db.calls[0].sql,/endpoint IS NOT NULL/);
- assert.doesNotMatch(db.calls[0].sql.split(" FROM ")[0],/(^|,)\\s*endpoint\\b/i);
+ assert.doesNotMatch(db.calls[0].sql.split(" FROM ")[0],/(^|,)\s*endpoint\b/i);
  const bad=dbMock();
  await assert.rejects(()=>getAgentRegistryEndpointCoverage(bad,"bad tenant"),/tenantId/);
  assert.equal(bad.calls.length,0);
@@ -63,6 +63,6 @@ test("Agent endpoint coverage daily measures registration cohorts with bounded h
  const result=await getAgentRegistryEndpointCoverageDaily(db,"tenant-1",{since:100,until:200});
  assert.deepEqual(result.days,[{day:"2026-12-19",status:"active",protocol:"a2a",agentCount:3,endpointConfiguredCount:2,endpointMissingCount:1}]);
  assert.deepEqual(db.calls[0].args,["tenant-1",100,200]); assert.match(db.calls[0].sql,/created_at>=\? AND created_at<\?/);
- assert.doesNotMatch(db.calls[0].sql.split(" FROM ")[0],/(^|,)\\s*endpoint\\b/i);
+ assert.doesNotMatch(db.calls[0].sql.split(" FROM ")[0],/(^|,)\s*endpoint\b/i);
  const bad=dbMock(); await assert.rejects(()=>getAgentRegistryEndpointCoverageDaily(bad,"tenant-1",{since:0,until:367*86400}),/366 days/); assert.equal(bad.calls.length,0);
 });
