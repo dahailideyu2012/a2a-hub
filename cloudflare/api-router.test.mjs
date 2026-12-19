@@ -514,3 +514,21 @@ test("Remote MCP tenant usage analytics enforce scopes and tenant fences",async(
  const deniedKey=dbMock({keyScopes:["usage:read"]});const keyResponse=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:3111,method:"tools/call",params:{name:"usage.api_keys.summary",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:deniedKey});assert.equal((await keyResponse.json()).result.isError,true);assert.equal(deniedKey.calls.some(x=>x.sql?.includes("FROM api_keys k INNER JOIN usage_events")),false);
  const listed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:3112,method:"tools/list"}}),{A2A_HUB_DB:db});const names=(await listed.json()).result.tools.map(x=>x.name);for(const item of calls)assert.ok(names.includes(item.name));assert.equal(new Set(names).size,names.length);
 });
+
+
+test("Remote MCP subscription analytics enforce billing scope and tenant fences",async()=>{
+ const db=dbMock({keyScopes:["billing:read"]});
+ const calls=[
+  {name:"billing.subscriptions.plan_mix",args:{},match:"FROM subscriptions WHERE tenant_id=?"},
+  {name:"billing.subscriptions.churn_daily",args:{since:100,until:200},match:"FROM subscriptions WHERE tenant_id=? AND status='canceled'"},
+  {name:"billing.subscriptions.activation_daily",args:{since:100,until:200},match:"FROM subscriptions WHERE tenant_id=? AND created_at>=?"},
+ ];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:4200+i,method:"tools/call",params:{name:item.name,arguments:item.args}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match));assert.ok(query,item.name);assert.equal(query.args[0],"tenant-1");
+ }
+ const denied=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:4210,method:"tools/call",params:{name:"billing.subscriptions.churn_daily",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:denied});
+ assert.equal((await response.json()).result.isError,true);assert.equal(denied.calls.some(x=>x.sql?.includes("FROM subscriptions WHERE tenant_id=? AND status='canceled'")),false);
+});
