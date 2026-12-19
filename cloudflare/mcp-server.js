@@ -286,6 +286,24 @@ const TOOL_DEFINITIONS = [
   },
 
   {
+    name: "billing.subscriptions.plan_mix",
+    description: "Summarize tenant subscriptions by plan, status, provider and scheduled cancellation state.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionPlanMix",
+  },
+  {
+    name: "billing.subscriptions.churn_daily",
+    description: "Read daily canceled subscription counts grouped by plan and provider over a bounded UTC period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, provider: { type: "string", maxLength: 128 }, planCode: { type: "string", maxLength: 128 } }, required: ["since","until"], additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionChurnDaily",
+  },
+  {
+    name: "billing.subscriptions.activation_daily",
+    description: "Read daily subscription creation counts grouped by plan, provider and lifecycle status over a bounded UTC period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, provider: { type: "string", maxLength: 128 }, planCode: { type: "string", maxLength: 128 } }, required: ["since","until"], additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionActivationDaily",
+  },
+  {
     name: "billing.subscription_events.list",
     description: "List safe subscription lifecycle events in the authenticated tenant with bounded time filters and stable cursor pagination.",
     inputSchema: { type: "object", properties: {
