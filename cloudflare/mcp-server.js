@@ -62,6 +62,12 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "discoverAgents",
   },
   {
+    name: "agents.registry.endpoint_coverage",
+    description: "Summarize tenant Agent endpoint configuration coverage by lifecycle status and protocol without exposing endpoint values.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "agents:read", service: "getAgentRegistryEndpointCoverage",
+  },
+  {
     name: "agents.registry.status_summary",
     description: "Summarize authenticated-tenant Agent inventory by status and protocol.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
