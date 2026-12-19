@@ -1,0 +1,17 @@
+const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+function validate(tenantId,{since,until}={}){if(typeof tenantId!=="string"||!ID.test(tenantId))throw new TypeError("tenantId is invalid");if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since||until-since>366*86400)throw new RangeError("task analytics range is invalid");}
+export async function getTaskStatusSummary(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const result=await db.prepare("SELECT status,COUNT(*) AS task_count,MIN(created_at) AS first_created_at,MAX(created_at) AS last_created_at FROM a2a_tasks WHERE tenant_id=? AND created_at>=? AND created_at<? GROUP BY status ORDER BY status ASC").bind(tenantId,since,until).all();
+ return {period:{since,until},groups:(result.results||[]).map(r=>({status:r.status,taskCount:Number(r.task_count||0),firstCreatedAt:r.first_created_at,lastCreatedAt:r.last_created_at}))};
+}
+export async function getTaskCreatedDaily(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',created_at,'unixepoch') AS day,status,COUNT(*) AS task_count FROM a2a_tasks WHERE tenant_id=? AND created_at>=? AND created_at<? GROUP BY day,status ORDER BY day ASC,status ASC").bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,status:r.status,taskCount:Number(r.task_count||0)}))};
+}
+export async function getTaskCompletionLatency(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const row=await db.prepare("SELECT COUNT(*) AS completed_count,AVG(completed_at-created_at) AS average_seconds,MIN(completed_at-created_at) AS minimum_seconds,MAX(completed_at-created_at) AS maximum_seconds FROM a2a_tasks WHERE tenant_id=? AND status='completed' AND completed_at IS NOT NULL AND created_at>=? AND created_at<? AND completed_at>=created_at").bind(tenantId,since,until).first();
+ return {period:{since,until},completedCount:Number(row?.completed_count||0),averageSeconds:row?.average_seconds==null?null:Number(row.average_seconds),minimumSeconds:row?.minimum_seconds==null?null:Number(row.minimum_seconds),maximumSeconds:row?.maximum_seconds==null?null:Number(row.maximum_seconds)};
+}

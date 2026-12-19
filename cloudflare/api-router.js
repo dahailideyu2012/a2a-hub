@@ -15,6 +15,7 @@ import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate } from "./billing-analytics.js";
 import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution } from "./api-key-analytics.js";
+import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency } from "./task-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -221,6 +222,18 @@ export async function routeApiRequest(request, env) {
           getApiKeyScopeDistribution: (authIdentity) => {
             if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
             return getApiKeyScopeDistribution(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getTaskStatusSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskStatusSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getTaskCreatedDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskCreatedDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getTaskCompletionLatency: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskCompletionLatency(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingProviderEventSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
