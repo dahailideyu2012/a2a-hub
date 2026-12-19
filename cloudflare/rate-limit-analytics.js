@@ -4,9 +4,9 @@ const MAX_HISTORY_ROWS = 1440;
 function validateTenant(tenantId){
  if(typeof tenantId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId))throw new TypeError("tenantId is invalid");
 }
-function validateWindow({since,until,limit=MAX_HISTORY_ROWS}={}){
+function validateWindow({since,until,limit=MAX_HISTORY_ROWS}={},maxRows=MAX_HISTORY_ROWS){
  if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since||until-since>MAX_HISTORY_SECONDS)throw new RangeError("rate limit history range is invalid");
- if(!Number.isSafeInteger(limit)||limit<1||limit>MAX_HISTORY_ROWS)throw new RangeError("rate limit history limit is invalid");
+ if(!Number.isSafeInteger(limit)||limit<1||limit>maxRows)throw new RangeError("rate limit history limit is invalid");
 }
 
 export async function getRateLimitCurrentUsage(db,tenantId,{now,limit,windowSeconds=60}={}){
@@ -27,7 +27,7 @@ export async function getRateLimitWindowHistory(db,tenantId,{since,until,limit=M
 }
 
 export async function getRateLimitPeakWindows(db,tenantId,{since,until,limit=10}={}){
- validateTenant(tenantId);validateWindow({since,until,limit});
+ validateTenant(tenantId);validateWindow({since,until,limit},10);
  const result=await db.prepare("SELECT window_start,count,updated_at FROM api_rate_limits WHERE tenant_id=? AND bucket='api:v1' AND window_start>=? AND window_start<? ORDER BY count DESC,window_start ASC LIMIT ?").bind(tenantId,since,until,limit).all();
  return {period:{since,until},windows:(result.results||[]).map(r=>({windowStart:Number(r.window_start),count:Number(r.count||0),updatedAt:r.updated_at}))};
 }
