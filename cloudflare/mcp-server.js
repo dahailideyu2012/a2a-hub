@@ -148,6 +148,36 @@ const TOOL_DEFINITIONS = [
     scope: "usage:read", service: "listApiKeyUsageEvents",
   },
   {
+    name: "usage.daily_summary",
+    description: "Read tenant-scoped daily usage counts and units grouped by UTC day and event type over a bounded period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, eventType: { type: "string", maxLength: 64 } }, required: ["since","until"], additionalProperties: false },
+    scope: "usage:read", service: "getUsageDailySummary",
+  },
+  {
+    name: "usage.event_type_summary",
+    description: "Summarize tenant usage counts, units and first/last event times by event type over a bounded period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since","until"], additionalProperties: false },
+    scope: "usage:read", service: "getUsageEventTypeSummary",
+  },
+  {
+    name: "usage.hourly_summary",
+    description: "Read tenant-scoped hourly usage counts and units by event type over a maximum 31-day period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, eventType: { type: "string", maxLength: 64 } }, required: ["since","until"], additionalProperties: false },
+    scope: "usage:read", service: "getUsageHourlySummary",
+  },
+  {
+    name: "usage.agents.summary",
+    description: "Rank tenant-owned Agents by usage counts and units over a bounded period; requires usage and Agent read scopes.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, eventType: { type: "string", maxLength: 64 }, limit: { type: "integer", minimum: 1, maximum: 50 } }, required: ["since","until"], additionalProperties: false },
+    scope: "agents:read", service: "getUsageAgentSummary",
+  },
+  {
+    name: "usage.api_keys.summary",
+    description: "Rank tenant-owned API keys by usage counts and units using safe key metadata; requires usage and API-key read scopes.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, eventType: { type: "string", maxLength: 64 }, limit: { type: "integer", minimum: 1, maximum: 50 } }, required: ["since","until"], additionalProperties: false },
+    scope: "keys:read", service: "getUsageApiKeySummary",
+  },
+  {
     name: "billing.subscriptions.list",
     description: "List billing subscriptions for the authenticated tenant with bounded cursor pagination and optional filters.",
     inputSchema: { type: "object", properties: {
