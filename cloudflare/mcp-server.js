@@ -302,6 +302,24 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getSubscriptionCreatedDaily",
   },
   {
+    name: "billing.subscription_events.daily_summary",
+    description: "Summarize tenant subscription lifecycle transitions by UTC day, event type and status transition without exposing subscription identifiers.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionEventDailySummary",
+  },
+  {
+    name: "billing.subscription_events.transition_summary",
+    description: "Summarize tenant subscription lifecycle transition counts and time bounds by event type and from/to status.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionTransitionSummary",
+  },
+  {
+    name: "billing.subscription_events.event_type_summary",
+    description: "Summarize tenant subscription lifecycle event counts and time bounds by event type.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionEventTypeSummary",
+  },
+  {
     name: "billing.provider_events.failure_daily",
     description: "Summarize rejected provider webhook event counts by UTC day, provider and event type without exposing event identifiers or payload data.",
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
