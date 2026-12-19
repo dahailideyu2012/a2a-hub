@@ -608,6 +608,24 @@ const TOOL_DEFINITIONS = [
     scope: "tasks:read", service: "getTaskExecutionLeaseSummary",
   },
   {
+    name: "tasks.outbox_dispatch_latency_daily",
+    description: "Summarize valid task-outbox dispatch latency by UTC dispatch day and status; excludes missing or negative durations.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOutboxDispatchLatencyDaily",
+  },
+  {
+    name: "tasks.outbox_retry_bucket_summary",
+    description: "Summarize task-outbox retry counts by status and deterministic attempt bucket without exposing payloads or task identifiers.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOutboxRetryBucketSummary",
+  },
+  {
+    name: "tasks.terminal_outcome_daily",
+    description: "Summarize completed, failed and canceled tenant tasks by UTC terminal day with safe completion-duration aggregates.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskTerminalOutcomeDaily",
+  },
+  {
     name: "messages.status_summary",
     description: "Summarize authenticated-tenant message counts and creation bounds by lifecycle status.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },

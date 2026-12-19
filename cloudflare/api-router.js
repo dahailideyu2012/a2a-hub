@@ -21,6 +21,7 @@ import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate, getSubscriptionRenewalHorizon, getSubscriptionCreatedDaily, getBillingProviderFailureDaily } from "./billing-analytics.js";
 import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
 import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
+import { getTaskOutboxDispatchLatencyDaily, getTaskOutboxRetryBucketSummary, getTaskTerminalOutcomeDaily } from "./task-dispatch-analytics.js";
 import { getMessageStatusSummary, getMessageCreatedDaily, getMessageDeliveryHealth } from "./message-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
@@ -328,6 +329,18 @@ export async function routeApiRequest(request, env) {
           getTaskExecutionLeaseSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
             return getTaskExecutionLeaseSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getTaskOutboxDispatchLatencyDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskOutboxDispatchLatencyDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getTaskOutboxRetryBucketSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskOutboxRetryBucketSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getTaskTerminalOutcomeDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskTerminalOutcomeDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getMessageStatusSummary: (authIdentity) => {
             if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
