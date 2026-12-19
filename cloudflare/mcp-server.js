@@ -500,6 +500,24 @@ const TOOL_DEFINITIONS = [
     scope: "audit:read", service: "getApiKeyRevocationDaily",
   },
   {
+    name: "api_keys.last_used_daily",
+    description: "Summarize tenant API-key last-use activity by UTC day and key status over a bounded range.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyLastUsedDaily",
+  },
+  {
+    name: "api_keys.expiry_daily",
+    description: "Summarize active tenant API keys with finite expiry dates by UTC expiry day over a bounded range.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyExpiryDaily",
+  },
+  {
+    name: "api_keys.privilege_tier_summary",
+    description: "Summarize active tenant API keys into admin, write-capable and read-only privilege tiers without exposing key material or individual scopes.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyPrivilegeTierSummary",
+  },
+  {
     name: "tasks.status_summary",
     description: "Summarize tenant A2A task counts and creation bounds by lifecycle status.",
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
