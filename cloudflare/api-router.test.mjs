@@ -546,6 +546,7 @@ test("Remote MCP usage operations analytics enforce usage scope and tenant fence
  const calls=[
   {name:"usage.period_comparison",args:{since:200,until:300},match:"GROUP BY period,event_type"},
   {name:"usage.peak_days",args:{since:100,until:200,limit:3},match:"ORDER BY units DESC,event_count DESC,day ASC"},
+  {name:"usage.quota_projection",args:{},match:"LEFT JOIN plan_catalog"},
  ];
  for(let i=0;i<calls.length;i++){
   const item=calls[i];
