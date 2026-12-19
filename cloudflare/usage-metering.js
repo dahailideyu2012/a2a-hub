@@ -317,6 +317,41 @@ export async function handleAgentUsageDailyRequest(request, db, identity, agentI
 }
 
 
+
+function validateUsageAnalyticsRange(tenantId,{since,until,eventType}={},maxDays=366) {
+  validId(tenantId,"tenantId");
+  if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since) throw new RangeError("usage analytics time range is invalid");
+  if(until-since>maxDays*86400) throw new RangeError("usage analytics range exceeds "+maxDays+" days");
+  if(eventType!==undefined&&eventType!==""&&!EVENT_TYPES.has(eventType)) throw new TypeError("eventType is unsupported");
+}
+export async function getUsageDailySummary(db,tenantId,{since,until,eventType=""}={}) {
+  validateUsageAnalyticsRange(tenantId,{since,until,eventType});
+  const result=await db.prepare("SELECT strftime('%Y-%m-%d',occurred_at,'unixepoch') AS day,event_type,COUNT(*) AS event_count,COALESCE(SUM(units),0) AS units FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) GROUP BY day,event_type ORDER BY day ASC,event_type ASC").bind(tenantId,since,until,eventType,eventType).all();
+  return {period:{since,until},days:(result.results||[]).map(row=>({day:row.day,eventType:row.event_type,eventCount:Number(row.event_count||0),units:Number(row.units||0)}))};
+}
+export async function getUsageEventTypeSummary(db,tenantId,{since,until}={}) {
+  validateUsageAnalyticsRange(tenantId,{since,until});
+  const result=await db.prepare("SELECT event_type,COUNT(*) AS event_count,COALESCE(SUM(units),0) AS units,MIN(occurred_at) AS first_event_at,MAX(occurred_at) AS last_event_at FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? GROUP BY event_type ORDER BY event_type ASC").bind(tenantId,since,until).all();
+  return {period:{since,until},groups:(result.results||[]).map(row=>({eventType:row.event_type,eventCount:Number(row.event_count||0),units:Number(row.units||0),firstEventAt:row.first_event_at,lastEventAt:row.last_event_at}))};
+}
+export async function getUsageHourlySummary(db,tenantId,{since,until,eventType=""}={}) {
+  validateUsageAnalyticsRange(tenantId,{since,until,eventType},31);
+  const result=await db.prepare("SELECT strftime('%Y-%m-%dT%H:00:00Z',occurred_at,'unixepoch') AS hour,event_type,COUNT(*) AS event_count,COALESCE(SUM(units),0) AS units FROM usage_events WHERE tenant_id=? AND occurred_at>=? AND occurred_at<? AND (?='' OR event_type=?) GROUP BY hour,event_type ORDER BY hour ASC,event_type ASC").bind(tenantId,since,until,eventType,eventType).all();
+  return {period:{since,until},hours:(result.results||[]).map(row=>({hour:row.hour,eventType:row.event_type,eventCount:Number(row.event_count||0),units:Number(row.units||0)}))};
+}
+export async function getUsageAgentSummary(db,tenantId,{since,until,eventType="",limit=20}={}) {
+  validateUsageAnalyticsRange(tenantId,{since,until,eventType});
+  if(!Number.isInteger(limit)||limit<1||limit>50) throw new RangeError("limit must be between 1 and 50");
+  const result=await db.prepare("SELECT a.id AS agent_id,a.display_name,a.protocol,COUNT(u.id) AS event_count,COALESCE(SUM(u.units),0) AS units,MIN(u.occurred_at) AS first_event_at,MAX(u.occurred_at) AS last_event_at FROM agents a INNER JOIN usage_events u ON u.tenant_id=a.tenant_id AND u.agent_id=a.id WHERE a.tenant_id=? AND u.occurred_at>=? AND u.occurred_at<? AND (?='' OR u.event_type=?) GROUP BY a.id,a.display_name,a.protocol ORDER BY units DESC,a.id ASC LIMIT ?").bind(tenantId,since,until,eventType,eventType,limit).all();
+  return {period:{since,until},items:(result.results||[]).map(row=>({agentId:row.agent_id,name:row.display_name,protocol:row.protocol,eventCount:Number(row.event_count||0),units:Number(row.units||0),firstEventAt:row.first_event_at,lastEventAt:row.last_event_at}))};
+}
+export async function getUsageApiKeySummary(db,tenantId,{since,until,eventType="",limit=20}={}) {
+  validateUsageAnalyticsRange(tenantId,{since,until,eventType});
+  if(!Number.isInteger(limit)||limit<1||limit>50) throw new RangeError("limit must be between 1 and 50");
+  const result=await db.prepare("SELECT k.id AS api_key_id,k.label,k.key_prefix,k.status,COUNT(u.id) AS event_count,COALESCE(SUM(u.units),0) AS units,MIN(u.occurred_at) AS first_event_at,MAX(u.occurred_at) AS last_event_at FROM api_keys k INNER JOIN usage_events u ON u.tenant_id=k.tenant_id AND u.api_key_id=k.id WHERE k.tenant_id=? AND u.occurred_at>=? AND u.occurred_at<? AND (?='' OR u.event_type=?) GROUP BY k.id,k.label,k.key_prefix,k.status ORDER BY units DESC,k.id ASC LIMIT ?").bind(tenantId,since,until,eventType,eventType,limit).all();
+  return {period:{since,until},items:(result.results||[]).map(row=>({apiKeyId:row.api_key_id,label:row.label,keyPrefix:row.key_prefix,status:row.status,eventCount:Number(row.event_count||0),units:Number(row.units||0),firstEventAt:row.first_event_at,lastEventAt:row.last_event_at}))};
+}
+
 export async function getApiKeyUsageDailySeries(db, tenantId, apiKeyId, { since, until, eventType = "" } = {}, now = Math.floor(Date.now() / 1000)) {
   validId(tenantId, "tenantId");
   validId(apiKeyId, "apiKeyId");
