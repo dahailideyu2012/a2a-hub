@@ -19,7 +19,7 @@ import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate, getSubscriptionRenewalHorizon, getSubscriptionCreatedDaily, getBillingProviderFailureDaily } from "./billing-analytics.js";
 import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
 import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
-import { getMessageStatusSummary, getMessageCreatedDaily, getMessageDeliveryHealth } from "./message-analytics.js";
+import { getMessageStatusSummary, getMessageCreatedDaily, getMessageDeliveryHealth, getMessageDeliveryAttemptsDaily, getMessageDeliveryRetrySummary, getMessageDeliveryAgeSummary } from "./message-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -338,6 +338,18 @@ export async function routeApiRequest(request, env) {
           getMessageDeliveryHealth: (authIdentity, args) => {
             if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
             return getMessageDeliveryHealth(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageDeliveryAttemptsDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageDeliveryAttemptsDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageDeliveryRetrySummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageDeliveryRetrySummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageDeliveryAgeSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageDeliveryAgeSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingProviderEventSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
