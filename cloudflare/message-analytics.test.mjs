@@ -30,7 +30,7 @@ test("delivery health aggregates outbox status and attempts without payloads", a
   assert.deepEqual(result.groups[0], { status: "pending", outboxCount: 2, totalAttempts: 3, maxAttempts: 2, firstCreatedAt: 100, lastUpdatedAt: 180 });
   assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 200]);
   assert.match(db.calls[0].sql, /m\.tenant_id=o\.tenant_id AND m\.id=o\.message_id/);
-  assert.doesNotMatch(db.calls[0].sql, /SELECT[^;]*(payload_json|last_error|message_id)/i);
+  assert.doesNotMatch(db.calls[0].sql.split(" FROM ")[0], /payload_json|last_error|message_id/i);
 });
 
 test("message analytics reject invalid tenant and ranges before database access", async () => {
