@@ -677,8 +677,8 @@ test("message delivery analytics enforce messages:read before tenant-scoped D1 q
  const allowed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:501,method:"tools/call",params:{name:"messages.delivery_retry_buckets",arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
  assert.equal((await allowed.json()).result.isError,false);
  assert.ok(db.calls.some(x=>x.sql?.includes("FROM delivery_outbox o") && x.sql.includes("m.tenant_id=o.tenant_id")));
- const before=db.calls.length;
- const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:502,method:"tools/call",params:{name:"messages.delivery_age_summary",arguments:{asOf:1000000}}}}),{A2A_HUB_DB:db});
+ const deniedDb=dbMock({keyScopes:["messages:send"]});
+ const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:502,method:"tools/call",params:{name:"messages.delivery_age_summary",arguments:{asOf:1000000}}}}),{A2A_HUB_DB:deniedDb});
  assert.equal((await denied.json()).result.isError,true);
- assert.equal(db.calls.length,before);
+ assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM delivery_outbox o")),false);
 });
