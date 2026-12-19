@@ -421,6 +421,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
     scope: "tasks:read", service: "getTaskCompletionLatency",
   },
+  {
+    name: "tasks.open_age_summary",
+    description: "Summarize tenant submitted and working tasks by bounded age buckets as of a UTC epoch timestamp.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 }, maxAgeSeconds: { type: "integer", minimum: 1, maximum: 31622400 } }, required: ["asOf"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOpenAgeSummary",
+  },
+  {
+    name: "tasks.failure_daily",
+    description: "Summarize failed tenant tasks by UTC creation day over a bounded time range.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskFailureDaily",
+  },
+  {
+    name: "tasks.completion_sla",
+    description: "Summarize tenant completed-task latency into deterministic service-level buckets.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskCompletionSla",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
