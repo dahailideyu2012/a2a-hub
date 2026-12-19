@@ -16,6 +16,7 @@ import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate } from "./billing-analytics.js";
 import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution } from "./api-key-analytics.js";
 import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
+import { getRateLimitCurrentUsage, getRateLimitWindowHistory, getRateLimitPeakWindows } from "./rate-limit-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -258,6 +259,19 @@ export async function routeApiRequest(request, env) {
           getTaskExecutionLeaseSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
             return getTaskExecutionLeaseSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getRateLimitCurrentUsage: (authIdentity) => {
+            if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            const limit = Number(env.API_RATE_LIMIT_PER_MINUTE || 120);
+            return getRateLimitCurrentUsage(env.A2A_HUB_DB, authIdentity.tenantId, { now: Math.floor(Date.now() / 1000), limit, windowSeconds: 60 });
+          },
+          getRateLimitWindowHistory: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getRateLimitWindowHistory(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getRateLimitPeakWindows: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getRateLimitPeakWindows(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingProviderEventSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
