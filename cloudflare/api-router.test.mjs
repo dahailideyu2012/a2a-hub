@@ -581,7 +581,7 @@ test("agents:read analytics tools enforce scope, tenant fences and registry uniq
   assert.ok(query.args.includes("tenant-1"),item.name);
  }
  const denied=dbMock({keyScopes:["usage:read"]});
- const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8110,method:"tools/call",params:{name:calls[0].name,arguments:{since:100,until:200}}}}),{A2A_HUB_DB:denied});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8110,method:"tools/call",params:{name:calls[0].name,arguments:{}}}}),{A2A_HUB_DB:denied});
  assert.equal((await response.json()).result.isError,true);
  assert.equal(denied.calls.some(x=>x.sql?.includes(calls[0].match)),false);
  const listed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8120,method:"tools/list"}}),{A2A_HUB_DB:db});
