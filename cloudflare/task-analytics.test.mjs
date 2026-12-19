@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getTaskStatusSummary,getTaskCreatedDaily,getTaskCompletionLatency,getTaskOpenAgeSummary,getTaskFailureDaily,getTaskCompletionSla,getTaskOutboxStatusSummary,getTaskOutboxDaily,getTaskExecutionLeaseSummary} from "./task-analytics.js";
+import {getTaskStatusSummary,getTaskCreatedDaily,getTaskCompletionLatency,getTaskOpenAgeSummary,getTaskFailureDaily,getTaskCompletionSla,getTaskOutboxStatusSummary,getTaskOutboxDaily,getTaskExecutionLeaseSummary,getTaskExecutionAttemptsDaily} from "./task-analytics.js";
 function mock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {sql,args,async all(){calls.push({sql,args});return {results:rows};},async first(){calls.push({sql,args});return rows[0]||null;}};}};}};}
 test("task status summary is tenant-fenced and time-bounded",async()=>{const db=mock([{status:"completed",task_count:2,first_created_at:110,last_created_at:190}]);const r=await getTaskStatusSummary(db,"tenant-1",{since:100,until:200});assert.equal(r.groups[0].taskCount,2);assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/FROM a2a_tasks WHERE tenant_id=\?/);});
 test("task created daily groups by UTC day and status",async()=>{const db=mock();await getTaskCreatedDaily(db,"tenant-1",{since:100,until:200});assert.match(db.calls[0].sql,/strftime\('%Y-%m-%d'/);assert.match(db.calls[0].sql,/GROUP BY day,status/);});
