@@ -63,3 +63,25 @@ export async function getTaskExecutionLeaseSummary(db,tenantId,{asOf}={}){
  const result=await db.prepare("SELECT CASE WHEN execution_lease_until<=? THEN 'expired' ELSE 'active' END AS lease_state,COUNT(*) AS task_count,SUM(execution_attempts) AS total_attempts,MIN(execution_lease_until) AS earliest_lease_until,MAX(execution_lease_until) AS latest_lease_until FROM a2a_tasks WHERE tenant_id=? AND status='working' AND execution_lease_until IS NOT NULL GROUP BY lease_state ORDER BY CASE lease_state WHEN 'expired' THEN 0 ELSE 1 END").bind(asOf,tenantId).all();
  return {asOf,groups:(result.results||[]).map(r=>({leaseState:r.lease_state,taskCount:Number(r.task_count||0),totalAttempts:Number(r.total_attempts||0),earliestLeaseUntil:r.earliest_lease_until,latestLeaseUntil:r.latest_lease_until}))};
 }
+
+
+export async function getTaskOutboxDispatchLatency(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const row=await db.prepare("SELECT COUNT(*) AS dispatched_count,AVG(dispatched_at-created_at) AS average_seconds,MIN(dispatched_at-created_at) AS minimum_seconds,MAX(dispatched_at-created_at) AS maximum_seconds FROM task_outbox WHERE tenant_id=? AND status='dispatched' AND dispatched_at IS NOT NULL AND dispatched_at>=created_at AND dispatched_at>=? AND dispatched_at<?")
+  .bind(tenantId,since,until).first();
+ return {period:{since,until},dispatchedCount:Number(row?.dispatched_count||0),averageSeconds:row?.average_seconds==null?null:Number(row.average_seconds),minimumSeconds:row?.minimum_seconds==null?null:Number(row.minimum_seconds),maximumSeconds:row?.maximum_seconds==null?null:Number(row.maximum_seconds)};
+}
+
+export async function getTaskOutboxRetryBuckets(db,tenantId){
+ if(typeof tenantId!=="string"||!ID.test(tenantId))throw new TypeError("tenantId is invalid");
+ const result=await db.prepare("SELECT status,CASE WHEN attempts=0 THEN '0' WHEN attempts=1 THEN '1' WHEN attempts<=3 THEN '2-3' WHEN attempts<=7 THEN '4-7' ELSE '8+' END AS attempt_bucket,COUNT(*) AS outbox_count,SUM(attempts) AS total_attempts,MAX(attempts) AS max_attempts FROM task_outbox WHERE tenant_id=? GROUP BY status,attempt_bucket ORDER BY status ASC,CASE attempt_bucket WHEN '0' THEN 0 WHEN '1' THEN 1 WHEN '2-3' THEN 2 WHEN '4-7' THEN 3 ELSE 4 END ASC")
+  .bind(tenantId).all();
+ return {groups:(result.results||[]).map(r=>({status:r.status,attemptBucket:r.attempt_bucket,outboxCount:Number(r.outbox_count||0),totalAttempts:Number(r.total_attempts||0),maxAttempts:Number(r.max_attempts||0)}))};
+}
+
+export async function getTaskExecutionAttemptSummary(db,tenantId){
+ if(typeof tenantId!=="string"||!ID.test(tenantId))throw new TypeError("tenantId is invalid");
+ const result=await db.prepare("SELECT status,CASE WHEN execution_attempts=0 THEN '0' WHEN execution_attempts=1 THEN '1' WHEN execution_attempts<=3 THEN '2-3' WHEN execution_attempts<=7 THEN '4-7' ELSE '8+' END AS attempt_bucket,COUNT(*) AS task_count,SUM(execution_attempts) AS total_attempts,MAX(execution_attempts) AS max_attempts FROM a2a_tasks WHERE tenant_id=? AND status IN ('submitted','working','completed','failed') GROUP BY status,attempt_bucket ORDER BY status ASC,CASE attempt_bucket WHEN '0' THEN 0 WHEN '1' THEN 1 WHEN '2-3' THEN 2 WHEN '4-7' THEN 3 ELSE 4 END ASC")
+  .bind(tenantId).all();
+ return {groups:(result.results||[]).map(r=>({status:r.status,attemptBucket:r.attempt_bucket,taskCount:Number(r.task_count||0),totalAttempts:Number(r.total_attempts||0),maxAttempts:Number(r.max_attempts||0)}))};
+}
