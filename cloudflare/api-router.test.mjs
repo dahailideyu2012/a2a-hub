@@ -616,3 +616,32 @@ test("task outbox and execution lease analytics enforce tasks scope and tenant f
  for(const item of calls)assert.ok(names.includes(item.name));
  assert.equal(new Set(names).size,names.length);
 });
+
+test("API-key governance analytics enforce keys/audit scopes and tenant fences",async()=>{
+ const db=dbMock({keyScopes:["keys:read","audit:read"]});
+ const calls=[
+  {name:"api_keys.last_used_horizon",args:{},match:"last_used_at IS NULL"},
+  {name:"api_keys.created_daily",args:{since:100,until:200},match:"FROM api_keys WHERE tenant_id=? AND created_at>=?"},
+  {name:"api_keys.revocation_daily",args:{since:100,until:200},match:"action='api_key.revoked'"},
+ ];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9500+i,method:"tools/call",params:{name:item.name,arguments:item.args}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match));
+  assert.ok(query,item.name);
+  assert.ok(query.args.includes("tenant-1"),item.name);
+ }
+ const deniedKeys=dbMock({keyScopes:["usage:read"]});
+ const deniedKey=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9510,method:"tools/call",params:{name:calls[0].name,arguments:{}}}}),{A2A_HUB_DB:deniedKeys});
+ assert.equal((await deniedKey.json()).result.isError,true);
+ assert.equal(deniedKeys.calls.some(x=>x.sql?.includes(calls[0].match)),false);
+ const deniedAudit=dbMock({keyScopes:["keys:read"]});
+ const deniedRevocation=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9511,method:"tools/call",params:{name:calls[2].name,arguments:calls[2].args}}}),{A2A_HUB_DB:deniedAudit});
+ assert.equal((await deniedRevocation.json()).result.isError,true);
+ assert.equal(deniedAudit.calls.some(x=>x.sql?.includes(calls[2].match)),false);
+ const listed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9520,method:"tools/list"}}),{A2A_HUB_DB:db});
+ const names=(await listed.json()).result.tools.map(x=>x.name);
+ for(const item of calls)assert.ok(names.includes(item.name));
+ assert.equal(new Set(names).size,names.length);
+});

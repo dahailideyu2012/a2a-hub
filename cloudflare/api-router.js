@@ -14,7 +14,7 @@ import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryReque
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate } from "./billing-analytics.js";
-import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution } from "./api-key-analytics.js";
+import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
 import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
@@ -222,6 +222,18 @@ export async function routeApiRequest(request, env) {
           getApiKeyScopeDistribution: (authIdentity) => {
             if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
             return getApiKeyScopeDistribution(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getApiKeyLastUsedHorizon: (authIdentity) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyLastUsedHorizon(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getApiKeyCreatedDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyCreatedDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getApiKeyRevocationDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
+            return getApiKeyRevocationDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getTaskStatusSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");

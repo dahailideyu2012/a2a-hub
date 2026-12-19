@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution } from "./api-key-analytics.js";
+import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
 
 function dbMock(rows = []) {
   const calls = [];
@@ -43,3 +43,7 @@ test("API key analytics reject invalid identity/time before querying", async () 
   await assert.rejects(() => getApiKeyAgeSummary(db, "tenant-1", -1), /timestamp/);
   assert.equal(db.calls.length, 0);
 });
+
+test("API key last-used horizon separates never-used and stale active keys",async()=>{const now=1_800_000_000;const db=dbMock([{usage_horizon:"never_used",key_count:2}]);const r=await getApiKeyLastUsedHorizon(db,"tenant-1",now);assert.equal(r.groups[0].usageHorizon,"never_used");assert.deepEqual(db.calls[0].args,[now-7*86400,now-30*86400,now-90*86400,"tenant-1"]);assert.match(db.calls[0].sql,/last_used_at IS NULL/);assert.match(db.calls[0].sql,/status='active'/);});
+test("API key creation daily validates range before tenant query",async()=>{const db=dbMock([{day:"2026-12-19",status:"active",key_count:2}]);const r=await getApiKeyCreatedDaily(db,"tenant-1",{since:100,until:200});assert.equal(r.days[0].keyCount,2);assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/FROM api_keys WHERE tenant_id=\?/);const bad=dbMock();await assert.rejects(()=>getApiKeyCreatedDaily(bad,"tenant-1",{since:0,until:366*86400+1}),/range/);assert.equal(bad.calls.length,0);});
+test("API key revocation daily counts only successful tenant audit events",async()=>{const db=dbMock([{day:"2026-12-19",revocation_count:3}]);const r=await getApiKeyRevocationDaily(db,"tenant-1",{since:100,until:200});assert.equal(r.days[0].revocationCount,3);assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/action='api_key.revoked'/);assert.match(db.calls[0].sql,/outcome='success'/);});

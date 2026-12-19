@@ -404,6 +404,24 @@ const TOOL_DEFINITIONS = [
     scope: "keys:read", service: "getApiKeyScopeDistribution",
   },
   {
+    name: "api_keys.last_used_horizon",
+    description: "Summarize active tenant API keys by last-use recency, including never-used and stale keys.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyLastUsedHorizon",
+  },
+  {
+    name: "api_keys.created_daily",
+    description: "Summarize tenant API-key creation counts by UTC day and key status over a bounded period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "keys:read", service: "getApiKeyCreatedDaily",
+  },
+  {
+    name: "api_keys.revocation_daily",
+    description: "Summarize successful tenant API-key revocations from audit events by UTC day.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getApiKeyRevocationDaily",
+  },
+  {
     name: "tasks.status_summary",
     description: "Summarize tenant A2A task counts and creation bounds by lifecycle status.",
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
