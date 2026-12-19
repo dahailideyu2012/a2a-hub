@@ -188,3 +188,20 @@ test("agents.usage_events.get requires usage:read and rejects tenant overrides",
  assert.equal((await invalid.json()).error.code,-32602);
  assert.equal(called,false);
 });
+
+test("message delivery analytics tools are listed with messages:read scope and strict arguments", async () => {
+  const handle=createMcpHandler({services:{
+    getMessageDeliveryRetryBuckets:async(auth,args)=>({tenantId:auth.tenantId,args}),
+    getMessageDeliveryActivityDaily:async(auth,args)=>({tenantId:auth.tenantId,args}),
+    getMessageDeliveryAgeSummary:async(auth,args)=>({tenantId:auth.tenantId,args}),
+  }});
+  const listed=await (await handle(req({jsonrpc:"2.0",id:401,method:"tools/list"}),{tenantId:"tenant-7",scopes:["messages:read"]})).json();
+  for (const name of ["messages.delivery_retry_buckets","messages.delivery_activity_daily","messages.delivery_age_summary"]) assert.ok(listed.result.tools.some(tool=>tool.name===name));
+  const call=async(name,args,scopes)=>handle(req({jsonrpc:"2.0",id:402,method:"tools/call",params:{name,arguments:args}}),{tenantId:"tenant-7",scopes});
+  const allowed=await (await call("messages.delivery_retry_buckets",{since:10,until:20},["messages:read"])).json();
+  assert.equal(allowed.result.structuredContent.tenantId,"tenant-7");
+  const denied=await (await call("messages.delivery_age_summary",{asOf:1000000},["messages:send"])).json();
+  assert.equal(denied.result.isError,true);
+  const extra=await (await call("messages.delivery_activity_daily",{since:10,until:20,tenantId:"tenant-8"},["messages:read"])).json();
+  assert.equal(extra.error.code,-32602);
+});
