@@ -26,7 +26,7 @@ test("audit action risk summary ranks by risk event count without exposing actor
   assert.deepEqual(db.calls[0].args, ["tenant-1", 10, 20]);
   assert.match(db.calls[0].sql, /ORDER BY risk_event_count DESC,action ASC/);
   assert.equal((db.calls[0].sql.match(/actor_key_id/g) || []).length, 1);
-  assert.match(db.calls[0].sql, /COUNT\\(DISTINCT actor_key_id\\) AS actor_count/);
+  assert.ok(db.calls[0].sql.includes("COUNT(DISTINCT actor_key_id) AS actor_count"));
   assert.doesNotMatch(db.calls[0].sql.split(" FROM ")[0], /resource_id|metadata_json/);
 });
 
