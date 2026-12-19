@@ -63,3 +63,11 @@ export async function getTaskExecutionLeaseSummary(db,tenantId,{asOf}={}){
  const result=await db.prepare("SELECT CASE WHEN execution_lease_until<=? THEN 'expired' ELSE 'active' END AS lease_state,COUNT(*) AS task_count,SUM(execution_attempts) AS total_attempts,MIN(execution_lease_until) AS earliest_lease_until,MAX(execution_lease_until) AS latest_lease_until FROM a2a_tasks WHERE tenant_id=? AND status='working' AND execution_lease_until IS NOT NULL GROUP BY lease_state ORDER BY CASE lease_state WHEN 'expired' THEN 0 ELSE 1 END").bind(asOf,tenantId).all();
  return {asOf,groups:(result.results||[]).map(r=>({leaseState:r.lease_state,taskCount:Number(r.task_count||0),totalAttempts:Number(r.total_attempts||0),earliestLeaseUntil:r.earliest_lease_until,latestLeaseUntil:r.latest_lease_until}))};
 }
+
+
+export async function getTaskExecutionAttemptsDaily(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',created_at,'unixepoch') AS day,status,CASE WHEN COALESCE(execution_attempts,0)<=0 THEN '0' WHEN execution_attempts=1 THEN '1' WHEN execution_attempts<=3 THEN '2-3' WHEN execution_attempts<=7 THEN '4-7' ELSE '8+' END AS attempt_bucket,COUNT(*) AS task_count,SUM(COALESCE(execution_attempts,0)) AS total_attempts,MAX(COALESCE(execution_attempts,0)) AS max_attempts FROM a2a_tasks WHERE tenant_id=? AND created_at>=? AND created_at<? GROUP BY day,status,attempt_bucket ORDER BY day ASC,status ASC,CASE attempt_bucket WHEN '0' THEN 0 WHEN '1' THEN 1 WHEN '2-3' THEN 2 WHEN '4-7' THEN 3 ELSE 4 END ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,status:r.status,attemptBucket:r.attempt_bucket,taskCount:Number(r.task_count||0),totalAttempts:Number(r.total_attempts||0),maxAttempts:Number(r.max_attempts||0)}))};
+}
