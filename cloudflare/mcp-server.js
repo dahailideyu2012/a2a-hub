@@ -457,6 +457,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 } }, required: ["asOf"], additionalProperties: false },
     scope: "tasks:read", service: "getTaskExecutionLeaseSummary",
   },
+  {
+    name: "tasks.outbox_dispatch_latency",
+    description: "Summarize tenant task outbox dispatch latency for successfully dispatched items in a bounded UTC epoch window.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOutboxDispatchLatency",
+  },
+  {
+    name: "tasks.outbox_retry_buckets",
+    description: "Group tenant task outbox items by dispatch status and retry-attempt bucket without exposing payloads.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOutboxRetryBuckets",
+  },
+  {
+    name: "tasks.execution_attempt_summary",
+    description: "Summarize tenant task execution attempt counts by lifecycle status and attempt bucket.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "tasks:read", service: "getTaskExecutionAttemptSummary",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
