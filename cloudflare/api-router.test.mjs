@@ -521,7 +521,7 @@ test("Remote MCP subscription analytics enforce billing scope and tenant fences"
  const calls=[
   {name:"billing.subscriptions.plan_mix",args:{},match:"FROM subscriptions WHERE tenant_id=?"},
   {name:"billing.subscriptions.churn_daily",args:{since:100,until:200},match:"FROM subscriptions WHERE tenant_id=? AND status='canceled'"},
-  {name:"billing.subscriptions.activation_daily",args:{since:100,until:200},match:"FROM subscriptions WHERE tenant_id=? AND created_at>=?"},
+  {name:"billing.subscriptions.created_daily",args:{since:100,until:200},match:"FROM subscriptions WHERE tenant_id=? AND created_at>=?"},
  ];
  for(let i=0;i<calls.length;i++){
   const item=calls[i];const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:4200+i,method:"tools/call",params:{name:item.name,arguments:item.args}}}),{A2A_HUB_DB:db});
