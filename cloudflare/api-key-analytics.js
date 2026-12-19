@@ -27,3 +27,27 @@ export async function getApiKeyScopeDistribution(db, tenantId) {
   ).bind(tenantId).all();
   return { groups: (result.results || []).map(row => ({ scope: row.scope, keyCount: Number(row.key_count || 0) })) };
 }
+
+
+export async function getApiKeyLastUsedHorizon(db,tenantId,now=Math.floor(Date.now()/1000)){
+ validate(tenantId,now);
+ const result=await db.prepare("SELECT CASE WHEN last_used_at IS NULL THEN 'never_used' WHEN last_used_at>=? THEN 'within_7_days' WHEN last_used_at>=? THEN 'within_30_days' WHEN last_used_at>=? THEN 'within_90_days' ELSE '90_days_plus' END AS usage_horizon,COUNT(*) AS key_count FROM api_keys WHERE tenant_id=? AND status='active' GROUP BY usage_horizon ORDER BY CASE usage_horizon WHEN 'never_used' THEN 0 WHEN 'within_7_days' THEN 1 WHEN 'within_30_days' THEN 2 WHEN 'within_90_days' THEN 3 ELSE 4 END ASC")
+  .bind(now-7*DAY,now-30*DAY,now-90*DAY,tenantId).all();
+ return {asOf:now,groups:(result.results||[]).map(row=>({usageHorizon:row.usage_horizon,keyCount:Number(row.key_count||0)}))};
+}
+
+export async function getApiKeyCreatedDaily(db,tenantId,{since,until}={}){
+ validate(tenantId,since??0);
+ if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since||until-since>366*DAY)throw new RangeError("API key creation range is invalid or exceeds 366 days");
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',created_at,'unixepoch') AS day,status,COUNT(*) AS key_count FROM api_keys WHERE tenant_id=? AND created_at>=? AND created_at<? GROUP BY day,status ORDER BY day ASC,status ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(row=>({day:row.day,status:row.status,keyCount:Number(row.key_count||0)}))};
+}
+
+export async function getApiKeyRevocationDaily(db,tenantId,{since,until}={}){
+ validate(tenantId,since??0);
+ if(!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(until)||until<=since||until-since>366*DAY)throw new RangeError("API key revocation range is invalid or exceeds 366 days");
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',occurred_at,'unixepoch') AS day,COUNT(*) AS revocation_count FROM audit_events WHERE tenant_id=? AND action='api_key.revoked' AND resource_type='api_key' AND outcome='success' AND occurred_at>=? AND occurred_at<? GROUP BY day ORDER BY day ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(row=>({day:row.day,revocationCount:Number(row.revocation_count||0)}))};
+}
