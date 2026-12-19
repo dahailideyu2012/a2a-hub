@@ -671,3 +671,14 @@ test("billing operations analytics enforce billing scope and authenticated tenan
  for(const item of calls)assert.ok(names.includes(item.name));
  assert.equal(new Set(names).size,names.length);
 });
+
+test("Agent registry analytics enforce agents:read before tenant-bound D1 queries",async()=>{
+ const db=dbMock();
+ const allowed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:701,method:"tools/call",params:{name:"agents.registry.status_summary",arguments:{}}}}),{A2A_HUB_DB:db});
+ assert.equal((await allowed.json()).result.isError,false);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM agents WHERE tenant_id=? GROUP BY status,protocol")));
+ const deniedDb=dbMock({keyScopes:["messages:read"]});
+ const denied=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:702,method:"tools/call",params:{name:"agents.registry.created_daily",arguments:{since:10,until:20}}}}),{A2A_HUB_DB:deniedDb});
+ assert.equal((await denied.json()).result.isError,true);
+ assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM agents WHERE tenant_id=? AND created_at")),false);
+});

@@ -62,6 +62,24 @@ const TOOL_DEFINITIONS = [
     scope: "agents:read", service: "discoverAgents",
   },
   {
+    name: "agents.registry.status_summary",
+    description: "Summarize authenticated-tenant Agent inventory by status and protocol.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "agents:read", service: "getAgentRegistryStatusSummary",
+  },
+  {
+    name: "agents.registry.created_daily",
+    description: "Summarize tenant Agent registrations by UTC day, status and protocol over a bounded range.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentRegistryCreatedDaily",
+  },
+  {
+    name: "agents.registry.activity_daily",
+    description: "Summarize tenant Agent registry updates by UTC day, status and protocol over a bounded range.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentRegistryActivityDaily",
+  },
+  {
     name: "messages.send",
     description: "Submit a tenant-scoped message using an idempotency key.",
     inputSchema: { type: "object", properties: {
