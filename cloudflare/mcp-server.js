@@ -493,6 +493,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 } }, required: ["asOf"], additionalProperties: false },
     scope: "tasks:read", service: "getTaskExecutionLeaseSummary",
   },
+  {
+    name: "messages.status_summary",
+    description: "Summarize authenticated-tenant message counts and creation bounds by lifecycle status.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "messages:read", service: "getMessageStatusSummary",
+  },
+  {
+    name: "messages.created_daily",
+    description: "Summarize tenant message creation counts by UTC day and message status over a bounded range.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageCreatedDaily",
+  },
+  {
+    name: "messages.delivery_health",
+    description: "Summarize tenant message delivery outbox status and retry attempts without exposing message payloads.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageDeliveryHealth",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
