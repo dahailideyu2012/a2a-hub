@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate } from "./billing-analytics.js";
+import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate, getInvoiceIssuedDaily, getInvoiceOutstandingDaily, getInvoicePaymentLatencyDaily } from "./billing-analytics.js";
 
 function dbMock(rows=[]) {
   const calls=[];
@@ -70,4 +70,29 @@ test("provider failure daily returns aggregate rejected counts without event ide
   assert.match(db.calls[0].sql, /status='rejected'/);
   assert.match(db.calls[0].sql, /WHERE tenant_id=\?/);
   assert.doesNotMatch(db.calls[0].sql, /payload_digest|provider_event_id|rejection_code/i);
+});
+
+
+test("invoice issued daily groups counts and integer minor-unit due totals by UTC issue day",async()=>{
+ const db=dbMock([{day:"2026-12-19",status:"open",currency:"USD",provider:"stripe",invoice_count:2,amount_due:5000}]);
+ const r=await getInvoiceIssuedDaily(db,"tenant-1",{since:100,until:200});
+ assert.deepEqual(r.days,[{day:"2026-12-19",status:"open",currency:"USD",provider:"stripe",invoiceCount:2,amountDue:5000}]);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/issued_at IS NOT NULL AND issued_at>=\? AND issued_at</);
+ assert.match(db.calls[0].sql,/GROUP BY day,status,currency,provider/);
+});
+
+test("invoice outstanding daily includes only open positive balances and preserves minor units",async()=>{
+ const db=dbMock([{day:"2026-12-19",currency:"USD",provider:"stripe",invoice_count:1,outstanding_amount:2500}]);
+ const r=await getInvoiceOutstandingDaily(db,"tenant-1",{since:100,until:200});
+ assert.deepEqual(r.days,[{day:"2026-12-19",currency:"USD",provider:"stripe",invoiceCount:1,outstandingAmount:2500}]);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/status='open'/);
+ assert.match(db.calls[0].sql,/amount_due>amount_paid/);assert.match(db.calls[0].sql,/SUM\(amount_due-amount_paid\)/);
+});
+
+test("invoice payment latency daily groups paid UTC day and excludes invalid durations",async()=>{
+ const db=dbMock([{day:"2026-12-20",currency:"USD",provider:"stripe",invoice_count:2,average_seconds:120,minimum_seconds:30,maximum_seconds:210}]);
+ const r=await getInvoicePaymentLatencyDaily(db,"tenant-1",{since:100,until:200});
+ assert.equal(r.days[0].averageSeconds,120);assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
+ assert.match(db.calls[0].sql,/paid_at>=issued_at/);assert.match(db.calls[0].sql,/paid_at>=\? AND paid_at</);
+ const bad=dbMock();await assert.rejects(()=>getInvoicePaymentLatencyDaily(bad,"tenant-1",{since:0,until:367*86400}),/366 days/);assert.equal(bad.calls.length,0);
 });
