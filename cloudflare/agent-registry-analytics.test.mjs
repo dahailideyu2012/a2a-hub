@@ -30,3 +30,16 @@ test("Agent registry analytics reject invalid tenant and ranges before DB",async
  await assert.rejects(()=>getAgentRegistryActivityDaily(db,"tenant-1",{since:0,until:367*86400}),/366 days/);
  assert.equal(db.calls.length,0);
 });
+
+test("Agent endpoint coverage is tenant-bound and returns counts only",async()=>{
+ const db=dbMock([{status:"active",protocol:"a2a",agent_count:3,configured_count:2,missing_count:1}]);
+ const result=await getAgentRegistryEndpointCoverage(db,"tenant-1");
+ assert.deepEqual(result.groups,[{status:"active",protocol:"a2a",agentCount:3,endpointConfiguredCount:2,endpointMissingCount:1}]);
+ assert.deepEqual(db.calls[0].args,["tenant-1"]);
+ assert.match(db.calls[0].sql,/WHERE tenant_id=\?/);
+ assert.match(db.calls[0].sql,/endpoint IS NOT NULL/);
+ assert.doesNotMatch(db.calls[0].sql,/SELECT[^]*endpoint[, ]/i);
+ const bad=dbMock();
+ await assert.rejects(()=>getAgentRegistryEndpointCoverage(bad,"bad tenant"),/tenantId/);
+ assert.equal(bad.calls.length,0);
+});
