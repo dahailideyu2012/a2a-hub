@@ -385,6 +385,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     scope: "usage:read", service: "getUsageSummary",
   },
+  {
+    name: "agents.inventory_summary",
+    description: "Summarize tenant Agent inventory by lifecycle status and protocol using aggregate-only metadata.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "agents:read", service: "getAgentInventorySummary",
+  },
+  {
+    name: "agents.activity_daily",
+    description: "Read daily active Agent counts, usage event counts and units for the authenticated tenant over a bounded period; requires agents:read and usage:read.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since","until"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentActivityDaily",
+  },
+  {
+    name: "agents.idle_summary",
+    description: "Count tenant Agents with no usage events in a required bounded period, grouped by status and protocol; requires agents:read and usage:read.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since","until"], additionalProperties: false },
+    scope: "agents:read", service: "getAgentIdleSummary",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
