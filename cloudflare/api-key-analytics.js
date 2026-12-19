@@ -51,3 +51,34 @@ export async function getApiKeyRevocationDaily(db,tenantId,{since,until}={}){
   .bind(tenantId,since,until).all();
  return {period:{since,until},days:(result.results||[]).map(row=>({day:row.day,revocationCount:Number(row.revocation_count||0)}))};
 }
+
+
+export async function getApiKeyLastUsedDaily(db, tenantId, { since, until } = {}) {
+  validate(tenantId, since ?? 0);
+  if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * DAY) {
+    throw new RangeError("API key last-used range is invalid or exceeds 366 days");
+  }
+  const result = await db.prepare(
+    "SELECT strftime('%Y-%m-%d',last_used_at,'unixepoch') AS day,status,COUNT(*) AS key_count FROM api_keys WHERE tenant_id=? AND last_used_at>=? AND last_used_at<? GROUP BY day,status ORDER BY day ASC,status ASC"
+  ).bind(tenantId, since, until).all();
+  return { period: { since, until }, days: (result.results || []).map(row => ({ day: row.day, status: row.status, keyCount: Number(row.key_count || 0) })) };
+}
+
+export async function getApiKeyExpiryDaily(db, tenantId, { since, until } = {}) {
+  validate(tenantId, since ?? 0);
+  if (!Number.isSafeInteger(since) || since < 0 || !Number.isSafeInteger(until) || until <= since || until - since > 366 * DAY) {
+    throw new RangeError("API key expiry range is invalid or exceeds 366 days");
+  }
+  const result = await db.prepare(
+    "SELECT strftime('%Y-%m-%d',expires_at,'unixepoch') AS day,COUNT(*) AS key_count FROM api_keys WHERE tenant_id=? AND status='active' AND expires_at IS NOT NULL AND expires_at>=? AND expires_at<? GROUP BY day ORDER BY day ASC"
+  ).bind(tenantId, since, until).all();
+  return { period: { since, until }, days: (result.results || []).map(row => ({ day: row.day, keyCount: Number(row.key_count || 0) })) };
+}
+
+export async function getApiKeyPrivilegeTierSummary(db, tenantId) {
+  if (typeof tenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId)) throw new TypeError("tenantId is invalid");
+  const result = await db.prepare(
+    "SELECT CASE WHEN EXISTS (SELECT 1 FROM json_each(k.scopes_json) s WHERE s.value IN ('*','keys:admin')) THEN 'admin' WHEN EXISTS (SELECT 1 FROM json_each(k.scopes_json) s WHERE s.value IN ('agents:write','billing:write','keys:write','messages:cancel','messages:send','sessions:write','tasks:cancel','tasks:write')) THEN 'write' WHEN EXISTS (SELECT 1 FROM json_each(k.scopes_json) s WHERE s.value IN ('agents:read','audit:read','billing:read','keys:read','messages:read','sessions:read','tasks:read','usage:read')) THEN 'read_only' ELSE 'no_access' END AS privilege_tier,COUNT(*) AS key_count FROM api_keys k WHERE k.tenant_id=? AND k.status='active' GROUP BY privilege_tier ORDER BY CASE privilege_tier WHEN 'admin' THEN 0 WHEN 'write' THEN 1 WHEN 'read_only' THEN 2 ELSE 3 END ASC"
+  ).bind(tenantId).all();
+  return { groups: (result.results || []).map(row => ({ privilegeTier: row.privilege_tier, keyCount: Number(row.key_count || 0) })) };
+}
