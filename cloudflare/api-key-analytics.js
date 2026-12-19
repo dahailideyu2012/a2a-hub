@@ -7,7 +7,7 @@ function validate(tenantId, now) {
 export async function getApiKeyExpiryHorizon(db, tenantId, now = Math.floor(Date.now() / 1000)) {
   validate(tenantId, now);
   const result = await db.prepare(
-    "SELECT CASE WHEN expires_at IS NULL THEN 'never' WHEN expires_at<=? THEN 'expired' WHEN expires_at<? THEN 'within_7_days' WHEN expires_at<? THEN 'within_30_days' WHEN expires_at<? THEN 'within_90_days' ELSE 'beyond_90_days' END AS horizon,COUNT(*) AS key_count FROM api_keys WHERE tenant_id=? AND status='active' GROUP BY horizon ORDER BY CASE horizon WHEN 'expired' THEN 0 WHEN 'within_7_days' THEN 1 WHEN 'within_30_days' THEN 2 WHEN 'within_90_days' THEN 3 WHEN 'beyond_90_days' THEN 4 ELSE 5 END ASC"
+    "SELECT CASE WHEN expires_at IS NULL THEN 'never' WHEN expires_at<=? THEN 'expired' WHEN expires_at<=? THEN 'within_7_days' WHEN expires_at<=? THEN 'within_30_days' WHEN expires_at<=? THEN 'within_90_days' ELSE 'beyond_90_days' END AS horizon,COUNT(*) AS key_count FROM api_keys WHERE tenant_id=? AND status='active' GROUP BY horizon ORDER BY CASE horizon WHEN 'expired' THEN 0 WHEN 'within_7_days' THEN 1 WHEN 'within_30_days' THEN 2 WHEN 'within_90_days' THEN 3 WHEN 'beyond_90_days' THEN 4 ELSE 5 END ASC"
   ).bind(now, now + 7 * DAY, now + 30 * DAY, now + 90 * DAY, tenantId).all();
   return { asOf: now, groups: (result.results || []).map(row => ({ horizon: row.horizon, keyCount: Number(row.key_count || 0) })) };
 }
