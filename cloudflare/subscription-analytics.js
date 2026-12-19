@@ -17,7 +17,7 @@ export async function getSubscriptionChurnDaily(db,tenantId,{since,until,provide
     .bind(tenantId,since,until,provider,provider,planCode,planCode).all();
   return {period:{since,until},groups:(result.results||[]).map(row=>({day:row.day,planCode:row.plan_code,provider:row.provider,canceledCount:Number(row.canceled_count||0)}))};
 }
-export async function getSubscriptionActivationDaily(db,tenantId,{since,until,provider="",planCode=""}={}) {
+export async function getSubscriptionCreatedDaily(db,tenantId,{since,until,provider="",planCode=""}={}) {
   validateWindow(tenantId,{since,until,provider,planCode});
   const result=await db.prepare("SELECT strftime('%Y-%m-%d',created_at,'unixepoch') AS day,plan_code,provider,status,COUNT(*) AS activated_count FROM subscriptions WHERE tenant_id=? AND created_at>=? AND created_at<? AND (?='' OR provider=?) AND (?='' OR plan_code=?) GROUP BY day,plan_code,provider,status ORDER BY day ASC,plan_code ASC,provider ASC,status ASC")
     .bind(tenantId,since,until,provider,provider,planCode,planCode).all();
