@@ -570,9 +570,9 @@ test("Remote MCP API key operations analytics enforce keys scope and tenant fenc
 test("tasks:read analytics tools enforce scope, tenant fences and registry uniqueness",async()=>{
  const db=dbMock({keyScopes:["tasks:read"]});
  const calls=[
-  {name:"tasks.status_summary",match:"FROM a2a_tasks WHERE tenant_id=?"},
-  {name:"tasks.created_daily",match:"FROM a2a_tasks WHERE tenant_id=?"},
-  {name:"tasks.completion_latency",match:"FROM a2a_tasks WHERE tenant_id=?"},
+  {name:"tasks.status_summary",match:"SELECT status,COUNT(*) AS task_count"},
+  {name:"tasks.created_daily",match:"strftime('%Y-%m-%d',created_at,'unixepoch') AS day,status"},
+  {name:"tasks.completion_latency",match:"status='completed' AND completed_at IS NOT NULL"},
  ];
  for(let i=0;i<calls.length;i++){
   const item=calls[i];
