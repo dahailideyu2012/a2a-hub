@@ -13,7 +13,7 @@ import {
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent, listSubscriptionEvents } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
-import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate } from "./billing-analytics.js";
+import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate, getSubscriptionRenewalHorizon, getSubscriptionCreatedDaily, getBillingProviderFailureDaily } from "./billing-analytics.js";
 import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
 import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
@@ -210,6 +210,18 @@ export async function routeApiRequest(request, env) {
           getInvoiceCollectionRate: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getInvoiceCollectionRate(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getSubscriptionRenewalHorizon: (authIdentity) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getSubscriptionRenewalHorizon(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getSubscriptionCreatedDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getSubscriptionCreatedDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getBillingProviderFailureDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
+            return getBillingProviderFailureDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getApiKeyExpiryHorizon: (authIdentity) => {
             if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
