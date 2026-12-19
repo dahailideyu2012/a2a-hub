@@ -36,3 +36,38 @@ test("invoice analytics reject invalid ranges and providers before querying",asy
   await assert.rejects(()=>getInvoiceCollectionRate(db,"tenant-1",{since:0,until:100,provider:"bad provider"}),/provider/);
   assert.equal(db.calls.length,0);
 });
+
+
+test("subscription renewal horizon groups tenant subscriptions by bounded period-end buckets", async () => {
+  const { getSubscriptionRenewalHorizon } = await import("./billing-analytics.js");
+  const asOf = 1_800_000_000;
+  const db = dbMock([{ renewal_horizon: "within_7_days", plan_code: "pro", status: "active", subscription_count: 2 }]);
+  const result = await getSubscriptionRenewalHorizon(db, "tenant-1", asOf);
+  assert.deepEqual(result.groups, [{ renewalHorizon: "within_7_days", planCode: "pro", status: "active", subscriptionCount: 2 }]);
+  assert.deepEqual(db.calls[0].args, [asOf, asOf + 7 * 86400, asOf + 30 * 86400, asOf + 90 * 86400, "tenant-1"]);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\? AND status IN \('active','trialing','past_due'\)/);
+  assert.match(db.calls[0].sql, /current_period_end IS NULL/);
+});
+
+test("subscription creation daily is tenant-fenced and validates the 366-day window", async () => {
+  const { getSubscriptionCreatedDaily } = await import("./billing-analytics.js");
+  const db = dbMock([{ day: "2026-12-19", plan_code: "pro", status: "active", subscription_count: 2 }]);
+  const result = await getSubscriptionCreatedDaily(db, "tenant-1", { since: 100, until: 200 });
+  assert.equal(result.days[0].subscriptionCount, 2);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 200]);
+  assert.match(db.calls[0].sql, /GROUP BY day,plan_code,status/);
+  const bad = dbMock();
+  await assert.rejects(() => getSubscriptionCreatedDaily(bad, "tenant-1", { since: 0, until: 366 * 86400 + 1 }), /366 days/);
+  assert.equal(bad.calls.length, 0);
+});
+
+test("provider failure daily returns aggregate rejected counts without event identifiers or payload fields", async () => {
+  const { getBillingProviderFailureDaily } = await import("./billing-analytics.js");
+  const db = dbMock([{ day: "2026-12-19", provider: "stripe", event_type: "invoice.payment_failed", rejected_count: 3 }]);
+  const result = await getBillingProviderFailureDaily(db, "tenant-1", { since: 100, until: 200 });
+  assert.equal(result.days[0].rejectedCount, 3);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", 100, 200]);
+  assert.match(db.calls[0].sql, /status='rejected'/);
+  assert.match(db.calls[0].sql, /WHERE tenant_id=\?/);
+  assert.doesNotMatch(db.calls[0].sql, /payload_digest|provider_event_id|rejection_code/i);
+});

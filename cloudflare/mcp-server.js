@@ -248,6 +248,24 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getInvoiceCollectionRate",
   },
   {
+    name: "billing.subscriptions.renewal_horizon",
+    description: "Summarize active, trialing and past-due tenant subscriptions by current-period renewal horizon, plan and status.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionRenewalHorizon",
+  },
+  {
+    name: "billing.subscriptions.created_daily",
+    description: "Summarize tenant subscription creation counts by UTC day, plan and status over a bounded period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getSubscriptionCreatedDaily",
+  },
+  {
+    name: "billing.provider_events.failure_daily",
+    description: "Summarize rejected provider webhook event counts by UTC day, provider and event type without exposing event identifiers or payload data.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "billing:read", service: "getBillingProviderFailureDaily",
+  },
+  {
     name: "billing.provider_events.summary",
     description: "Summarize provider event processing counts by status and type in the authenticated tenant without exposing webhook payloads.",
     inputSchema: { type: "object", properties: {
