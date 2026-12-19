@@ -16,7 +16,7 @@ import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryReque
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate, getSubscriptionRenewalHorizon, getSubscriptionCreatedDaily, getBillingProviderFailureDaily } from "./billing-analytics.js";
-import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
+import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily, getApiKeyLastUsedDaily, getApiKeyExpiryDaily, getApiKeyPrivilegeTierSummary } from "./api-key-analytics.js";
 import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
 import { getMessageStatusSummary, getMessageCreatedDaily, getMessageDeliveryHealth } from "./message-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
@@ -277,6 +277,18 @@ export async function routeApiRequest(request, env) {
           getApiKeyRevocationDaily: (authIdentity, args) => {
             if (!hasScope(authIdentity, "audit:read")) throw new Error("insufficient_scope");
             return getApiKeyRevocationDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getApiKeyLastUsedDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyLastUsedDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getApiKeyExpiryDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyExpiryDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getApiKeyPrivilegeTierSummary: (authIdentity) => {
+            if (!hasScope(authIdentity, "keys:read")) throw new Error("insufficient_scope");
+            return getApiKeyPrivilegeTierSummary(env.A2A_HUB_DB, authIdentity.tenantId);
           },
           getTaskStatusSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
