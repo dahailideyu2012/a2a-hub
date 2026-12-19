@@ -14,6 +14,7 @@ import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryReque
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate } from "./billing-analytics.js";
+import { getAgentInventorySummary, getAgentActivityDaily, getAgentIdleSummary } from "./agent-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -208,6 +209,18 @@ export async function routeApiRequest(request, env) {
           getInvoiceCollectionRate: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getInvoiceCollectionRate(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAgentInventorySummary: (authIdentity) => {
+            if (!hasScope(authIdentity, "agents:read")) throw new Error("insufficient_scope");
+            return getAgentInventorySummary(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getAgentActivityDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read") || !hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getAgentActivityDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getAgentIdleSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "agents:read") || !hasScope(authIdentity, "usage:read")) throw new Error("insufficient_scope");
+            return getAgentIdleSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingProviderEventSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
