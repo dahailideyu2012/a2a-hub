@@ -468,6 +468,24 @@ const TOOL_DEFINITIONS = [
     scope: "audit:read", service: "getAuditFailureAgeSummary",
   },
   {
+    name: "audit.events.action_risk_daily",
+    description: "Summarize tenant denied and failed audit events by UTC day and action, with aggregate actor counts only.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditActionRiskDaily",
+  },
+  {
+    name: "audit.events.action_risk_summary",
+    description: "Summarize tenant denied and failed audit events by action, with counts, distinct actor totals and time bounds.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditActionRiskSummary",
+  },
+  {
+    name: "audit.events.resource_risk_summary",
+    description: "Summarize tenant denied and failed audit events by resource type without exposing resource identifiers or metadata.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditResourceRiskSummary",
+  },
+  {
     name: "usage.events.get",
     description: "Get one safe usage event in the authenticated tenant.",
     inputSchema: { type: "object", properties: {
