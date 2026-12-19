@@ -10,7 +10,7 @@ import {
   handleBillingReadRequest, listBillingInvoices, getBillingInvoice, getBillingInvoiceSummary,
   listBillingProviderEvents, getBillingProviderEvent, getBillingProviderEventSummary, getBillingProviderEventDailySummary, listBillingSubscriptions, getBillingSubscription, getBillingSubscriptionSummary,
 } from "./subscription-billing.js";
-import { getSubscriptionPlanMix, getSubscriptionChurnDaily, getSubscriptionActivationDaily } from "./subscription-analytics.js";
+import { getSubscriptionPlanMix, getSubscriptionChurnDaily, getSubscriptionCreatedDaily } from "./subscription-analytics.js";
 import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryRequest, getSubscriptionEvent, listSubscriptionEvents } from "./subscription-lifecycle.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
@@ -189,9 +189,9 @@ export async function routeApiRequest(request, env) {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
             return getSubscriptionChurnDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
-          getSubscriptionActivationDaily: (authIdentity, args) => {
+          getSubscriptionCreatedDaily: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
-            return getSubscriptionActivationDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+            return getSubscriptionCreatedDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingSubscriptionSummary: (authIdentity) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
