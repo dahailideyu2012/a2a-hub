@@ -57,3 +57,25 @@ export async function getBillingProviderFailureDaily(db, tenantId, { since, unti
     .bind(tenantId, since, until).all();
   return { period: { since, until }, days: (result.results || []).map(row => ({ day: row.day, provider: row.provider, eventType: row.event_type, rejectedCount: Number(row.rejected_count || 0) })) };
 }
+
+
+export async function getInvoiceIssuedDaily(db,tenantId,{since,until}={}){
+ validateTenantRange(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',issued_at,'unixepoch') AS day,status,currency,provider,COUNT(*) AS invoice_count,COALESCE(SUM(amount_due),0) AS amount_due FROM billing_invoices WHERE tenant_id=? AND issued_at IS NOT NULL AND issued_at>=? AND issued_at<? GROUP BY day,status,currency,provider ORDER BY day ASC,currency ASC,provider ASC,status ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,status:r.status,currency:r.currency,provider:r.provider,invoiceCount:Number(r.invoice_count||0),amountDue:Number(r.amount_due||0)}))};
+}
+
+export async function getInvoiceOutstandingDaily(db,tenantId,{since,until}={}){
+ validateTenantRange(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',issued_at,'unixepoch') AS day,currency,provider,COUNT(*) AS invoice_count,COALESCE(SUM(amount_due-amount_paid),0) AS outstanding_amount FROM billing_invoices WHERE tenant_id=? AND status='open' AND issued_at IS NOT NULL AND issued_at>=? AND issued_at<? AND amount_due>amount_paid GROUP BY day,currency,provider ORDER BY day ASC,currency ASC,provider ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,currency:r.currency,provider:r.provider,invoiceCount:Number(r.invoice_count||0),outstandingAmount:Number(r.outstanding_amount||0)}))};
+}
+
+export async function getInvoicePaymentLatencyDaily(db,tenantId,{since,until}={}){
+ validateTenantRange(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',paid_at,'unixepoch') AS day,currency,provider,COUNT(*) AS invoice_count,AVG(paid_at-issued_at) AS average_seconds,MIN(paid_at-issued_at) AS minimum_seconds,MAX(paid_at-issued_at) AS maximum_seconds FROM billing_invoices WHERE tenant_id=? AND status='paid' AND issued_at IS NOT NULL AND paid_at IS NOT NULL AND paid_at>=issued_at AND paid_at>=? AND paid_at<? GROUP BY day,currency,provider ORDER BY day ASC,currency ASC,provider ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,currency:r.currency,provider:r.provider,invoiceCount:Number(r.invoice_count||0),averageSeconds:r.average_seconds==null?null:Number(r.average_seconds),minimumSeconds:r.minimum_seconds==null?null:Number(r.minimum_seconds),maximumSeconds:r.maximum_seconds==null?null:Number(r.maximum_seconds)}))};
+}
