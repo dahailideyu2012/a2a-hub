@@ -15,7 +15,7 @@ import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate } from "./billing-analytics.js";
 import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution } from "./api-key-analytics.js";
-import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla } from "./task-analytics.js";
+import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -246,6 +246,18 @@ export async function routeApiRequest(request, env) {
           getTaskCompletionSla: (authIdentity, args) => {
             if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
             return getTaskCompletionSla(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getTaskOutboxStatusSummary: (authIdentity) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskOutboxStatusSummary(env.A2A_HUB_DB, authIdentity.tenantId);
+          },
+          getTaskOutboxDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskOutboxDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getTaskExecutionLeaseSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "tasks:read")) throw new Error("insufficient_scope");
+            return getTaskExecutionLeaseSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingProviderEventSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");

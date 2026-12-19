@@ -591,3 +591,28 @@ test("tasks:read analytics tools enforce scope, tenant fences and registry uniqu
  for(const item of calls)assert.ok(names.includes(item.name));
  assert.equal(new Set(names).size,names.length);
 });
+
+test("task outbox and execution lease analytics enforce tasks scope and tenant fences",async()=>{
+ const db=dbMock({keyScopes:["tasks:read"]});
+ const calls=[
+  {name:"tasks.outbox_status_summary",args:{},match:"FROM task_outbox WHERE tenant_id=?"},
+  {name:"tasks.outbox_daily",args:{since:100,until:200},match:"FROM task_outbox WHERE tenant_id=? AND created_at>=?"},
+  {name:"tasks.execution_lease_summary",args:{asOf:200},match:"FROM a2a_tasks WHERE tenant_id=? AND status='working'"},
+ ];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9200+i,method:"tools/call",params:{name:item.name,arguments:item.args}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match));
+  assert.ok(query,item.name);
+  assert.ok(query.args.includes("tenant-1"),item.name);
+ }
+ const denied=dbMock({keyScopes:["usage:read"]});
+ const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9210,method:"tools/call",params:{name:calls[0].name,arguments:{}}}}),{A2A_HUB_DB:denied});
+ assert.equal((await response.json()).result.isError,true);
+ assert.equal(denied.calls.some(x=>x.sql?.includes("FROM task_outbox WHERE tenant_id=?")),false);
+ const listed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:9220,method:"tools/list"}}),{A2A_HUB_DB:db});
+ const names=(await listed.json()).result.tools.map(x=>x.name);
+ for(const item of calls)assert.ok(names.includes(item.name));
+ assert.equal(new Set(names).size,names.length);
+});

@@ -43,3 +43,23 @@ export async function getTaskCompletionSla(db,tenantId,{since,until}={}){
   .bind(tenantId,since,until).all();
  return {period:{since,until},buckets:(result.results||[]).map(r=>({latencyBucket:r.latency_bucket,taskCount:r.task_count,averageSeconds:r.average_seconds,minimumSeconds:r.minimum_seconds,maximumSeconds:r.maximum_seconds}))};
 }
+
+
+export async function getTaskOutboxStatusSummary(db,tenantId){
+ if(typeof tenantId!=="string"||!ID.test(tenantId))throw new TypeError("tenantId is invalid");
+ const result=await db.prepare("SELECT status,COUNT(*) AS outbox_count,SUM(attempts) AS total_attempts,MAX(attempts) AS max_attempts,MIN(next_attempt_at) AS earliest_next_attempt_at,MAX(next_attempt_at) AS latest_next_attempt_at FROM task_outbox WHERE tenant_id=? GROUP BY status ORDER BY status ASC").bind(tenantId).all();
+ return {groups:(result.results||[]).map(r=>({status:r.status,outboxCount:Number(r.outbox_count||0),totalAttempts:Number(r.total_attempts||0),maxAttempts:Number(r.max_attempts||0),earliestNextAttemptAt:r.earliest_next_attempt_at,latestNextAttemptAt:r.latest_next_attempt_at}))};
+}
+
+export async function getTaskOutboxDaily(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',created_at,'unixepoch') AS day,status,COUNT(*) AS outbox_count,SUM(attempts) AS total_attempts,MAX(attempts) AS max_attempts FROM task_outbox WHERE tenant_id=? AND created_at>=? AND created_at<? GROUP BY day,status ORDER BY day ASC,status ASC").bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,status:r.status,outboxCount:Number(r.outbox_count||0),totalAttempts:Number(r.total_attempts||0),maxAttempts:Number(r.max_attempts||0)}))};
+}
+
+export async function getTaskExecutionLeaseSummary(db,tenantId,{asOf}={}){
+ if(typeof tenantId!=="string"||!ID.test(tenantId))throw new TypeError("tenantId is invalid");
+ if(!Number.isSafeInteger(asOf)||asOf<0)throw new RangeError("lease summary asOf is invalid");
+ const result=await db.prepare("SELECT CASE WHEN execution_lease_until<=? THEN 'expired' ELSE 'active' END AS lease_state,COUNT(*) AS task_count,SUM(execution_attempts) AS total_attempts,MIN(execution_lease_until) AS earliest_lease_until,MAX(execution_lease_until) AS latest_lease_until FROM a2a_tasks WHERE tenant_id=? AND status='working' AND execution_lease_until IS NOT NULL GROUP BY lease_state ORDER BY CASE lease_state WHEN 'expired' THEN 0 ELSE 1 END").bind(asOf,tenantId).all();
+ return {asOf,groups:(result.results||[]).map(r=>({leaseState:r.lease_state,taskCount:Number(r.task_count||0),totalAttempts:Number(r.total_attempts||0),earliestLeaseUntil:r.earliest_lease_until,latestLeaseUntil:r.latest_lease_until}))};
+}

@@ -439,6 +439,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
     scope: "tasks:read", service: "getTaskCompletionSla",
   },
+  {
+    name: "tasks.outbox_status_summary",
+    description: "Summarize tenant task outbox counts and retry attempts by dispatch status without exposing payloads.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOutboxStatusSummary",
+  },
+  {
+    name: "tasks.outbox_daily",
+    description: "Summarize tenant task outbox creation counts and retry attempts by UTC day and dispatch status.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskOutboxDaily",
+  },
+  {
+    name: "tasks.execution_lease_summary",
+    description: "Summarize active and expired execution leases for working tasks as of a UTC epoch timestamp.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 } }, required: ["asOf"], additionalProperties: false },
+    scope: "tasks:read", service: "getTaskExecutionLeaseSummary",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
