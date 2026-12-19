@@ -408,6 +408,24 @@ const TOOL_DEFINITIONS = [
     scope: "audit:read", service: "getAuditTopActions",
   },
   {
+    name: "audit.events.outcome_daily",
+    description: "Summarize tenant audit outcomes by UTC day over a bounded time range without exposing event identifiers or metadata.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditOutcomeDaily",
+  },
+  {
+    name: "audit.events.resource_type_daily",
+    description: "Summarize tenant audit event counts by UTC day, resource type and outcome without exposing resource IDs or metadata.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditResourceTypeDaily",
+  },
+  {
+    name: "audit.events.failure_age_summary",
+    description: "Summarize tenant denied and failed audit events by deterministic age buckets as of a UTC epoch timestamp.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 604800 } }, required: ["asOf"], additionalProperties: false },
+    scope: "audit:read", service: "getAuditFailureAgeSummary",
+  },
+  {
     name: "usage.events.get",
     description: "Get one safe usage event in the authenticated tenant.",
     inputSchema: { type: "object", properties: {
