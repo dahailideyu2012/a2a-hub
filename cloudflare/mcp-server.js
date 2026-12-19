@@ -457,6 +457,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 } }, required: ["asOf"], additionalProperties: false },
     scope: "tasks:read", service: "getTaskExecutionLeaseSummary",
   },
+  {
+    name: "rate_limits.current_usage",
+    description: "Return the authenticated tenant's current API request-rate window usage and remaining budget.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    scope: "usage:read", service: "getRateLimitCurrentUsage",
+  },
+  {
+    name: "rate_limits.window_history",
+    description: "List the authenticated tenant's API request-rate counts by fixed window over at most 24 hours.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 1440 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "usage:read", service: "getRateLimitWindowHistory",
+  },
+  {
+    name: "rate_limits.peak_windows",
+    description: "Return the tenant's busiest API request-rate windows over a bounded 24-hour period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 10 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "usage:read", service: "getRateLimitPeakWindows",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
