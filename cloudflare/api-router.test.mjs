@@ -539,3 +539,25 @@ test("Remote MCP invoice collection analytics enforce billing scope and tenant f
  const names=(await listed.json()).result.tools.map(x=>x.name);
  for(const item of calls)assert.ok(names.includes(item.name));
 });
+
+
+test("Remote MCP usage operations analytics enforce usage scope and tenant fences", async () => {
+ const db=dbMock({keyScopes:["usage:read"]});
+ const calls=[
+  {name:"usage.period_comparison",args:{since:200,until:300},match:"GROUP BY period,event_type"},
+  {name:"usage.peak_days",args:{since:100,until:200,limit:3},match:"ORDER BY units DESC,event_count DESC,day ASC"},
+ ];
+ for(let i=0;i<calls.length;i++){
+  const item=calls[i];
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:6100+i,method:"tools/call",params:{name:item.name,arguments:item.args}}}),{A2A_HUB_DB:db});
+  assert.equal((await response.json()).result.isError,false,item.name);
+  const query=db.calls.find(x=>x.sql?.includes(item.match));
+  assert.ok(query,item.name);
+  assert.ok(query.args.includes("tenant-1"),item.name);
+ }
+ const listed=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:6110,method:"tools/list"}}),{A2A_HUB_DB:db});
+ const names=(await listed.json()).result.tools.map(x=>x.name);
+ for(const item of calls)assert.ok(names.includes(item.name));
+ assert.ok(names.includes("usage.quota_projection"));
+ assert.equal(new Set(names).size,names.length);
+});
