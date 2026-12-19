@@ -1,0 +1,29 @@
+const DAY = 86400;
+function validate(tenantId, now) {
+  if (typeof tenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId)) throw new TypeError("tenantId is invalid");
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+}
+
+export async function getApiKeyExpiryHorizon(db, tenantId, now = Math.floor(Date.now() / 1000)) {
+  validate(tenantId, now);
+  const result = await db.prepare(
+    "SELECT CASE WHEN expires_at IS NULL THEN 'never' WHEN expires_at<=? THEN 'expired' WHEN expires_at<=? THEN 'within_7_days' WHEN expires_at<=? THEN 'within_30_days' WHEN expires_at<=? THEN 'within_90_days' ELSE 'beyond_90_days' END AS horizon,COUNT(*) AS key_count FROM api_keys WHERE tenant_id=? AND status='active' GROUP BY horizon ORDER BY CASE horizon WHEN 'expired' THEN 0 WHEN 'within_7_days' THEN 1 WHEN 'within_30_days' THEN 2 WHEN 'within_90_days' THEN 3 WHEN 'beyond_90_days' THEN 4 ELSE 5 END ASC"
+  ).bind(now, now + 7 * DAY, now + 30 * DAY, now + 90 * DAY, tenantId).all();
+  return { asOf: now, groups: (result.results || []).map(row => ({ horizon: row.horizon, keyCount: Number(row.key_count || 0) })) };
+}
+
+export async function getApiKeyAgeSummary(db, tenantId, now = Math.floor(Date.now() / 1000)) {
+  validate(tenantId, now);
+  const result = await db.prepare(
+    "SELECT CASE WHEN created_at>=? THEN '0_30_days' WHEN created_at>=? THEN '31_90_days' WHEN created_at>=? THEN '91_180_days' ELSE '181_plus_days' END AS age_bucket,COUNT(*) AS key_count FROM api_keys WHERE tenant_id=? AND status='active' GROUP BY age_bucket ORDER BY CASE age_bucket WHEN '0_30_days' THEN 0 WHEN '31_90_days' THEN 1 WHEN '91_180_days' THEN 2 ELSE 3 END ASC"
+  ).bind(now - 30 * DAY, now - 90 * DAY, now - 180 * DAY, tenantId).all();
+  return { asOf: now, groups: (result.results || []).map(row => ({ ageBucket: row.age_bucket, keyCount: Number(row.key_count || 0) })) };
+}
+
+export async function getApiKeyScopeDistribution(db, tenantId) {
+  if (typeof tenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(tenantId)) throw new TypeError("tenantId is invalid");
+  const result = await db.prepare(
+    "SELECT scopes.value AS scope,COUNT(DISTINCT k.id) AS key_count FROM api_keys k JOIN json_each(k.scopes_json) AS scopes WHERE k.tenant_id=? AND k.status='active' AND scopes.type='text' AND scopes.value<>'' GROUP BY scopes.value ORDER BY key_count DESC,scope ASC"
+  ).bind(tenantId).all();
+  return { groups: (result.results || []).map(row => ({ scope: row.scope, keyCount: Number(row.key_count || 0) })) };
+}
