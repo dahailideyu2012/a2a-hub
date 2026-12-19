@@ -15,3 +15,31 @@ export async function getTaskCompletionLatency(db,tenantId,{since,until}={}){
  const row=await db.prepare("SELECT COUNT(*) AS completed_count,AVG(completed_at-created_at) AS average_seconds,MIN(completed_at-created_at) AS minimum_seconds,MAX(completed_at-created_at) AS maximum_seconds FROM a2a_tasks WHERE tenant_id=? AND status='completed' AND completed_at IS NOT NULL AND created_at>=? AND created_at<? AND completed_at>=created_at").bind(tenantId,since,until).first();
  return {period:{since,until},completedCount:Number(row?.completed_count||0),averageSeconds:row?.average_seconds==null?null:Number(row.average_seconds),minimumSeconds:row?.minimum_seconds==null?null:Number(row.minimum_seconds),maximumSeconds:row?.maximum_seconds==null?null:Number(row.maximum_seconds)};
 }
+
+
+function validateAsOf(tenantId,{asOf,maxAgeSeconds=30*86400}={}){
+ if(typeof tenantId!=="string"||!ID.test(tenantId))throw new TypeError("tenantId is invalid");
+ if(!Number.isSafeInteger(asOf)||asOf<0||!Number.isSafeInteger(maxAgeSeconds)||maxAgeSeconds<1||maxAgeSeconds>366*86400||asOf-maxAgeSeconds<0)throw new RangeError("task age range is invalid");
+ return {since:asOf-maxAgeSeconds,asOf,maxAgeSeconds};
+}
+
+export async function getTaskOpenAgeSummary(db,tenantId,args={}){
+ const {since,asOf}=validateAsOf(tenantId,args);
+ const result=await db.prepare("SELECT status,CASE WHEN created_at>=? THEN '0-1h' WHEN created_at>=? THEN '1-24h' WHEN created_at>=? THEN '1-7d' ELSE '7d+' END AS age_bucket,COUNT(*) AS task_count,MIN(created_at) AS first_created_at,MAX(created_at) AS last_created_at FROM a2a_tasks WHERE tenant_id=? AND status IN ('submitted','working') AND created_at>=? AND created_at<=? GROUP BY status,age_bucket ORDER BY status ASC,CASE age_bucket WHEN '0-1h' THEN 0 WHEN '1-24h' THEN 1 WHEN '1-7d' THEN 2 ELSE 3 END ASC")
+  .bind(asOf-3600,asOf-86400,asOf-7*86400,tenantId,since,asOf).all();
+ return {asOf,since,groups:(result.results||[]).map(r=>({status:r.status,ageBucket:r.age_bucket,taskCount:r.task_count,firstCreatedAt:r.first_created_at,lastCreatedAt:r.last_created_at}))};
+}
+
+export async function getTaskFailureDaily(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const result=await db.prepare("SELECT strftime('%Y-%m-%d',created_at,'unixepoch') AS day,COUNT(*) AS task_count,MIN(created_at) AS first_created_at,MAX(created_at) AS last_created_at FROM a2a_tasks WHERE tenant_id=? AND status='failed' AND created_at>=? AND created_at<? GROUP BY day ORDER BY day ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},days:(result.results||[]).map(r=>({day:r.day,taskCount:r.task_count,firstCreatedAt:r.first_created_at,lastCreatedAt:r.last_created_at}))};
+}
+
+export async function getTaskCompletionSla(db,tenantId,{since,until}={}){
+ validate(tenantId,{since,until});
+ const result=await db.prepare("SELECT CASE WHEN completed_at-created_at<60 THEN '<1m' WHEN completed_at-created_at<300 THEN '1-5m' WHEN completed_at-created_at<1800 THEN '5-30m' ELSE '30m+' END AS latency_bucket,COUNT(*) AS task_count,AVG(completed_at-created_at) AS average_seconds,MIN(completed_at-created_at) AS minimum_seconds,MAX(completed_at-created_at) AS maximum_seconds FROM a2a_tasks WHERE tenant_id=? AND status='completed' AND completed_at IS NOT NULL AND completed_at>=created_at AND completed_at>=? AND completed_at<? GROUP BY latency_bucket ORDER BY CASE latency_bucket WHEN '<1m' THEN 0 WHEN '1-5m' THEN 1 WHEN '5-30m' THEN 2 ELSE 3 END ASC")
+  .bind(tenantId,since,until).all();
+ return {period:{since,until},buckets:(result.results||[]).map(r=>({latencyBucket:r.latency_bucket,taskCount:r.task_count,averageSeconds:r.average_seconds,minimumSeconds:r.minimum_seconds,maximumSeconds:r.maximum_seconds}))};
+}
