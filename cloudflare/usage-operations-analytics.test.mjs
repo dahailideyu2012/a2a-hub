@@ -35,3 +35,18 @@ test("usage analytics reject invalid ranges, comparison windows and limits befor
   await assert.rejects(() => getUsagePeakDays(db, "tenant-1", { since: 0, until: 100, limit: 11 }), /limit/);
   assert.equal(db.calls.length, 0);
 });
+
+test("usage quota projection uses current plan allowance and UTC month boundary", async () => {
+  const now = Math.floor(Date.UTC(2026, 11, 15, 12, 0, 0) / 1000);
+  const db = { calls: [], prepare(sql) { return { bind(...args) { return { sql, args, async first() { db.calls.push({ sql, args }); return { plan_code: "pro", included_units: 1000, used: 500 }; } }; } }; } };
+  const { getUsageQuotaProjection } = await import("./usage-operations-analytics.js");
+  const result = await getUsageQuotaProjection(db, "tenant-1", now);
+  assert.equal(result.periodStart, Math.floor(Date.UTC(2026, 11, 1) / 1000));
+  assert.equal(result.periodEnd, Math.floor(Date.UTC(2027, 0, 1) / 1000));
+  assert.equal(result.used, 500);
+  assert.equal(result.limit, 1000);
+  assert.equal(result.utilizationBps, 5000);
+  assert.ok(result.projectedUnits > result.used);
+  assert.equal(result.forecastExceedsLimit, result.projectedUnits > result.limit);
+  assert.equal(db.calls[0].args[1], "tenant-1");
+});
