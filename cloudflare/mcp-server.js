@@ -511,6 +511,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
     scope: "messages:read", service: "getMessageDeliveryHealth",
   },
+  {
+    name: "messages.delivery_retry_buckets",
+    description: "Summarize tenant delivery outbox counts and retry attempts in deterministic retry buckets.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageDeliveryRetryBuckets",
+  },
+  {
+    name: "messages.delivery_activity_daily",
+    description: "Summarize tenant delivery outbox updates by UTC day and status over a bounded range.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageDeliveryActivityDaily",
+  },
+  {
+    name: "messages.delivery_age_summary",
+    description: "Summarize tenant delivery outbox record age by status using a UTC epoch asOf timestamp.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 } }, required: ["asOf"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageDeliveryAgeSummary",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
