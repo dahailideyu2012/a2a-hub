@@ -569,9 +569,9 @@ test("Remote MCP API key operations analytics enforce keys scope and tenant fenc
 
 test("audit:read analytics tools enforce scope, tenant fences and registry uniqueness",async()=>{
  const db=dbMock({keyScopes:["audit:read"]});
- const calls=[  {name:"audit.events.hourly_summary",match:"FROM audit_events WHERE tenant_id=?"},
-  {name:"audit.events.top_actors",match:"FROM audit_events WHERE tenant_id=?"},
-  {name:"audit.events.denial_daily",match:"FROM audit_events WHERE tenant_id=?"}];
+ const calls=[  {name:"audit.events.hourly_summary",match:"strftime('%Y-%m-%dT%H:00:00Z'"},
+  {name:"audit.events.top_actors",match:"actor_key_id IS NOT NULL"},
+  {name:"audit.events.denial_daily",match:"outcome='denied'"}];
  for(let i=0;i<calls.length;i++){
   const item=calls[i];
   const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8100+i,method:"tools/call",params:{name:item.name,arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
