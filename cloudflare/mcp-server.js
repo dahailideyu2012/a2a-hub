@@ -230,6 +230,24 @@ const TOOL_DEFINITIONS = [
     scope: "billing:read", service: "getBillingInvoiceSummary",
   },
   {
+    name: "billing.invoices.collection_daily",
+    description: "Read tenant invoice collections by UTC paid day, currency and provider over a bounded period; amounts remain integer minor units.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, provider: { type: "string", maxLength: 128 } }, required: ["since","until"], additionalProperties: false },
+    scope: "billing:read", service: "getInvoiceCollectionDaily",
+  },
+  {
+    name: "billing.invoices.payment_latency",
+    description: "Summarize payment latency for paid tenant invoices by currency and provider, excluding invalid negative durations.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, provider: { type: "string", maxLength: 128 } }, required: ["since","until"], additionalProperties: false },
+    scope: "billing:read", service: "getInvoicePaymentLatency",
+  },
+  {
+    name: "billing.invoices.collection_rate",
+    description: "Summarize tenant invoice collection rates and outstanding minor-unit balances by currency and provider over a bounded issue-date period.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 }, provider: { type: "string", maxLength: 128 } }, required: ["since","until"], additionalProperties: false },
+    scope: "billing:read", service: "getInvoiceCollectionRate",
+  },
+  {
     name: "billing.provider_events.summary",
     description: "Summarize provider event processing counts by status and type in the authenticated tenant without exposing webhook payloads.",
     inputSchema: { type: "object", properties: {
