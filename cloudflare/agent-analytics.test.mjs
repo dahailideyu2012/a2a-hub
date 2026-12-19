@@ -1,0 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {getAgentCapabilitySummary,getAgentEndpointSummary,getAgentRegistrationDaily} from "./agent-analytics.js";
+function mock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {sql,args,async all(){calls.push({sql,args});return {results:rows};}};}};}};}
+test("agent capability summary counts distinct tenant agents without returning endpoints",async()=>{const db=mock([{capability:"code",agent_count:2}]);const r=await getAgentCapabilitySummary(db,"tenant-1");assert.equal(r.groups[0].agentCount,2);assert.deepEqual(db.calls[0].args,["tenant-1","tenant-1"]);assert.match(db.calls[0].sql,/COUNT\(DISTINCT agent_id\)/);assert.doesNotMatch(db.calls[0].sql,/endpoint/);});
+test("agent endpoint summary returns configured state not endpoint values",async()=>{const db=mock([{status:"active",endpoint_state:"configured",agent_count:3}]);const r=await getAgentEndpointSummary(db,"tenant-1");assert.equal(r.groups[0].endpointState,"configured");assert.match(db.calls[0].sql,/CASE WHEN endpoint IS NULL/);assert.doesNotMatch(db.calls[0].sql,/SELECT[^]*endpoint,/);});
+test("agent registration daily is bounded and tenant-scoped",async()=>{const db=mock();await getAgentRegistrationDaily(db,"tenant-1",{since:100,until:200});assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/WHERE tenant_id=\? AND created_at>=\? AND created_at<\?/);});
+test("agent analytics reject invalid range before query",async()=>{const db=mock();await assert.rejects(()=>getAgentRegistrationDaily(db,"tenant-1",{since:5,until:0}),/range/);assert.equal(db.calls.length,0);});
