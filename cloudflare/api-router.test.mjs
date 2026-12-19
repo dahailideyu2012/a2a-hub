@@ -525,7 +525,7 @@ test("Remote MCP invoice collection analytics enforce billing scope and tenant f
  ];
  for(let i=0;i<calls.length;i++){
   const item=calls[i];
-  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:4100+i,method:"tools/call",params:{name:item.name,arguments:item.name==="agents.registration_daily"?{since:100,until:200}:{}}}}),{A2A_HUB_DB:db});
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:4100+i,method:"tools/call",params:{name:item.name,arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
   assert.equal((await response.json()).result.isError,false,item.name);
   const query=db.calls.find(x=>x.sql?.includes(item.match));
   assert.ok(query,item.name);
@@ -574,7 +574,7 @@ test("agents:read analytics tools enforce scope, tenant fences and registry uniq
   {name:"agents.registration_daily",match:"FROM agents WHERE tenant_id=?"}];
  for(let i=0;i<calls.length;i++){
   const item=calls[i];
-  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8100+i,method:"tools/call",params:{name:item.name,arguments:{since:100,until:200}}}}),{A2A_HUB_DB:db});
+  const response=await routeApiRequest(authorized("/mcp",{method:"POST",body:{jsonrpc:"2.0",id:8100+i,method:"tools/call",params:{name:item.name,arguments:item.name==="agents.registration_daily"?{since:100,until:200}:{}}}}),{A2A_HUB_DB:db});
   assert.equal((await response.json()).result.isError,false,item.name);
   const query=db.calls.find(x=>x.sql?.includes(item.match));
   assert.ok(query,item.name);
