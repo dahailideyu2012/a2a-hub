@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getTaskStatusSummary,getTaskCreatedDaily,getTaskCompletionLatency,getTaskOpenAgeSummary,getTaskFailureDaily,getTaskCompletionSla,getTaskOutboxStatusSummary,getTaskOutboxDaily,getTaskExecutionLeaseSummary,getTaskExecutionAttemptsDaily} from "./task-analytics.js";
+import {getTaskStatusSummary,getTaskCreatedDaily,getTaskCompletionLatency,getTaskOpenAgeSummary,getTaskFailureDaily,getTaskCompletionSla,getTaskOutboxStatusSummary,getTaskOutboxDaily,getTaskExecutionLeaseSummary,getTaskExecutionAttemptsDaily,getTaskCompletionDaily} from "./task-analytics.js";
 function mock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {sql,args,async all(){calls.push({sql,args});return {results:rows};},async first(){calls.push({sql,args});return rows[0]||null;}};}};}};}
 test("task status summary is tenant-fenced and time-bounded",async()=>{const db=mock([{status:"completed",task_count:2,first_created_at:110,last_created_at:190}]);const r=await getTaskStatusSummary(db,"tenant-1",{since:100,until:200});assert.equal(r.groups[0].taskCount,2);assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);assert.match(db.calls[0].sql,/FROM a2a_tasks WHERE tenant_id=\?/);});
 test("task created daily groups by UTC day and status",async()=>{const db=mock();await getTaskCreatedDaily(db,"tenant-1",{since:100,until:200});assert.match(db.calls[0].sql,/strftime\('%Y-%m-%d'/);assert.match(db.calls[0].sql,/GROUP BY day,status/);});
@@ -25,5 +25,19 @@ test("execution attempts daily analytics is tenant-fenced, bounded and determini
  assert.match(db.calls[0].sql,/COALESCE\(execution_attempts,0\)/);
  const bad=mock();
  await assert.rejects(()=>getTaskExecutionAttemptsDaily(bad,"tenant-1",{since:200,until:100}),/range/);
+ assert.equal(bad.calls.length,0);
+});
+
+test("completed task daily analytics groups by UTC completion day and excludes invalid durations",async()=>{
+ const db=mock([{day:"1970-01-01",task_count:2,average_seconds:30,minimum_seconds:10,maximum_seconds:50}]);
+ const r=await getTaskCompletionDaily(db,"tenant-1",{since:100,until:200});
+ assert.equal(r.days[0].taskCount,2);
+ assert.equal(r.days[0].averageSeconds,30);
+ assert.deepEqual(db.calls[0].args,["tenant-1",100,200]);
+ assert.match(db.calls[0].sql,/strftime\('%Y-%m-%d',completed_at,'unixepoch'\)/);
+ assert.match(db.calls[0].sql,/completed_at>=created_at/);
+ assert.match(db.calls[0].sql,/completed_at>=\? AND completed_at<\?/);
+ const bad=mock();
+ await assert.rejects(()=>getTaskCompletionDaily(bad,"tenant-1",{since:200,until:100}),/range/);
  assert.equal(bad.calls.length,0);
 });
