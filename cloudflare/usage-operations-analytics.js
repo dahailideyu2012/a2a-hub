@@ -29,12 +29,16 @@ export async function getUsagePeriodComparison(db, tenantId, { since, until } = 
     else { item.previousEventCount = count; item.previousUnits = units; }
     groups.set(row.event_type, item);
   }
-  const items = [...groups.values()].sort((a,b)=>a.eventType.localeCompare(b.eventType)).map(item=>({
-    ...item,
-    eventCountDelta: item.currentEventCount - item.previousEventCount,
-    unitDelta: item.currentUnits - item.previousUnits,
-    unitChangeBps: item.previousUnits > 0 ? Math.round((item.currentUnits / item.previousUnits - 1) * 10000) : null,
-  }));
+  const items = [...groups.values()].sort((a,b)=>a.eventType.localeCompare(b.eventType)).map(item=>{
+    const unitChangeBps = item.previousUnits > 0 ? Math.round((item.currentUnits / item.previousUnits - 1) * 10000) : null;
+    if (unitChangeBps !== null && !Number.isSafeInteger(unitChangeBps)) throw new RangeError("usage comparison percentage exceeds safe integer range");
+    return {
+      ...item,
+      eventCountDelta: item.currentEventCount - item.previousEventCount,
+      unitDelta: item.currentUnits - item.previousUnits,
+      unitChangeBps,
+    };
+  });
   return { previousPeriod: { since: previousSince, until: since }, currentPeriod: { since, until }, groups: items };
 }
 
@@ -49,6 +53,8 @@ export async function getUsageQuotaProjection(db, tenantId, now = Math.floor(Dat
   const periodSeconds = periodEnd - summary.periodStart;
   const projectedUnits = Math.round(summary.used * periodSeconds / elapsedSeconds);
   if (!Number.isSafeInteger(projectedUnits) || !Number.isSafeInteger(summary.used) || !Number.isSafeInteger(summary.limit)) throw new RangeError("usage projection exceeds safe integer range");
+  const utilizationBps = summary.limit > 0 ? Math.round(summary.used / summary.limit * 10000) : null;
+  if (utilizationBps !== null && !Number.isSafeInteger(utilizationBps)) throw new RangeError("usage utilization exceeds safe integer range");
   return {
     tenantId,
     plan: summary.plan,
@@ -57,7 +63,7 @@ export async function getUsageQuotaProjection(db, tenantId, now = Math.floor(Dat
     used: summary.used,
     limit: summary.limit,
     remaining: summary.remaining,
-    utilizationBps: summary.limit > 0 ? Math.round(summary.used * 10000 / summary.limit) : null,
+    utilizationBps,
     projectedUnits,
     projectedOverLimitUnits: Math.max(0, projectedUnits - summary.limit),
     forecastExceedsLimit: projectedUnits > summary.limit,
