@@ -25,6 +25,7 @@ import { getTaskOutboxDispatchLatencyDaily, getTaskOutboxRetryBucketSummary, get
 import { getMessageStatusSummary, getMessageCreatedDaily, getMessageDeliveryHealth } from "./message-analytics.js";
 import { getMessageDeliveryAgeSummary, getMessageDeliveryRetryBuckets, getMessageDeliveryUpdatesDaily } from "./message-delivery-operations.js";
 import { getMessageConversationVolumeDaily, getMessageRecipientCoverageSummary, getMessageRecordUpdateLatencyDaily } from "./message-conversation-analytics.js";
+import { getMessageSenderActivityDaily, getMessageConversationSizeBuckets, getMessageParticipantReachSummary } from "./message-participation-analytics.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -379,6 +380,18 @@ export async function routeApiRequest(request, env) {
           getMessageRecordUpdateLatencyDaily: (authIdentity, args) => {
             if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
             return getMessageRecordUpdateLatencyDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageSenderActivityDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageSenderActivityDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageConversationSizeBuckets: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageConversationSizeBuckets(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageParticipantReachSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageParticipantReachSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingProviderEventSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
