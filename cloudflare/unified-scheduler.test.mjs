@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createAutomationTask, refreshBlockedAutomationTasks, recoverExpiredAutomationLeases,
-  claimReadyAutomationTasks, completeAutomationTask, failAutomationTask,
+  claimReadyAutomationTasks, renewAutomationTaskLease, completeAutomationTask, failAutomationTask,
   getAutomationSchedulerSummary, tickAutomationScheduler,
 } from "./unified-scheduler.js";
 
@@ -105,14 +105,28 @@ test("claim uses atomic lease tokens, bounded batches and dependency fencing", a
   await assert.rejects(() => claimReadyAutomationTasks(db, "runner-1", { now: 300, limit: 51 }), /limit/);
 });
 
-test("completion is fenced by current lease token and clears lease metadata", async () => {
+test("lease renewal is token-fenced, bounded, and never revives an expired lease", async () => {
+  const db = fakeDb({ changes: 1 });
+  assert.equal(await renewAutomationTaskLease(db, "A-1", "b".repeat(32), 300, 120), true);
+  assert.match(db.calls[0].sql, /lease_expires_at=MAX\(lease_expires_at,\?\)/);
+  assert.match(db.calls[0].sql, /status='leased' AND lease_token=\? AND lease_expires_at>\?/);
+  assert.deepEqual(db.calls[0].args, [420, 300, "A-1", "b".repeat(32), 300]);
+  const lost = fakeDb({ changes: 0 });
+  assert.equal(await renewAutomationTaskLease(lost, "A-1", "c".repeat(32), 300, 120), false);
+  const invalid = fakeDb();
+  await assert.rejects(() => renewAutomationTaskLease(invalid, "A-1", "b".repeat(32), 300, 901), /leaseSeconds/);
+  await assert.rejects(() => renewAutomationTaskLease(invalid, "A-1", "b".repeat(32), Number.MAX_SAFE_INTEGER, 120), /lease expiry/);
+  assert.equal(invalid.calls.length, 0);
+});
+
+test("completion rejects expired leases and clears valid lease metadata", async () => {
   const db = fakeDb({ changes: 1 });
   assert.equal(await completeAutomationTask(db, "A-1", "b".repeat(32), 500), true);
-  assert.match(db.calls[0].sql, /status='leased' AND lease_token=\?/);
+  assert.match(db.calls[0].sql, /status='leased' AND lease_token=\? AND lease_expires_at>\?/);
   assert.match(db.calls[0].sql, /lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL/);
-  assert.deepEqual(db.calls[0].args, [500, 500, "A-1", "b".repeat(32)]);
-  const lost = fakeDb({ changes: 0 });
-  assert.equal(await completeAutomationTask(lost, "A-1", "b".repeat(32), 500), false);
+  assert.deepEqual(db.calls[0].args, [500, 500, "A-1", "b".repeat(32), 500]);
+  const expired = fakeDb({ changes: 0 });
+  assert.equal(await completeAutomationTask(expired, "A-1", "b".repeat(32), 500), false);
 });
 
 test("failure is sanitized, retried with backoff, or terminal after max attempts", async () => {
@@ -120,9 +134,14 @@ test("failure is sanitized, retried with backoff, or terminal after max attempts
   const result = await failAutomationTask(db, "A-1", "c".repeat(32), "runner_timeout", 600);
   assert.deepEqual(result, { updated: true, status: "ready", attempt: 1, retryAt: 4200 });
   assert.equal(db.calls[0].args[2], "runner_timeout");
+  assert.match(db.calls[0].sql, /status='leased' AND lease_token=\? AND lease_expires_at>\?/);
+  assert.equal(db.calls[0].args[5], 600);
   assert.match(db.calls[0].sql, /attempt_count>=max_attempts THEN 'failed'/);
   const lost = fakeDb();
   assert.deepEqual(await failAutomationTask(lost, "A-1", "d".repeat(32), "oops", 600), { updated: false, status: "lease_lost" });
+  const expired = fakeDb();
+  assert.deepEqual(await failAutomationTask(expired, "A-1", "d".repeat(32), "runner_timeout", 600), { updated: false, status: "lease_lost" });
+  assert.match(expired.calls[0].sql, /lease_expires_at>\?/);
 });
 
 test("scheduler summary is aggregate-only and tick recovers leases before unblocking", async () => {

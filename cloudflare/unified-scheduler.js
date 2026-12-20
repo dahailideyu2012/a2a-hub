@@ -102,12 +102,24 @@ export async function claimReadyAutomationTasks(db, owner, {
   }));
 }
 
+export async function renewAutomationTaskLease(db, taskKey, leaseToken, now = Math.floor(Date.now() / 1000), leaseSeconds = 120) {
+  validateNow(now);
+  if (!TASK_KEY.test(taskKey || "") || typeof leaseToken !== "string" || !/^[a-f0-9]{32}$/i.test(leaseToken)) throw new TypeError("lease identity is invalid");
+  if (!Number.isInteger(leaseSeconds) || leaseSeconds < 15 || leaseSeconds > MAX_LEASE_SECONDS) throw new RangeError("leaseSeconds is invalid");
+  const renewedUntil = now + leaseSeconds;
+  if (!Number.isSafeInteger(renewedUntil)) throw new RangeError("lease expiry is invalid");
+  const result = await db.prepare(
+    "UPDATE automation_tasks SET lease_expires_at=MAX(lease_expires_at,?),updated_at=? WHERE task_key=? AND status='leased' AND lease_token=? AND lease_expires_at>?"
+  ).bind(renewedUntil, now, taskKey, leaseToken, now).run();
+  return Number(result.meta?.changes || 0) === 1;
+}
+
 export async function completeAutomationTask(db, taskKey, leaseToken, now = Math.floor(Date.now() / 1000)) {
   validateNow(now);
   if (!TASK_KEY.test(taskKey || "") || typeof leaseToken !== "string" || !/^[a-f0-9]{32}$/i.test(leaseToken)) throw new TypeError("lease identity is invalid");
   const result = await db.prepare(
-    "UPDATE automation_tasks SET status='completed',completed_at=?,updated_at=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,last_error_code=NULL WHERE task_key=? AND status='leased' AND lease_token=?"
-  ).bind(now, now, taskKey, leaseToken).run();
+    "UPDATE automation_tasks SET status='completed',completed_at=?,updated_at=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,last_error_code=NULL WHERE task_key=? AND status='leased' AND lease_token=? AND lease_expires_at>?"
+  ).bind(now, now, taskKey, leaseToken, now).run();
   return Number(result.meta?.changes || 0) === 1;
 }
 
@@ -116,8 +128,8 @@ export async function failAutomationTask(db, taskKey, leaseToken, errorCode, now
   if (!TASK_KEY.test(taskKey || "") || typeof leaseToken !== "string" || !/^[a-f0-9]{32}$/i.test(leaseToken)) throw new TypeError("lease identity is invalid");
   const safeCode = typeof errorCode === "string" && /^[a-z0-9_:-]{1,80}$/i.test(errorCode) ? errorCode : "automation_task_failed";
   const row = await db.prepare(
-    "UPDATE automation_tasks SET status=CASE WHEN attempt_count>=max_attempts THEN 'failed' ELSE 'ready' END,available_at=?,updated_at=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,last_error_code=? WHERE task_key=? AND status='leased' AND lease_token=? RETURNING status,attempt_count"
-  ).bind(now + MAX_BACKOFF_SECONDS, now, safeCode, taskKey, leaseToken).first();
+    "UPDATE automation_tasks SET status=CASE WHEN attempt_count>=max_attempts THEN 'failed' ELSE 'ready' END,available_at=?,updated_at=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,last_error_code=? WHERE task_key=? AND status='leased' AND lease_token=? AND lease_expires_at>? RETURNING status,attempt_count"
+  ).bind(now + MAX_BACKOFF_SECONDS, now, safeCode, taskKey, leaseToken, now).first();
   if (!row) return { updated: false, status: "lease_lost" };
   return { updated: true, status: row.status, attempt: row.attempt_count, retryAt: row.status === "ready" ? now + MAX_BACKOFF_SECONDS : null };
 }
