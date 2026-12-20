@@ -661,6 +661,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
     scope: "messages:read", service: "getMessageDeliveryUpdatesDaily",
   },
+  {
+    name: "messages.conversation_volume_daily",
+    description: "Summarize tenant message volume and distinct conversation counts by UTC creation day and message status.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageConversationVolumeDaily",
+  },
+  {
+    name: "messages.recipient_coverage_summary",
+    description: "Summarize tenant messages by status and directed-versus-broadcast recipient coverage without exposing agent or conversation identifiers.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageRecipientCoverageSummary",
+  },
+  {
+    name: "messages.record_update_latency_daily",
+    description: "Summarize non-negative message-record update latency by UTC update day and status; this is record-update latency, not delivery latency.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageRecordUpdateLatencyDaily",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
