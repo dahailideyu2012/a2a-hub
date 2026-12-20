@@ -117,3 +117,23 @@ test("liveness remains available when readiness dependencies are missing", async
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, "ok");
 });
+
+
+test("scheduled tick runs the unified scheduler maintenance against the existing D1 binding", async () => {
+  const calls = [];
+  const waits = [];
+  const db = {
+    prepare(sql) {
+      return { bind(...args) {
+        calls.push({ sql, args });
+        return { async run() { return { meta: { changes: 0 } }; } };
+      }};
+    },
+  };
+  await worker.scheduled({ scheduledTime: 1 }, { A2A_HUB_DB: db }, {
+    waitUntil(promise) { waits.push(promise); },
+  });
+  await Promise.all(waits);
+  assert.ok(calls.some((call) => call.sql.includes("automation_tasks") && call.sql.includes("lease_expires_at")));
+  assert.ok(calls.some((call) => call.sql.includes("dependency_keys_json")));
+});

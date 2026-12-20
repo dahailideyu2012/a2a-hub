@@ -5,6 +5,7 @@ export { AgentSessionCoordinator };
 import { dispatchOutbox, handleDeliveryQueue } from "./delivery-queue.js";
 import { dispatchTaskOutbox, handleTaskQueue, recoverStaleTaskExecutions } from "./task-queue.js";
 import { cleanupRateLimits } from "./rate-limit.js";
+import { tickAutomationScheduler } from "./unified-scheduler.js";
 
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
@@ -74,6 +75,7 @@ export default {
       await dispatchTaskOutbox(env.A2A_HUB_DB, env.TASK_QUEUE);
     })());
     ctx.waitUntil(cleanupRateLimits(env.A2A_HUB_DB));
+    ctx.waitUntil(tickAutomationScheduler(env.A2A_HUB_DB));
   },
 
   async queue(batch, env) {
