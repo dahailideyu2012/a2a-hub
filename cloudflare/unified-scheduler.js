@@ -129,6 +129,30 @@ export async function getAutomationSchedulerSummary(db) {
   return (rows.results || []).map((row) => ({ lane: row.lane, status: row.status, count: Number(row.task_count) }));
 }
 
+export async function getAutomationSchedulerHealth(db, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
+  const rows = await db.prepare(
+    "SELECT lane,SUM(CASE WHEN status='ready' AND available_at<=? THEN 1 ELSE 0 END) AS ready_due_count,SUM(CASE WHEN status='ready' AND available_at>? THEN 1 ELSE 0 END) AS ready_scheduled_count,SUM(CASE WHEN status='blocked' THEN 1 ELSE 0 END) AS blocked_count,SUM(CASE WHEN status='leased' AND lease_expires_at>? THEN 1 ELSE 0 END) AS active_lease_count,SUM(CASE WHEN status='leased' AND lease_expires_at<=? THEN 1 ELSE 0 END) AS expired_lease_count,SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed_count,SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed_count,SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END) AS cancelled_count,MIN(CASE WHEN status='ready' AND available_at<=? THEN available_at END) AS oldest_ready_at FROM automation_tasks GROUP BY lane ORDER BY lane"
+  ).bind(now, now, now, now, now).all();
+  return (rows.results || []).map((row) => {
+    const oldestReadyAt = row.oldest_ready_at === null || row.oldest_ready_at === undefined
+      ? null : Number(row.oldest_ready_at);
+    return {
+      lane: row.lane,
+      readyDueCount: Number(row.ready_due_count || 0),
+      readyScheduledCount: Number(row.ready_scheduled_count || 0),
+      blockedCount: Number(row.blocked_count || 0),
+      activeLeaseCount: Number(row.active_lease_count || 0),
+      expiredLeaseCount: Number(row.expired_lease_count || 0),
+      failedCount: Number(row.failed_count || 0),
+      completedCount: Number(row.completed_count || 0),
+      cancelledCount: Number(row.cancelled_count || 0),
+      oldestReadyAt,
+      oldestReadyAgeSeconds: oldestReadyAt === null ? null : Math.max(0, now - oldestReadyAt),
+    };
+  });
+}
+
 export async function tickAutomationScheduler(db, now = Math.floor(Date.now() / 1000)) {
   validateNow(now);
   const recovered = await recoverExpiredAutomationLeases(db, now);
