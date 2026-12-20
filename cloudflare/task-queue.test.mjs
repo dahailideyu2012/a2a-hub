@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dispatchTaskOutbox, handleTaskQueue, MAX_ATTEMPTS } from "./task-queue.js";
+import { dispatchTaskOutbox, recoverStaleTaskExecutions, handleTaskQueue, MAX_ATTEMPTS } from "./task-queue.js";
 
 function dbMock(rows, runChanges = 1) {
  const calls=[];
@@ -32,6 +32,31 @@ test("task dispatcher applies exponential retry and dead-letters at the attempt 
  assert.equal(dead.results[0].status,"dead");
  assert.match(deadDb.calls[1].sql,/status=\?/);
 });
+test("task outbox rejects invalid timestamps and unsafe deadlines before database access", async () => {
+ for (const now of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "100"]) {
+  const db=dbMock([]);
+  await assert.rejects(() => dispatchTaskOutbox(db,{async send(){}},{now}),/now is invalid/);
+  assert.equal(db.calls.length,0);
+  await assert.rejects(() => recoverStaleTaskExecutions(db,{now}),/now is invalid/);
+  assert.equal(db.calls.length,0);
+ }
+ for (const now of [Number.MAX_SAFE_INTEGER-119,Number.MAX_SAFE_INTEGER-3599]) {
+  const db=dbMock([]);
+  await assert.rejects(() => dispatchTaskOutbox(db,{async send(){}},{now}),/timestamp is invalid/);
+  assert.equal(db.calls.length,0);
+ }
+});
+
+test("task outbox accepts the upper safe retry horizon and binds exact deadlines", async () => {
+ const now=Number.MAX_SAFE_INTEGER-3600;
+ const db=dbMock([{id:"o-boundary",tenant_id:"t1",task_id:"task-boundary",payload_json:"{}",attempts:2}]);
+ const result=await dispatchTaskOutbox(db,{async send(){throw new Error("offline");}},{now});
+ assert.equal(result.results[0].status,"retry");
+ assert.equal(result.results[0].retryAt,now+4);
+ assert.equal(db.calls[0].args[0],now+120);
+ assert.equal(db.calls[1].args[1],now+4);
+});
+
 test("task queue consumer retries without a handler and acknowledges successful execution", async () => {
  const retryCalls=[];
  await handleTaskQueue({messages:[{retry(options){retryCalls.push(options);}}]}, {});
