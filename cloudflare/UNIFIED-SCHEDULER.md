@@ -4,7 +4,7 @@
 
 The scheduler control plane lives in the Cloudflare Worker + the existing A2A Hub D1 database. The existing one-minute Worker Cron Trigger performs maintenance; GitHub Actions remains the source of exact-commit CI evidence; WorkBuddy remains an independent, read-only acceptance operator. No new always-on server is required.
 
-This first slice installs the D1 task ledger and a lease-safe state machine. It deliberately does not connect to GitHub write APIs, WorkBuddy desktop controls, merge actions, or production deployment. A task runner can claim work through the exported scheduler API in a later separately reviewed slice. Until then, tasks remain in the D1 ready/blocked queue and no code is executed by the cron tick.
+This first slice installs the D1 task ledger and a lease-safe state machine. Migration 0011 seeds one evidence-based gap-inventory task for each of the five lanes so the first coordinated batch can map the remaining work without duplicating completed modules. It deliberately does not connect to GitHub write APIs, WorkBuddy desktop controls, merge actions, or production deployment. A task runner can claim work through the exported scheduler API in a later separately reviewed slice. Until then, tasks remain in the D1 ready/blocked queue and no code is executed by the cron tick.
 
 ## Five parallel lanes
 
@@ -41,7 +41,7 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 
 ## Operational notes
 
-- Apply cloudflare/migrations/0011_unified_automation_scheduler.sql to a non-production D1 database first.
+- Migration 0011 creates the task ledger and inserts five stable, idempotent lane-inventory task keys. Apply it to a non-production D1 database first.
 - tickAutomationScheduler is invoked by the existing scheduled Worker handler. It only recovers expired leases and promotes dependency-ready work.
 - claimReadyAutomationTasks, completeAutomationTask, and failAutomationTask are runner-facing primitives, not public HTTP endpoints. Do not expose them until an authenticated, scoped operator/runner interface is separately reviewed.
 - The existing Worker cron schedule is already once per minute; no new cron schedule is introduced.
