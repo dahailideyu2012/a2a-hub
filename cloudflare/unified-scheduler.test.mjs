@@ -192,6 +192,38 @@ test("scheduler summary is aggregate-only and tick recovers leases before unbloc
   assert.equal(db.calls.length, 4);
 });
 
+test("scheduler tick applies independent bounded maintenance budgets", async () => {
+  const db = fakeDb({ changes: 1 });
+  const result = await tickAutomationScheduler(db, 700, {
+    recoveryLimit: 2,
+    terminalDependencyLimit: 3,
+    promotionLimit: 4,
+  });
+  assert.deepEqual(result, { recovered: 1, failedBlocked: 1, unblocked: 1 });
+  assert.deepEqual(db.calls.map((call) => call.args), [
+    [700, 700, 700, 2],
+    [700, 3],
+    [700, 700, 4],
+  ]);
+});
+
+test("scheduler tick validates every maintenance budget before database access", async () => {
+  for (const options of [
+    { recoveryLimit: 0 },
+    { recoveryLimit: 501 },
+    { terminalDependencyLimit: 1.5 },
+    { promotionLimit: -1 },
+    { promotionLimit: "10" },
+  ]) {
+    const db = fakeDb();
+    await assert.rejects(() => tickAutomationScheduler(db, 700, options), /Limit is invalid/);
+    assert.equal(db.calls.length, 0);
+  }
+  const invalidNow = fakeDb();
+  await assert.rejects(() => tickAutomationScheduler(invalidNow, -1), /now/);
+  assert.equal(invalidNow.calls.length, 0);
+});
+
 
 test("lane-scoped claims isolate all five lanes and preserve global compatibility", async () => {
   const makeRows = (lane) => fakeDb({ all: [{
