@@ -27,7 +27,7 @@ Use stable task keys. Dependencies are explicit task keys; a dependent task beco
 - failed: attempts exhausted; requires an explicit follow-up task or operator decision.
 - cancelled: reserved for future operator-controlled cancellation.
 
-Expired leases are safely returned to ready, or become failed after max_attempts. Completion, failure, and renewal all require the current lease token and an unexpired lease; a stale runner cannot revive or finalize an expired lease. Renewal is bounded to 15–900 seconds and never shortens an existing expiry. Failures expose only a short sanitized error code; arbitrary exception text is not persisted. Duplicate task keys are idempotent and do not overwrite an existing task.
+Expired leases are safely returned to ready, or become failed after max_attempts. Completion, failure, and renewal all require the current lease token and an unexpired lease; a stale runner cannot revive or finalize an expired lease. Renewal is bounded to 15–900 seconds and never shortens an existing expiry. Failures expose only a short sanitized error code; arbitrary exception text is not persisted. Duplicate task keys are idempotent and do not overwrite an existing task. Lease acquisition, renewal and retry scheduling validate the resulting epoch timestamp as a safe integer before database access, preventing arithmetic overflow from reaching SQLite/D1.
 
 ## Development and acceptance gates
 
