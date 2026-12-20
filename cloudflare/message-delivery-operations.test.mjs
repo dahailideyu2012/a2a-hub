@@ -12,7 +12,7 @@ test("delivery age summary uses bounded asOf buckets and tenant fence", async ()
   const db = dbMock([{ status: "pending", age_bucket: "1-7d", outbox_count: 3, maximum_age_seconds: 200000 }]);
   const result = await getMessageDeliveryAgeSummary(db, "tenant-1", { asOf: 500000 });
   assert.deepEqual(result.groups, [{ status: "pending", ageBucket: "1-7d", outboxCount: 3, maximumAgeSeconds: 200000 }]);
-  assert.deepEqual(db.calls[0].args, [500000, 500000, 500000, 500000, "tenant-1", 500000, 500000 - 366 * 86400]);
+  assert.deepEqual(db.calls[0].args, [500000, 500000, 500000, 500000, "tenant-1", 500000, 0]);
   assert.match(db.calls[0].sql, /tenant_id=\?/);
   assert.match(db.calls[0].sql, /created_at<=\? AND created_at>=\?/);
   assert.doesNotMatch(db.calls[0].sql.split(" FROM ")[0], /message_id|payload|last_error/i);
