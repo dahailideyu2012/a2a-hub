@@ -6,22 +6,20 @@ import {
   getAutomationSchedulerSummary, tickAutomationScheduler,
 } from "./unified-scheduler.js";
 
-function fakeDb({ all = [], first = null, changes = 1 } = {}) {
+function fakeDb({ all: allRows = [], first: firstRow = null, changes = 1 } = {}) {
   const calls = [];
   return {
     calls,
     prepare(sql) {
-      return {
-        bind(...args) {
-          const call = { sql, args };
-          calls.push(call);
-          return {
-            async all() { return { results: all }; },
-            async first() { return first; },
-            async run() { return { meta: { changes } }; },
-          };
-        },
+      const call = { sql, args: [] };
+      calls.push(call);
+      const statement = {
+        async all() { return { results: allRows }; },
+        async first() { return firstRow; },
+        async run() { return { meta: { changes } }; },
+        bind(...args) { call.args = args; return statement; },
       };
+      return statement;
     },
   };
 }
