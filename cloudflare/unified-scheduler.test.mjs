@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  createAutomationTask, refreshBlockedAutomationTasks, recoverExpiredAutomationLeases,
+  createAutomationTask, refreshBlockedAutomationTasks, cancelPendingAutomationTask, recoverExpiredAutomationLeases,
   claimReadyAutomationTasks, renewAutomationTaskLease, completeAutomationTask, failAutomationTask,
   getAutomationSchedulerSummary, tickAutomationScheduler,
 } from "./unified-scheduler.js";
@@ -79,6 +79,26 @@ test("dependency refresh promotes only tasks whose dependencies all completed", 
   assert.equal(await refreshBlockedAutomationTasks(db, 200, 25), 2);
   assert.match(db.calls[0].sql, /dep.status!='completed'/);
   assert.deepEqual(db.calls[0].args, [200, 200, 25]);
+});
+
+test("pending task cancellation is atomic and never cancels leased or terminal work", async () => {
+  const ready = fakeDb({ changes: 1 });
+  assert.deepEqual(await cancelPendingAutomationTask(ready, "A-1", 250), { cancelled: true, status: "cancelled" });
+  assert.match(ready.calls[0].sql, /status IN \\('ready','blocked'\\)/);
+  assert.deepEqual(ready.calls[0].args, [250, "A-1"]);
+  const blocked = fakeDb({ changes: 1 });
+  assert.deepEqual(await cancelPendingAutomationTask(blocked, "A-2", 250), { cancelled: true, status: "cancelled" });
+  const leased = fakeDb({ changes: 0, first: { status: "leased" } });
+  assert.deepEqual(await cancelPendingAutomationTask(leased, "A-3", 250), { cancelled: false, status: "leased" });
+  assert.equal(leased.calls.length, 2);
+  const terminal = fakeDb({ changes: 0, first: { status: "completed" } });
+  assert.deepEqual(await cancelPendingAutomationTask(terminal, "A-4", 250), { cancelled: false, status: "completed" });
+  const missing = fakeDb({ changes: 0 });
+  assert.deepEqual(await cancelPendingAutomationTask(missing, "A-5", 250), { cancelled: false, status: "not_found" });
+  const invalid = fakeDb();
+  await assert.rejects(() => cancelPendingAutomationTask(invalid, "../unsafe", 250), /taskKey/);
+  await assert.rejects(() => cancelPendingAutomationTask(invalid, "A-6", -1), /now/);
+  assert.equal(invalid.calls.length, 0);
 });
 
 test("expired leases are recovered and exhausted attempts become failed", async () => {
