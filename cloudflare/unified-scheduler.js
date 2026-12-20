@@ -16,7 +16,7 @@ function validateNow(now) {
 }
 function validateTask(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("task is required");
-  if (!TASK_KEY.test(input.taskKey || "")) throw new TypeError("taskKey is invalid");
+  if (typeof input.taskKey !== "string" || !TASK_KEY.test(input.taskKey)) throw new TypeError("taskKey is invalid");
   if (!LANES.has(input.lane)) throw new TypeError("lane is invalid");
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 200) throw new TypeError("title is invalid");
   if (input.description !== undefined && (typeof input.description !== "string" || input.description.length > 8000)) throw new TypeError("description is invalid");
@@ -38,6 +38,10 @@ export async function createAutomationTask(db, input, { now = Math.floor(Date.no
   validateNow(now);
   const task = validateTask(input);
   if (typeof id !== "string" || !TASK_KEY.test(id)) throw new TypeError("id is invalid");
+  const existing = await db.prepare(
+    "SELECT status FROM automation_tasks WHERE task_key=?"
+  ).bind(task.taskKey).first();
+  if (existing) return { created: false, taskKey: task.taskKey, status: existing.status };
   if (task.dependencies.length) {
     const found = await db.prepare(
       "SELECT task_key FROM automation_tasks WHERE task_key IN (SELECT value FROM json_each(?))"
@@ -54,7 +58,11 @@ export async function createAutomationTask(db, input, { now = Math.floor(Date.no
     task.priority ?? 50, JSON.stringify(task.dependencies), task.payloadJson,
     task.maxAttempts ?? 3, now, now, now,
   ).run();
-  return { created: Number(result.meta?.changes || 0) === 1, taskKey: task.taskKey, status };
+  if (Number(result.meta?.changes || 0) === 1) return { created: true, taskKey: task.taskKey, status };
+  const current = await db.prepare(
+    "SELECT status FROM automation_tasks WHERE task_key=?"
+  ).bind(task.taskKey).first();
+  return { created: false, taskKey: task.taskKey, status: current?.status || status };
 }
 
 export async function refreshBlockedAutomationTasks(db, now = Math.floor(Date.now() / 1000), limit = 100) {
