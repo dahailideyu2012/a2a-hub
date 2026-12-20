@@ -679,6 +679,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
     scope: "messages:read", service: "getMessageRecordUpdateLatencyDaily",
   },
+  {
+    name: "messages.sender_activity_daily",
+    description: "Summarize tenant message volume and distinct sender counts by UTC creation day and status without exposing Agent identifiers.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageSenderActivityDaily",
+  },
+  {
+    name: "messages.conversation_size_buckets",
+    description: "Summarize tenant conversations into message-count size buckets over a bounded UTC creation range; conversation identifiers are not returned.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageConversationSizeBuckets",
+  },
+  {
+    name: "messages.participant_reach_summary",
+    description: "Summarize distinct senders, directed recipients, conversations and broadcast messages in a tenant without exposing participant or conversation identifiers.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageParticipantReachSummary",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
