@@ -190,6 +190,11 @@ test("scheduler summary is aggregate-only and tick recovers leases before unbloc
   const result = await tickAutomationScheduler(db, 700);
   assert.deepEqual(result, { recovered: 1, failedBlocked: 1, unblocked: 1 });
   assert.equal(db.calls.length, 4);
+  assert.deepEqual(db.calls.slice(1).map((call) => call.args), [
+    [700, 700, 700, 100],
+    [700, 100],
+    [700, 700, 100],
+  ]);
 });
 
 test("scheduler tick applies independent bounded maintenance budgets", async () => {
