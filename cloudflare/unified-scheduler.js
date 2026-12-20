@@ -142,11 +142,12 @@ export async function completeAutomationTask(db, taskKey, leaseToken, now = Math
   return Number(result.meta?.changes || 0) === 1;
 }
 
-export async function failAutomationTask(db, taskKey, leaseToken, errorCode, now = Math.floor(Date.now() / 1000)) {
+export async function failAutomationTask(db, taskKey, leaseToken, errorCode, now = Math.floor(Date.now() / 1000), { retryDelaySeconds = MAX_BACKOFF_SECONDS } = {}) {
   validateNow(now);
   if (!TASK_KEY.test(taskKey || "") || typeof leaseToken !== "string" || !/^[a-f0-9]{32}$/i.test(leaseToken)) throw new TypeError("lease identity is invalid");
+  if (!Number.isInteger(retryDelaySeconds) || retryDelaySeconds < 1 || retryDelaySeconds > MAX_BACKOFF_SECONDS) throw new RangeError("retryDelaySeconds is invalid");
   const safeCode = typeof errorCode === "string" && /^[a-z0-9_:-]{1,80}$/i.test(errorCode) ? errorCode : "automation_task_failed";
-  const retryAt = addSafeSeconds(now, MAX_BACKOFF_SECONDS, "retry timestamp");
+  const retryAt = addSafeSeconds(now, retryDelaySeconds, "retry timestamp");
   const row = await db.prepare(
     "UPDATE automation_tasks SET status=CASE WHEN attempt_count>=max_attempts THEN 'failed' ELSE 'ready' END,available_at=?,updated_at=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,last_error_code=? WHERE task_key=? AND status='leased' AND lease_token=? AND lease_expires_at>? RETURNING status,attempt_count"
   ).bind(retryAt, now, safeCode, taskKey, leaseToken, now).first();
