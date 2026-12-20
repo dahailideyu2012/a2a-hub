@@ -16,7 +16,7 @@ This first slice installs the D1 task ledger and a lease-safe state machine. Mig
 | platform_operations | Product and operations | admin, configuration, observability, support workflows |
 | quality_infrastructure | Delivery quality | CI, contract tests, migrations, release evidence, recovery |
 
-Use stable task keys. Dependencies are explicit task keys; a dependent task becomes ready only after every dependency is completed. Priority is 0–100, higher first. Claim batches are bounded and every lease is fenced by an unpredictable token.
+Use stable task keys. Dependencies are explicit task keys; a dependent task becomes ready only after every dependency is completed. Priority is 0–100, higher first. Claim batches are bounded and every lease is fenced by an unpredictable token. A runner may optionally claim only one of the five fixed lanes; omitting the lane preserves global priority ordering. Lease expiry and retry timestamps are safe-integer checked before database access.
 
 ## Task lifecycle
 
@@ -44,5 +44,5 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 - Migration 0011 creates the task ledger and inserts five stable, idempotent lane-inventory task keys. Apply it to a non-production D1 database first.
 - tickAutomationScheduler is invoked by the existing scheduled Worker handler. It only recovers expired leases and promotes dependency-ready work.
 - cancelPendingAutomationTask is an internal operator primitive limited to ready/blocked tasks; it cannot interrupt a running lease. It is not exposed as a public HTTP endpoint.
-- claimReadyAutomationTasks, completeAutomationTask, and failAutomationTask are runner-facing primitives, not public HTTP endpoints. Do not expose them until an authenticated, scoped operator/runner interface is separately reviewed.
+- claimReadyAutomationTasks supports optional fixed-lane isolation while preserving global claims when lane is null. claimReadyAutomationTasks, completeAutomationTask, and failAutomationTask are runner-facing primitives, not public HTTP endpoints. Do not expose them until an authenticated, scoped operator/runner interface is separately reviewed.
 - The existing Worker cron schedule is already once per minute; no new cron schedule is introduced.
