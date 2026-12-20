@@ -2,13 +2,26 @@ const MAX_BATCH = 100;
 const MAX_ATTEMPTS = 12;
 const MAX_BACKOFF_SECONDS = 3600;
 
+function validateNow(now) {
+  if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("now is invalid");
+}
+
+function addSafeSeconds(now, seconds, field) {
+  const value = now + seconds;
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError(`${field} is invalid`);
+  return value;
+}
+
 async function releaseResponseBody(response) {
   try { await response.body?.cancel(); } catch { /* response cleanup must not change queue disposition */ }
 }
 
 export async function dispatchTaskOutbox(db, queue, { now = Math.floor(Date.now() / 1000), limit = 50 } = {}) {
+  validateNow(now);
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH) throw new RangeError("limit must be between 1 and 100");
-  const leaseUntil = now + 120;
+  const leaseUntil = addSafeSeconds(now, 120, "lease timestamp");
+  // Validate the largest possible retry horizon before claiming rows or sending externally.
+  addSafeSeconds(now, MAX_BACKOFF_SECONDS, "retry timestamp");
   const claimed = await db.prepare(
     "UPDATE task_outbox SET status='dispatching',attempts=attempts+1,lease_until=?,lease_token=lower(hex(randomblob(16))),updated_at=? WHERE id IN (SELECT id FROM task_outbox WHERE (status='pending' AND next_attempt_at<=?) OR (status='dispatching' AND lease_until<=?) ORDER BY created_at,id LIMIT ?) RETURNING id,tenant_id,task_id,payload_json,attempts,lease_token"
   ).bind(leaseUntil, now, now, now, limit).all();
@@ -24,12 +37,13 @@ export async function dispatchTaskOutbox(db, queue, { now = Math.floor(Date.now(
       const attempts = Number(row.attempts || 0);
       const dead = attempts >= MAX_ATTEMPTS;
       const delay = Math.min(2 ** Math.min(attempts, 20), MAX_BACKOFF_SECONDS);
+      const retryAt = addSafeSeconds(now, delay, "retry timestamp");
       const code = error?.name === "TypeError" ? "task_queue_send_type_error" : "task_queue_send_failed";
       const finalized = await db.prepare(
         "UPDATE task_outbox SET status=?,next_attempt_at=?,lease_until=NULL,lease_token=NULL,last_error_code=?,updated_at=? WHERE id=? AND status='dispatching' AND lease_token=?"
-      ).bind(dead ? "dead" : "pending", now + delay, code, now, row.id, row.lease_token).run();
+      ).bind(dead ? "dead" : "pending", retryAt, code, now, row.id, row.lease_token).run();
       results.push(Number(finalized.meta?.changes || 0) === 1
-        ? { id: row.id, status: dead ? "dead" : "retry", retryAt: now + delay, errorCode: code }
+        ? { id: row.id, status: dead ? "dead" : "retry", retryAt, errorCode: code }
         : { id: row.id, status: "lease_lost" });
     }
   }
@@ -37,6 +51,7 @@ export async function dispatchTaskOutbox(db, queue, { now = Math.floor(Date.now(
 }
 
 export async function recoverStaleTaskExecutions(db, { now = Math.floor(Date.now() / 1000), limit = 50, maxExecutionAttempts = 8 } = {}) {
+  validateNow(now);
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH) throw new RangeError("limit must be between 1 and 100");
   if (!Number.isInteger(maxExecutionAttempts) || maxExecutionAttempts < 1 || maxExecutionAttempts > 32) {
     throw new RangeError("maxExecutionAttempts must be between 1 and 32");
