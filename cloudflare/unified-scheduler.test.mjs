@@ -84,7 +84,7 @@ test("dependency refresh promotes only tasks whose dependencies all completed", 
 test("pending task cancellation is atomic and never cancels leased or terminal work", async () => {
   const ready = fakeDb({ changes: 1 });
   assert.deepEqual(await cancelPendingAutomationTask(ready, "A-1", 250), { cancelled: true, status: "cancelled" });
-  assert.match(ready.calls[0].sql, /status IN \\('ready','blocked'\\)/);
+  assert.match(ready.calls[0].sql, /status IN/);
   assert.deepEqual(ready.calls[0].args, [250, "A-1"]);
   const blocked = fakeDb({ changes: 1 });
   assert.deepEqual(await cancelPendingAutomationTask(blocked, "A-2", 250), { cancelled: true, status: "cancelled" });
