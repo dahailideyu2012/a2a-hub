@@ -182,6 +182,20 @@ test("failure is sanitized, retried with backoff, or terminal after max attempts
   const expired = fakeDb();
   assert.deepEqual(await failAutomationTask(expired, "A-1", "d".repeat(32), "runner_timeout", 600), { updated: false, status: "lease_lost" });
   assert.match(expired.calls[0].sql, /lease_expires_at>\?/);
+
+  const tuned = fakeDb({ first: { status: "ready", attempt_count: 2 } });
+  const tunedResult = await failAutomationTask(tuned, "A-2", "e".repeat(32), "runner_timeout", 600, { retryDelaySeconds: 120 });
+  assert.deepEqual(tunedResult, { updated: true, status: "ready", attempt: 2, retryAt: 720 });
+  assert.equal(tuned.calls[0].args[0], 720);
+
+  for (const retryDelaySeconds of [0, 3601, 1.5, "120"]) {
+    const invalid = fakeDb();
+    await assert.rejects(() => failAutomationTask(invalid, "A-3", "f".repeat(32), "runner_timeout", 600, { retryDelaySeconds }), /retryDelaySeconds/);
+    assert.equal(invalid.calls.length, 0);
+  }
+  const overflow = fakeDb();
+  await assert.rejects(() => failAutomationTask(overflow, "A-4", "a".repeat(32), "runner_timeout", Number.MAX_SAFE_INTEGER - 3599, { retryDelaySeconds: 3600 }), /retry timestamp/);
+  assert.equal(overflow.calls.length, 0);
 });
 
 test("scheduler summary is aggregate-only and tick recovers leases before unblocking", async () => {
