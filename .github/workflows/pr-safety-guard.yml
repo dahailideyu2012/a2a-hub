@@ -1,0 +1,35 @@
+name: PR Safety Guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  draft-branch-only:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require an isolated Draft PR
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          IS_MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" = "main" ] || [ "$BASE_REF" = "master" ]; then
+            echo "::error::Development PRs must target an isolated feature branch, never main/master."
+            exit 1
+          fi
+          if [ "$IS_DRAFT" != "true" ]; then
+            echo "::error::Development PRs must remain Draft until the independent acceptance process is complete."
+            exit 1
+          fi
+          if [ "$IS_MERGED" = "true" ]; then
+            echo "::error::This workflow is only for unmerged development PRs."
+            exit 1
+          fi
+          echo "PASS: isolated base branch, Draft state, and unmerged PR."
