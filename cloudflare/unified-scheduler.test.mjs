@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  createAutomationTask, refreshBlockedAutomationTasks, cancelPendingAutomationTask, recoverExpiredAutomationLeases,
+  createAutomationTask, refreshBlockedAutomationTasks, cancelPendingAutomationTask, failBlockedAutomationTasksWithTerminalDependencies, recoverExpiredAutomationLeases,
   claimReadyAutomationTasks, renewAutomationTaskLease, completeAutomationTask, failAutomationTask,
   getAutomationSchedulerSummary, tickAutomationScheduler,
 } from "./unified-scheduler.js";
@@ -101,6 +101,26 @@ test("pending task cancellation is atomic and never cancels leased or terminal w
   assert.equal(invalid.calls.length, 0);
 });
 
+test("blocked tasks fail when any direct or transitive dependency is failed or cancelled", async () => {
+  const db = fakeDb({ changes: 2 });
+  assert.equal(await failBlockedAutomationTasksWithTerminalDependencies(db, 275, 25), 2);
+  const sql = db.calls[0].sql;
+  assert.match(sql, /WITH RECURSIVE dependency_chain/);
+  assert.match(sql, /UNION SELECT chain\.root_id/);
+  assert.match(sql, /dep\.status='blocked'/);
+  assert.match(sql, /terminal\.status IN \('failed','cancelled'\)/);
+  assert.match(sql, /last_error_code='dependency_terminal'/);
+  assert.match(sql, /ORDER BY t\.priority DESC,t\.created_at,t\.id LIMIT \?/);
+  assert.doesNotMatch(sql, /UNION ALL/);
+  assert.deepEqual(db.calls[0].args, [275, 25]);
+
+  const invalid = fakeDb();
+  await assert.rejects(() => failBlockedAutomationTasksWithTerminalDependencies(invalid, -1), /now/);
+  await assert.rejects(() => failBlockedAutomationTasksWithTerminalDependencies(invalid, 275, 0), /limit/);
+  await assert.rejects(() => failBlockedAutomationTasksWithTerminalDependencies(invalid, 275, 501), /limit/);
+  assert.equal(invalid.calls.length, 0);
+});
+
 test("expired leases are recovered and exhausted attempts become failed", async () => {
   const db = fakeDb({ changes: 3 });
   assert.equal(await recoverExpiredAutomationLeases(db, 300, 10), 3);
@@ -168,8 +188,8 @@ test("scheduler summary is aggregate-only and tick recovers leases before unbloc
   const db = fakeDb({ changes: 1, all: [{ lane: "quality_infrastructure", status: "ready", task_count: 4 }] });
   assert.deepEqual(await getAutomationSchedulerSummary(db), [{ lane: "quality_infrastructure", status: "ready", count: 4 }]);
   const result = await tickAutomationScheduler(db, 700);
-  assert.deepEqual(result, { recovered: 1, unblocked: 1 });
-  assert.equal(db.calls.length, 3);
+  assert.deepEqual(result, { recovered: 1, failedBlocked: 1, unblocked: 1 });
+  assert.equal(db.calls.length, 4);
 });
 
 

@@ -154,6 +154,26 @@ export async function failAutomationTask(db, taskKey, leaseToken, errorCode, now
   return { updated: true, status: row.status, attempt: row.attempt_count, retryAt: row.status === "ready" ? retryAt : null };
 }
 
+export async function failBlockedAutomationTasksWithTerminalDependencies(db, now = Math.floor(Date.now() / 1000), limit = 100) {
+  validateNow(now);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new RangeError("limit is invalid");
+  const result = await db.prepare(
+    "WITH RECURSIVE dependency_chain(root_id,dependency_key) AS (" +
+    "SELECT t.id,CAST(d.value AS TEXT) FROM automation_tasks t JOIN json_each(t.dependency_keys_json) d WHERE t.status='blocked' " +
+    "UNION " +
+    "SELECT chain.root_id,CAST(d.value AS TEXT) FROM dependency_chain chain " +
+    "JOIN automation_tasks dep ON dep.task_key=chain.dependency_key AND dep.status='blocked' " +
+    "JOIN json_each(dep.dependency_keys_json) d" +
+    ") " +
+    "UPDATE automation_tasks SET status='failed',last_error_code='dependency_terminal',updated_at=? " +
+    "WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='blocked' " +
+    "AND EXISTS (SELECT 1 FROM dependency_chain chain JOIN automation_tasks terminal " +
+    "ON terminal.task_key=chain.dependency_key WHERE chain.root_id=t.id AND terminal.status IN ('failed','cancelled')) " +
+    "ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?)"
+  ).bind(now, limit).run();
+  return Number(result.meta?.changes || 0);
+}
+
 export async function getAutomationSchedulerSummary(db) {
   const rows = await db.prepare(
     "SELECT lane,status,COUNT(*) AS task_count FROM automation_tasks GROUP BY lane,status ORDER BY lane,status"
@@ -164,8 +184,9 @@ export async function getAutomationSchedulerSummary(db) {
 export async function tickAutomationScheduler(db, now = Math.floor(Date.now() / 1000)) {
   validateNow(now);
   const recovered = await recoverExpiredAutomationLeases(db, now);
+  const failedBlocked = await failBlockedAutomationTasksWithTerminalDependencies(db, now);
   const unblocked = await refreshBlockedAutomationTasks(db, now);
-  return { recovered, unblocked };
+  return { recovered, failedBlocked, unblocked };
 }
 
 export { LANES, MAX_BACKOFF_SECONDS };

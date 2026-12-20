@@ -27,7 +27,7 @@ Use stable task keys. Dependencies are explicit task keys; a dependent task beco
 - failed: attempts exhausted; requires an explicit follow-up task or operator decision.
 - cancelled: an operator may atomically cancel ready/blocked tasks; leased or terminal tasks are not cancelled by this primitive. Running-task cancellation requires a separate cooperative protocol.
 
-Expired leases are safely returned to ready, or become failed after max_attempts. Completion, failure, and renewal all require the current lease token and an unexpired lease; a stale runner cannot revive or finalize an expired lease. Renewal is bounded to 15–900 seconds and never shortens an existing expiry. Failures expose only a short sanitized error code; arbitrary exception text is not persisted. Duplicate task keys are idempotent and do not overwrite an existing task.
+Expired leases are safely returned to ready, or become failed after max_attempts. When any direct or transitive dependency becomes failed or cancelled, blocked descendants are marked failed with the sanitized `dependency_terminal` code instead of remaining blocked forever; the recursive walk is cycle-safe and bounded by the batch limit. Dependency failure propagation runs after lease recovery and before promoting newly unblocked work. Completion, failure, and renewal all require the current lease token and an unexpired lease; a stale runner cannot revive or finalize an expired lease. Renewal is bounded to 15–900 seconds and never shortens an existing expiry. Failures expose only a short sanitized error code; arbitrary exception text is not persisted. Duplicate task keys are idempotent and do not overwrite an existing task.
 
 ## Development and acceptance gates
 
@@ -42,7 +42,7 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 ## Operational notes
 
 - Migration 0011 creates the task ledger and inserts five stable, idempotent lane-inventory task keys. Apply it to a non-production D1 database first.
-- tickAutomationScheduler is invoked by the existing scheduled Worker handler. It only recovers expired leases and promotes dependency-ready work.
+- tickAutomationScheduler is invoked by the existing scheduled Worker handler. It recovers expired leases, fails blocked tasks with terminal dependencies, then promotes dependency-ready work. Each maintenance step is bounded to 100 rows per tick by default.
 - cancelPendingAutomationTask is an internal operator primitive limited to ready/blocked tasks; it cannot interrupt a running lease. It is not exposed as a public HTTP endpoint.
 - claimReadyAutomationTasks supports optional fixed-lane isolation while preserving global claims when lane is null. claimReadyAutomationTasks, completeAutomationTask, and failAutomationTask are runner-facing primitives, not public HTTP endpoints. Do not expose them until an authenticated, scoped operator/runner interface is separately reviewed.
 - The existing Worker cron schedule is already once per minute; no new cron schedule is introduced.
