@@ -181,11 +181,22 @@ export async function getAutomationSchedulerSummary(db) {
   return (rows.results || []).map((row) => ({ lane: row.lane, status: row.status, count: Number(row.task_count) }));
 }
 
-export async function tickAutomationScheduler(db, now = Math.floor(Date.now() / 1000)) {
+export async function tickAutomationScheduler(db, now = Math.floor(Date.now() / 1000), {
+  recoveryLimit = 100,
+  terminalDependencyLimit = 100,
+  promotionLimit = 100,
+} = {}) {
   validateNow(now);
-  const recovered = await recoverExpiredAutomationLeases(db, now);
-  const failedBlocked = await failBlockedAutomationTasksWithTerminalDependencies(db, now);
-  const unblocked = await refreshBlockedAutomationTasks(db, now);
+  for (const [name, value] of [
+    ["recoveryLimit", recoveryLimit],
+    ["terminalDependencyLimit", terminalDependencyLimit],
+    ["promotionLimit", promotionLimit],
+  ]) {
+    if (!Number.isInteger(value) || value < 1 || value > 500) throw new RangeError(`${name} is invalid`);
+  }
+  const recovered = await recoverExpiredAutomationLeases(db, now, recoveryLimit);
+  const failedBlocked = await failBlockedAutomationTasksWithTerminalDependencies(db, now, terminalDependencyLimit);
+  const unblocked = await refreshBlockedAutomationTasks(db, now, promotionLimit);
   return { recovered, failedBlocked, unblocked };
 }
 
