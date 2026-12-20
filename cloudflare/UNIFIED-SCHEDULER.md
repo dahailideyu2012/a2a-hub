@@ -43,5 +43,6 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 
 - Migration 0011 creates the task ledger and inserts five stable, idempotent lane-inventory task keys. Apply it to a non-production D1 database first.
 - tickAutomationScheduler is invoked by the existing scheduled Worker handler. It only recovers expired leases and promotes dependency-ready work.
+- getAutomationSchedulerHealth provides aggregate per-lane counts for due/scheduled work, blocked tasks, active/expired leases, terminal outcomes and the age of the oldest due-ready task. It returns no task IDs, payloads or lease tokens and is an internal primitive until a separately reviewed authenticated operator interface exists.
 - claimReadyAutomationTasks, completeAutomationTask, and failAutomationTask are runner-facing primitives, not public HTTP endpoints. Do not expose them until an authenticated, scoped operator/runner interface is separately reviewed.
 - The existing Worker cron schedule is already once per minute; no new cron schedule is introduced.
