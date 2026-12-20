@@ -37,7 +37,7 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 4. CI must run on the exact PR head. Python matrix must be 8/8 and Cloudflare JavaScript 1/1.
 5. WorkBuddy performs source/security/archive/tree/byte/SQLite checks read-only. Missing evidence is BLOCKED, not ACCEPT.
 6. A CI failure may be corrected by ChatGPT on the same feature branch; WorkBuddy never retries workflows or edits source.
-7. Merge and production deployment remain separate, explicit human-controlled actions. The scheduler has no permission or code path to perform them.
+7. The PR Safety Guard requires a Draft PR on an isolated feature base and uses read-only GitHub permissions. Merge and production deployment remain separate, explicit human-controlled actions; the scheduler has no permission or code path to perform them.
 
 ## Operational notes
 
