@@ -30,10 +30,20 @@ test("task creation validates lane, identity, payload, dependencies and creates 
     taskKey: "A2A-AGENT-001", lane: "agent_interconnect", title: "Implement discovery",
   }, { now: 100, id: "task-001" });
   assert.deepEqual(result, { created: true, taskKey: "A2A-AGENT-001", status: "ready" });
-  assert.match(db.calls[0].sql, /INSERT INTO automation_tasks/);
-  assert.deepEqual(db.calls[0].args.slice(0, 8), [
+  assert.match(db.calls[1].sql, /INSERT INTO automation_tasks/);
+  assert.deepEqual(db.calls[1].args.slice(0, 8), [
     "task-001", "A2A-AGENT-001", "agent_interconnect", "Implement discovery", "", "ready", 50, "[]",
   ]);
+});
+
+test("duplicate task keys return the persisted state without overwriting the task", async () => {
+  const db = fakeDb({ first: { status: "completed" } });
+  const result = await createAutomationTask(db, {
+    taskKey: "A2A-AGENT-001", lane: "agent_interconnect", title: "Changed title",
+  }, { now: 200, id: "task-duplicate" });
+  assert.deepEqual(result, { created: false, taskKey: "A2A-AGENT-001", status: "completed" });
+  assert.equal(db.calls.length, 1);
+  assert.match(db.calls[0].sql, /SELECT status FROM automation_tasks WHERE task_key=\?/);
 });
 
 test("dependent task remains blocked and unknown dependencies are rejected", async () => {
@@ -42,12 +52,12 @@ test("dependent task remains blocked and unknown dependencies are rejected", asy
     taskKey: "SEC-002", lane: "security_permissions", title: "Add audit gate", dependencies: ["BASE-001"],
   }, { now: 100, id: "task-002" });
   assert.equal(result.status, "blocked");
-  assert.match(db.calls[0].sql, /json_each/);
+  assert.match(db.calls[1].sql, /json_each/);
   const missing = fakeDb();
   await assert.rejects(() => createAutomationTask(missing, {
     taskKey: "SEC-003", lane: "security_permissions", title: "Missing dep", dependencies: ["NOPE"],
   }, { now: 100, id: "task-003" }), /unknown_task_dependencies/);
-  assert.equal(missing.calls.length, 1);
+  assert.equal(missing.calls.length, 2);
 });
 
 test("task input rejects unknown lanes, duplicate dependencies and oversized payloads", async () => {
