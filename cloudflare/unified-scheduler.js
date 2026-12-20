@@ -84,15 +84,18 @@ export async function recoverExpiredAutomationLeases(db, now = Math.floor(Date.n
 }
 
 export async function claimReadyAutomationTasks(db, owner, {
-  now = Math.floor(Date.now() / 1000), limit = 10, leaseSeconds = 120,
+  now = Math.floor(Date.now() / 1000), limit = 10, leaseSeconds = 120, lane = null,
 } = {}) {
   validateNow(now);
   if (typeof owner !== "string" || !OWNER.test(owner)) throw new TypeError("owner is invalid");
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_CLAIM) throw new RangeError("limit is invalid");
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 15 || leaseSeconds > MAX_LEASE_SECONDS) throw new RangeError("leaseSeconds is invalid");
+  if (lane !== null && !LANES.has(lane)) throw new TypeError("lane is invalid");
+  const leaseExpiresAt = now + leaseSeconds;
+  if (!Number.isSafeInteger(leaseExpiresAt)) throw new RangeError("lease expiry is invalid");
   const rows = await db.prepare(
-    "UPDATE automation_tasks SET status='leased',attempt_count=attempt_count+1,lease_owner=?,lease_token=lower(hex(randomblob(16))),lease_expires_at=?,updated_at=? WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='ready' AND t.available_at<=? AND NOT EXISTS (SELECT 1 FROM json_each(t.dependency_keys_json) d LEFT JOIN automation_tasks dep ON dep.task_key=d.value WHERE dep.id IS NULL OR dep.status!='completed') ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?) RETURNING id,task_key,lane,title,description,priority,payload_json,attempt_count,max_attempts,lease_token,lease_expires_at"
-  ).bind(owner, now + leaseSeconds, now, now, limit).all();
+    "UPDATE automation_tasks SET status='leased',attempt_count=attempt_count+1,lease_owner=?,lease_token=lower(hex(randomblob(16))),lease_expires_at=?,updated_at=? WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='ready' AND t.available_at<=? AND (? IS NULL OR t.lane=?) AND NOT EXISTS (SELECT 1 FROM json_each(t.dependency_keys_json) d LEFT JOIN automation_tasks dep ON dep.task_key=d.value WHERE dep.id IS NULL OR dep.status!='completed') ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?) RETURNING id,task_key,lane,title,description,priority,payload_json,attempt_count,max_attempts,lease_token,lease_expires_at"
+  ).bind(owner, leaseExpiresAt, now, now, lane, lane, limit).all();
   return (rows.results || []).map((row) => ({
     id: row.id, taskKey: row.task_key, lane: row.lane, title: row.title,
     description: row.description, priority: row.priority,

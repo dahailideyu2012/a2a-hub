@@ -16,7 +16,7 @@ This first slice installs the D1 task ledger and a lease-safe state machine. Mig
 | platform_operations | Product and operations | admin, configuration, observability, support workflows |
 | quality_infrastructure | Delivery quality | CI, contract tests, migrations, release evidence, recovery |
 
-Use stable task keys. Dependencies are explicit task keys; a dependent task becomes ready only after every dependency is completed. Priority is 0–100, higher first. Claim batches are bounded and every lease is fenced by an unpredictable token.
+Use stable task keys. Dependencies are explicit task keys; a dependent task becomes ready only after every dependency is completed. Priority is 0–100, higher first. Claim batches are bounded and every lease is fenced by an unpredictable token. Runner instances may optionally claim by one validated lane, allowing the five work streams to execute independently without one lane consuming another lane's ready queue. Omitting the lane preserves global priority-based claiming.
 
 ## Task lifecycle
 
