@@ -103,6 +103,11 @@ test("claim uses atomic lease tokens, bounded batches and dependency fencing", a
   assert.match(db.calls[0].sql, /NOT EXISTS/);
   assert.deepEqual(db.calls[0].args, ["runner-1", 420, 300, 300, 5]);
   await assert.rejects(() => claimReadyAutomationTasks(db, "runner-1", { now: 300, limit: 51 }), /limit/);
+  const overflow = fakeDb();
+  await assert.rejects(() => claimReadyAutomationTasks(overflow, "runner-1", {
+    now: Number.MAX_SAFE_INTEGER - 100, leaseSeconds: 120,
+  }), /lease expiry/);
+  assert.equal(overflow.calls.length, 0);
 });
 
 test("lease renewal is token-fenced, bounded, and never revives an expired lease", async () => {
@@ -142,6 +147,9 @@ test("failure is sanitized, retried with backoff, or terminal after max attempts
   const expired = fakeDb();
   assert.deepEqual(await failAutomationTask(expired, "A-1", "d".repeat(32), "runner_timeout", 600), { updated: false, status: "lease_lost" });
   assert.match(expired.calls[0].sql, /lease_expires_at>\?/);
+  const overflow = fakeDb();
+  await assert.rejects(() => failAutomationTask(overflow, "A-1", "d".repeat(32), "runner_timeout", Number.MAX_SAFE_INTEGER - 3599), /retry timestamp/);
+  assert.equal(overflow.calls.length, 0);
 });
 
 test("scheduler summary is aggregate-only and tick recovers leases before unblocking", async () => {
