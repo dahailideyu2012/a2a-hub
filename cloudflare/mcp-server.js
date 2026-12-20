@@ -643,6 +643,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
     scope: "messages:read", service: "getMessageDeliveryHealth",
   },
+  {
+    name: "messages.delivery_age_summary",
+    description: "Summarize tenant delivery-outbox age buckets as of a supplied UTC epoch time, bounded to a 366-day lookback.",
+    inputSchema: { type: "object", properties: { asOf: { type: "integer", minimum: 0 } }, required: ["asOf"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageDeliveryAgeSummary",
+  },
+  {
+    name: "messages.delivery_retry_buckets",
+    description: "Summarize tenant delivery-outbox retry attempts by status and deterministic attempt bucket.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageDeliveryRetryBuckets",
+  },
+  {
+    name: "messages.delivery_updates_daily",
+    description: "Summarize delivery-outbox record updates by UTC day and status; this measures record updates, not confirmed delivery events.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageDeliveryUpdatesDaily",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
