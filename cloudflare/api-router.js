@@ -23,6 +23,7 @@ import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution
 import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
 import { getTaskOutboxDispatchLatencyDaily, getTaskOutboxRetryBucketSummary, getTaskTerminalOutcomeDaily } from "./task-dispatch-analytics.js";
 import { getMessageStatusSummary, getMessageCreatedDaily, getMessageDeliveryHealth } from "./message-analytics.js";
+import { getMessageDeliveryAgeSummary, getMessageDeliveryRetryBuckets, getMessageDeliveryUpdatesDaily } from "./message-delivery-operations.js";
 import { createMcpHandler } from "./mcp-server.js";
 
 const API_PREFIX = "/v1/";
@@ -353,6 +354,18 @@ export async function routeApiRequest(request, env) {
           getMessageDeliveryHealth: (authIdentity, args) => {
             if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
             return getMessageDeliveryHealth(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageDeliveryAgeSummary: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageDeliveryAgeSummary(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageDeliveryRetryBuckets: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageDeliveryRetryBuckets(env.A2A_HUB_DB, authIdentity.tenantId, args);
+          },
+          getMessageDeliveryUpdatesDaily: (authIdentity, args) => {
+            if (!hasScope(authIdentity, "messages:read")) throw new Error("insufficient_scope");
+            return getMessageDeliveryUpdatesDaily(env.A2A_HUB_DB, authIdentity.tenantId, args);
           },
           getBillingProviderEventSummary: (authIdentity, args) => {
             if (!hasScope(authIdentity, "billing:read")) throw new Error("insufficient_scope");
