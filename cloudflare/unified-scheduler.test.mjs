@@ -1,0 +1,134 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createAutomationTask, refreshBlockedAutomationTasks, recoverExpiredAutomationLeases,
+  claimReadyAutomationTasks, completeAutomationTask, failAutomationTask,
+  getAutomationSchedulerSummary, tickAutomationScheduler,
+} from "./unified-scheduler.js";
+
+function fakeDb({ all = [], first = null, changes = 1 } = {}) {
+  const calls = [];
+  return {
+    calls,
+    prepare(sql) {
+      return {
+        bind(...args) {
+          const call = { sql, args };
+          calls.push(call);
+          return {
+            async all() { return { results: all }; },
+            async first() { return first; },
+            async run() { return { meta: { changes } }; },
+          };
+        },
+      };
+    },
+  };
+}
+
+test("task creation validates lane, identity, payload, dependencies and creates ready work", async () => {
+  const db = fakeDb();
+  const result = await createAutomationTask(db, {
+    taskKey: "A2A-AGENT-001", lane: "agent_interconnect", title: "Implement discovery",
+  }, { now: 100, id: "task-001" });
+  assert.deepEqual(result, { created: true, taskKey: "A2A-AGENT-001", status: "ready" });
+  assert.match(db.calls[0].sql, /INSERT INTO automation_tasks/);
+  assert.deepEqual(db.calls[0].args.slice(0, 8), [
+    "task-001", "A2A-AGENT-001", "agent_interconnect", "Implement discovery", "", "ready", 50, "[]",
+  ]);
+});
+
+test("dependent task remains blocked and unknown dependencies are rejected", async () => {
+  const db = fakeDb({ all: [{ task_key: "BASE-001" }] });
+  const result = await createAutomationTask(db, {
+    taskKey: "SEC-002", lane: "security_permissions", title: "Add audit gate", dependencies: ["BASE-001"],
+  }, { now: 100, id: "task-002" });
+  assert.equal(result.status, "blocked");
+  assert.match(db.calls[0].sql, /json_each/);
+  const missing = fakeDb();
+  await assert.rejects(() => createAutomationTask(missing, {
+    taskKey: "SEC-003", lane: "security_permissions", title: "Missing dep", dependencies: ["NOPE"],
+  }, { now: 100, id: "task-003" }), /unknown_task_dependencies/);
+  assert.equal(missing.calls.length, 1);
+});
+
+test("task input rejects unknown lanes, duplicate dependencies and oversized payloads", async () => {
+  const db = fakeDb();
+  await assert.rejects(() => createAutomationTask(db, {
+    taskKey: "X-1", lane: "production_deploy", title: "Forbidden lane",
+  }), /lane/);
+  await assert.rejects(() => createAutomationTask(db, {
+    taskKey: "X-2", lane: "quality_infrastructure", title: "Duplicate", dependencies: ["D-1", "D-1"],
+  }), /unique/);
+  await assert.rejects(() => createAutomationTask(db, {
+    taskKey: "X-3", lane: "quality_infrastructure", title: "Huge", payload: { blob: "x".repeat(17000) },
+  }), /too large/);
+  assert.equal(db.calls.length, 0);
+});
+
+test("dependency refresh promotes only tasks whose dependencies all completed", async () => {
+  const db = fakeDb({ changes: 2 });
+  assert.equal(await refreshBlockedAutomationTasks(db, 200, 25), 2);
+  assert.match(db.calls[0].sql, /dep.status!='completed'/);
+  assert.deepEqual(db.calls[0].args, [200, 200, 25]);
+});
+
+test("expired leases are recovered and exhausted attempts become failed", async () => {
+  const db = fakeDb({ changes: 3 });
+  assert.equal(await recoverExpiredAutomationLeases(db, 300, 10), 3);
+  assert.match(db.calls[0].sql, /attempt_count>=max_attempts THEN 'failed' ELSE 'ready'/);
+  assert.match(db.calls[0].sql, /lease_expires_at<=\?/);
+  assert.deepEqual(db.calls[0].args, [300, 300, 300, 10]);
+});
+
+test("claim uses atomic lease tokens, bounded batches and dependency fencing", async () => {
+  const db = fakeDb({ all: [{
+    id: "task-1", task_key: "A-1", lane: "agent_interconnect", title: "A",
+    description: "", priority: 90, payload_json: "{\"scope\":\"read\"}",
+    attempt_count: 1, max_attempts: 3, lease_token: "a".repeat(32), lease_expires_at: 420,
+  }] });
+  const rows = await claimReadyAutomationTasks(db, "runner-1", { now: 300, limit: 5, leaseSeconds: 120 });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].payload, { scope: "read" });
+  assert.equal(rows[0].leaseToken, "a".repeat(32));
+  assert.match(db.calls[0].sql, /randomblob\(16\)/);
+  assert.match(db.calls[0].sql, /NOT EXISTS/);
+  assert.deepEqual(db.calls[0].args, ["runner-1", 420, 300, 300, 5]);
+  await assert.rejects(() => claimReadyAutomationTasks(db, "runner-1", { now: 300, limit: 51 }), /limit/);
+});
+
+test("completion is fenced by current lease token and clears lease metadata", async () => {
+  const db = fakeDb({ changes: 1 });
+  assert.equal(await completeAutomationTask(db, "A-1", "b".repeat(32), 500), true);
+  assert.match(db.calls[0].sql, /status='leased' AND lease_token=\?/);
+  assert.match(db.calls[0].sql, /lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL/);
+  assert.deepEqual(db.calls[0].args, [500, 500, "A-1", "b".repeat(32)]);
+  const lost = fakeDb({ changes: 0 });
+  assert.equal(await completeAutomationTask(lost, "A-1", "b".repeat(32), 500), false);
+});
+
+test("failure is sanitized, retried with backoff, or terminal after max attempts", async () => {
+  const db = fakeDb({ first: { status: "ready", attempt_count: 1 } });
+  const result = await failAutomationTask(db, "A-1", "c".repeat(32), "runner_timeout", 600);
+  assert.deepEqual(result, { updated: true, status: "ready", attempt: 1, retryAt: 4200 });
+  assert.equal(db.calls[0].args[2], "runner_timeout");
+  assert.match(db.calls[0].sql, /attempt_count>=max_attempts THEN 'failed'/);
+  const lost = fakeDb();
+  assert.deepEqual(await failAutomationTask(lost, "A-1", "d".repeat(32), "oops", 600), { updated: false, status: "lease_lost" });
+});
+
+test("scheduler summary is aggregate-only and tick recovers leases before unblocking", async () => {
+  const db = fakeDb({ changes: 1, all: [{ lane: "quality_infrastructure", status: "ready", task_count: 4 }] });
+  assert.deepEqual(await getAutomationSchedulerSummary(db), [{ lane: "quality_infrastructure", status: "ready", count: 4 }]);
+  const result = await tickAutomationScheduler(db, 700);
+  assert.deepEqual(result, { recovered: 1, unblocked: 1 });
+  assert.equal(db.calls.length, 3);
+});
+
+test("scheduler rejects invalid timestamps and lease identities before database access", async () => {
+  const db = fakeDb();
+  await assert.rejects(() => refreshBlockedAutomationTasks(db, -1), /now/);
+  await assert.rejects(() => recoverExpiredAutomationLeases(db, Number.MAX_SAFE_INTEGER + 1), /now/);
+  await assert.rejects(() => completeAutomationTask(db, "A-1", "not-a-token", 100), /lease identity/);
+  assert.equal(db.calls.length, 0);
+});
