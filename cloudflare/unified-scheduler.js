@@ -74,6 +74,19 @@ export async function refreshBlockedAutomationTasks(db, now = Math.floor(Date.no
   return Number(result.meta?.changes || 0);
 }
 
+export async function cancelPendingAutomationTask(db, taskKey, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
+  if (!TASK_KEY.test(taskKey || "")) throw new TypeError("taskKey is invalid");
+  const result = await db.prepare(
+    "UPDATE automation_tasks SET status='cancelled',updated_at=? WHERE task_key=? AND status IN ('ready','blocked')"
+  ).bind(now, taskKey).run();
+  if (Number(result.meta?.changes || 0) === 1) return { cancelled: true, status: "cancelled" };
+  const current = await db.prepare(
+    "SELECT status FROM automation_tasks WHERE task_key=?"
+  ).bind(taskKey).first();
+  return { cancelled: false, status: current?.status || "not_found" };
+}
+
 export async function recoverExpiredAutomationLeases(db, now = Math.floor(Date.now() / 1000), limit = 100) {
   validateNow(now);
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new RangeError("limit is invalid");
