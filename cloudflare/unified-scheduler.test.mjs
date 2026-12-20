@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  createAutomationTask, refreshBlockedAutomationTasks, recoverExpiredAutomationLeases,
+  createAutomationTask, refreshBlockedAutomationTasks, cancelPendingAutomationTask, recoverExpiredAutomationLeases,
   claimReadyAutomationTasks, renewAutomationTaskLease, completeAutomationTask, failAutomationTask,
   getAutomationSchedulerSummary, tickAutomationScheduler,
 } from "./unified-scheduler.js";
@@ -81,6 +81,26 @@ test("dependency refresh promotes only tasks whose dependencies all completed", 
   assert.deepEqual(db.calls[0].args, [200, 200, 25]);
 });
 
+test("pending task cancellation is atomic and never cancels leased or terminal work", async () => {
+  const ready = fakeDb({ changes: 1 });
+  assert.deepEqual(await cancelPendingAutomationTask(ready, "A-1", 250), { cancelled: true, status: "cancelled" });
+  assert.match(ready.calls[0].sql, /status IN/);
+  assert.deepEqual(ready.calls[0].args, [250, "A-1"]);
+  const blocked = fakeDb({ changes: 1 });
+  assert.deepEqual(await cancelPendingAutomationTask(blocked, "A-2", 250), { cancelled: true, status: "cancelled" });
+  const leased = fakeDb({ changes: 0, first: { status: "leased" } });
+  assert.deepEqual(await cancelPendingAutomationTask(leased, "A-3", 250), { cancelled: false, status: "leased" });
+  assert.equal(leased.calls.length, 2);
+  const terminal = fakeDb({ changes: 0, first: { status: "completed" } });
+  assert.deepEqual(await cancelPendingAutomationTask(terminal, "A-4", 250), { cancelled: false, status: "completed" });
+  const missing = fakeDb({ changes: 0 });
+  assert.deepEqual(await cancelPendingAutomationTask(missing, "A-5", 250), { cancelled: false, status: "not_found" });
+  const invalid = fakeDb();
+  await assert.rejects(() => cancelPendingAutomationTask(invalid, "../unsafe", 250), /taskKey/);
+  await assert.rejects(() => cancelPendingAutomationTask(invalid, "A-6", -1), /now/);
+  assert.equal(invalid.calls.length, 0);
+});
+
 test("expired leases are recovered and exhausted attempts become failed", async () => {
   const db = fakeDb({ changes: 3 });
   assert.equal(await recoverExpiredAutomationLeases(db, 300, 10), 3);
@@ -101,7 +121,7 @@ test("claim uses atomic lease tokens, bounded batches and dependency fencing", a
   assert.equal(rows[0].leaseToken, "a".repeat(32));
   assert.match(db.calls[0].sql, /randomblob\(16\)/);
   assert.match(db.calls[0].sql, /NOT EXISTS/);
-  assert.deepEqual(db.calls[0].args, ["runner-1", 420, 300, 300, 5]);
+  assert.deepEqual(db.calls[0].args, ["runner-1", 420, 300, 300, null, null, 5]);
   await assert.rejects(() => claimReadyAutomationTasks(db, "runner-1", { now: 300, limit: 51 }), /limit/);
 });
 
@@ -150,6 +170,42 @@ test("scheduler summary is aggregate-only and tick recovers leases before unbloc
   const result = await tickAutomationScheduler(db, 700);
   assert.deepEqual(result, { recovered: 1, unblocked: 1 });
   assert.equal(db.calls.length, 3);
+});
+
+
+test("lane-scoped claims isolate all five lanes and preserve global compatibility", async () => {
+  const makeRows = (lane) => fakeDb({ all: [{
+    id: "task-1", task_key: "A-1", lane, title: "A", description: "",
+    priority: 90, payload_json: "{}", attempt_count: 1, max_attempts: 3,
+    lease_token: "a".repeat(32), lease_expires_at: 420,
+  }] });
+  const lanes = ["agent_interconnect", "security_permissions", "billing_operations", "platform_operations", "quality_infrastructure"];
+  for (const lane of lanes) {
+    const db = makeRows(lane);
+    const rows = await claimReadyAutomationTasks(db, "runner-1", { now: 300, lane });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].lane, lane);
+    assert.deepEqual(db.calls[0].args.slice(4, 6), [lane, lane]);
+    assert.match(db.calls[0].sql, /\(\? IS NULL OR t\.lane=\?\)/);
+  }
+  const global = makeRows("agent_interconnect");
+  await claimReadyAutomationTasks(global, "runner-1", { now: 300, lane: null });
+  assert.deepEqual(global.calls[0].args.slice(4, 6), [null, null]);
+  const invalid = fakeDb();
+  await assert.rejects(() => claimReadyAutomationTasks(invalid, "runner-1", { now: 300, lane: "unknown" }), /lane/);
+  assert.equal(invalid.calls.length, 0);
+});
+
+test("claim, renewal and failure reject timestamp overflow before database access", async () => {
+  const claim = fakeDb();
+  await assert.rejects(() => claimReadyAutomationTasks(claim, "runner-1", { now: Number.MAX_SAFE_INTEGER, leaseSeconds: 15 }), /lease expiry/);
+  assert.equal(claim.calls.length, 0);
+  const renew = fakeDb();
+  await assert.rejects(() => renewAutomationTaskLease(renew, "A-1", "b".repeat(32), Number.MAX_SAFE_INTEGER, 15), /lease expiry/);
+  assert.equal(renew.calls.length, 0);
+  const fail = fakeDb();
+  await assert.rejects(() => failAutomationTask(fail, "A-1", "c".repeat(32), "runner_timeout", Number.MAX_SAFE_INTEGER), /retry timestamp/);
+  assert.equal(fail.calls.length, 0);
 });
 
 test("scheduler rejects invalid timestamps and lease identities before database access", async () => {

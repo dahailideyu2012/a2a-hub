@@ -14,6 +14,11 @@ const MAX_BACKOFF_SECONDS = 3600;
 function validateNow(now) {
   if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("now is invalid");
 }
+function addSafeSeconds(now, seconds, field) {
+  const value = now + seconds;
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError(`${field} is invalid`);
+  return value;
+}
 function validateTask(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("task is required");
   if (typeof input.taskKey !== "string" || !TASK_KEY.test(input.taskKey)) throw new TypeError("taskKey is invalid");
@@ -74,6 +79,19 @@ export async function refreshBlockedAutomationTasks(db, now = Math.floor(Date.no
   return Number(result.meta?.changes || 0);
 }
 
+export async function cancelPendingAutomationTask(db, taskKey, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
+  if (!TASK_KEY.test(taskKey || "")) throw new TypeError("taskKey is invalid");
+  const result = await db.prepare(
+    "UPDATE automation_tasks SET status='cancelled',updated_at=? WHERE task_key=? AND status IN ('ready','blocked')"
+  ).bind(now, taskKey).run();
+  if (Number(result.meta?.changes || 0) === 1) return { cancelled: true, status: "cancelled" };
+  const current = await db.prepare(
+    "SELECT status FROM automation_tasks WHERE task_key=?"
+  ).bind(taskKey).first();
+  return { cancelled: false, status: current?.status || "not_found" };
+}
+
 export async function recoverExpiredAutomationLeases(db, now = Math.floor(Date.now() / 1000), limit = 100) {
   validateNow(now);
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new RangeError("limit is invalid");
@@ -84,15 +102,17 @@ export async function recoverExpiredAutomationLeases(db, now = Math.floor(Date.n
 }
 
 export async function claimReadyAutomationTasks(db, owner, {
-  now = Math.floor(Date.now() / 1000), limit = 10, leaseSeconds = 120,
+  now = Math.floor(Date.now() / 1000), limit = 10, leaseSeconds = 120, lane = null,
 } = {}) {
   validateNow(now);
   if (typeof owner !== "string" || !OWNER.test(owner)) throw new TypeError("owner is invalid");
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_CLAIM) throw new RangeError("limit is invalid");
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 15 || leaseSeconds > MAX_LEASE_SECONDS) throw new RangeError("leaseSeconds is invalid");
+  if (lane !== null && !LANES.has(lane)) throw new TypeError("lane is invalid");
+  const leaseExpiresAt = addSafeSeconds(now, leaseSeconds, "lease expiry");
   const rows = await db.prepare(
-    "UPDATE automation_tasks SET status='leased',attempt_count=attempt_count+1,lease_owner=?,lease_token=lower(hex(randomblob(16))),lease_expires_at=?,updated_at=? WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='ready' AND t.available_at<=? AND NOT EXISTS (SELECT 1 FROM json_each(t.dependency_keys_json) d LEFT JOIN automation_tasks dep ON dep.task_key=d.value WHERE dep.id IS NULL OR dep.status!='completed') ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?) RETURNING id,task_key,lane,title,description,priority,payload_json,attempt_count,max_attempts,lease_token,lease_expires_at"
-  ).bind(owner, now + leaseSeconds, now, now, limit).all();
+    "UPDATE automation_tasks SET status='leased',attempt_count=attempt_count+1,lease_owner=?,lease_token=lower(hex(randomblob(16))),lease_expires_at=?,updated_at=? WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='ready' AND t.available_at<=? AND (? IS NULL OR t.lane=?) AND NOT EXISTS (SELECT 1 FROM json_each(t.dependency_keys_json) d LEFT JOIN automation_tasks dep ON dep.task_key=d.value WHERE dep.id IS NULL OR dep.status!='completed') ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?) RETURNING id,task_key,lane,title,description,priority,payload_json,attempt_count,max_attempts,lease_token,lease_expires_at"
+  ).bind(owner, leaseExpiresAt, now, now, lane, lane, limit).all();
   return (rows.results || []).map((row) => ({
     id: row.id, taskKey: row.task_key, lane: row.lane, title: row.title,
     description: row.description, priority: row.priority,
@@ -106,8 +126,7 @@ export async function renewAutomationTaskLease(db, taskKey, leaseToken, now = Ma
   validateNow(now);
   if (!TASK_KEY.test(taskKey || "") || typeof leaseToken !== "string" || !/^[a-f0-9]{32}$/i.test(leaseToken)) throw new TypeError("lease identity is invalid");
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 15 || leaseSeconds > MAX_LEASE_SECONDS) throw new RangeError("leaseSeconds is invalid");
-  const renewedUntil = now + leaseSeconds;
-  if (!Number.isSafeInteger(renewedUntil)) throw new RangeError("lease expiry is invalid");
+  const renewedUntil = addSafeSeconds(now, leaseSeconds, "lease expiry");
   const result = await db.prepare(
     "UPDATE automation_tasks SET lease_expires_at=MAX(lease_expires_at,?),updated_at=? WHERE task_key=? AND status='leased' AND lease_token=? AND lease_expires_at>?"
   ).bind(renewedUntil, now, taskKey, leaseToken, now).run();
@@ -127,11 +146,12 @@ export async function failAutomationTask(db, taskKey, leaseToken, errorCode, now
   validateNow(now);
   if (!TASK_KEY.test(taskKey || "") || typeof leaseToken !== "string" || !/^[a-f0-9]{32}$/i.test(leaseToken)) throw new TypeError("lease identity is invalid");
   const safeCode = typeof errorCode === "string" && /^[a-z0-9_:-]{1,80}$/i.test(errorCode) ? errorCode : "automation_task_failed";
+  const retryAt = addSafeSeconds(now, MAX_BACKOFF_SECONDS, "retry timestamp");
   const row = await db.prepare(
     "UPDATE automation_tasks SET status=CASE WHEN attempt_count>=max_attempts THEN 'failed' ELSE 'ready' END,available_at=?,updated_at=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,last_error_code=? WHERE task_key=? AND status='leased' AND lease_token=? AND lease_expires_at>? RETURNING status,attempt_count"
-  ).bind(now + MAX_BACKOFF_SECONDS, now, safeCode, taskKey, leaseToken, now).first();
+  ).bind(retryAt, now, safeCode, taskKey, leaseToken, now).first();
   if (!row) return { updated: false, status: "lease_lost" };
-  return { updated: true, status: row.status, attempt: row.attempt_count, retryAt: row.status === "ready" ? now + MAX_BACKOFF_SECONDS : null };
+  return { updated: true, status: row.status, attempt: row.attempt_count, retryAt: row.status === "ready" ? retryAt : null };
 }
 
 export async function getAutomationSchedulerSummary(db) {
