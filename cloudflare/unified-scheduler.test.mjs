@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   createAutomationTask, refreshBlockedAutomationTasks, recoverExpiredAutomationLeases,
   claimReadyAutomationTasks, completeAutomationTask, failAutomationTask,
-  getAutomationSchedulerSummary, tickAutomationScheduler,
+  getAutomationSchedulerSummary, getAutomationSchedulerHealth, tickAutomationScheduler,
 } from "./unified-scheduler.js";
 
 function fakeDb({ all: allRows = [], first: firstRow = null, changes = 1 } = {}) {
@@ -131,6 +131,41 @@ test("scheduler summary is aggregate-only and tick recovers leases before unbloc
   const result = await tickAutomationScheduler(db, 700);
   assert.deepEqual(result, { recovered: 1, unblocked: 1 });
   assert.equal(db.calls.length, 3);
+});
+
+test("scheduler health reports aggregate lane counts and oldest due-ready age without task identifiers", async () => {
+  const db = fakeDb({ all: [{
+    lane: "agent_interconnect",
+    ready_due_count: 2, ready_scheduled_count: 1, blocked_count: 3,
+    active_lease_count: 4, expired_lease_count: 1, failed_count: 2,
+    completed_count: 8, cancelled_count: 0, oldest_ready_at: 900,
+  }, {
+    lane: "quality_infrastructure",
+    ready_due_count: 0, ready_scheduled_count: 0, blocked_count: 0,
+    active_lease_count: 0, expired_lease_count: 0, failed_count: 0,
+    completed_count: 5, cancelled_count: 1, oldest_ready_at: null,
+  }] });
+  assert.deepEqual(await getAutomationSchedulerHealth(db, 1000), [{
+    lane: "agent_interconnect", readyDueCount: 2, readyScheduledCount: 1,
+    blockedCount: 3, activeLeaseCount: 4, expiredLeaseCount: 1,
+    failedCount: 2, completedCount: 8, cancelledCount: 0,
+    oldestReadyAt: 900, oldestReadyAgeSeconds: 100,
+  }, {
+    lane: "quality_infrastructure", readyDueCount: 0, readyScheduledCount: 0,
+    blockedCount: 0, activeLeaseCount: 0, expiredLeaseCount: 0,
+    failedCount: 0, completedCount: 5, cancelledCount: 1,
+    oldestReadyAt: null, oldestReadyAgeSeconds: null,
+  }]);
+  assert.match(db.calls[0].sql, /GROUP BY lane ORDER BY lane/);
+  assert.match(db.calls[0].sql, /oldest_ready_at/);
+  assert.doesNotMatch(db.calls[0].sql, /payload_json|task_key|lease_token/);
+  assert.deepEqual(db.calls[0].args, [1000, 1000, 1000, 1000, 1000]);
+});
+
+test("scheduler health validates its clock before querying D1", async () => {
+  const db = fakeDb();
+  await assert.rejects(() => getAutomationSchedulerHealth(db, -1), /now/);
+  assert.equal(db.calls.length, 0);
 });
 
 test("scheduler rejects invalid timestamps and lease identities before database access", async () => {
