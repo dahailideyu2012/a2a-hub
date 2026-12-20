@@ -697,6 +697,24 @@ const TOOL_DEFINITIONS = [
     inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
     scope: "messages:read", service: "getMessageParticipantReachSummary",
   },
+  {
+    name: "messages.hourly_volume",
+    description: "Summarize tenant message volume and distinct conversation counts by UTC creation hour and status.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageHourlyVolume",
+  },
+  {
+    name: "messages.sender_load_buckets",
+    description: "Summarize tenant sender message-load distribution into deterministic buckets without exposing Agent identifiers.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageSenderLoadBuckets",
+  },
+  {
+    name: "messages.recipient_load_buckets",
+    description: "Summarize directed tenant recipient message-load distribution into deterministic buckets without exposing Agent identifiers.",
+    inputSchema: { type: "object", properties: { since: { type: "integer", minimum: 0 }, until: { type: "integer", minimum: 1 } }, required: ["since", "until"], additionalProperties: false },
+    scope: "messages:read", service: "getMessageRecipientLoadBuckets",
+  },
 ];
 
 export function createMcpHandler({ services = {}, serverInfo = { name: "a2a-hub", version: "0.1.0" } } = {}) {
