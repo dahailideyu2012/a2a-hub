@@ -103,7 +103,11 @@ test("claim uses atomic lease tokens, bounded batches and dependency fencing", a
   assert.match(db.calls[0].sql, /NOT EXISTS/);
   assert.deepEqual(db.calls[0].args, ["runner-1", 420, 300, 300, null, null, 5]);
   await assert.rejects(() => claimReadyAutomationTasks(db, "runner-1", { now: 300, limit: 51 }), /limit/);
-  const laneDb = fakeDb({ all: [{ ...db.calls[0], id: "lane-task", task_key: "LANE-A2A-1" }] });
+  const laneDb = fakeDb({ all: [{
+    id: "lane-task", task_key: "LANE-A2A-1", lane: "agent_interconnect", title: "A",
+    description: "", priority: 90, payload_json: "{}", attempt_count: 1, max_attempts: 3,
+    lease_token: "b".repeat(32), lease_expires_at: 420,
+  }] });
   await claimReadyAutomationTasks(laneDb, "runner-a2a", { now: 300, lane: "agent_interconnect" });
   assert.match(laneDb.calls[0].sql, /\(\? IS NULL OR t\.lane=\?\)/);
   assert.deepEqual(laneDb.calls[0].args, ["runner-a2a", 420, 300, 300, "agent_interconnect", "agent_interconnect", 10]);
