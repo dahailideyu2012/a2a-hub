@@ -2,6 +2,16 @@ const MAX_BATCH = 100;
 const MAX_ATTEMPTS = 12;
 const MAX_BACKOFF_SECONDS = 3600;
 
+function validateNow(now) {
+  if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("now is invalid");
+}
+
+function addSafeSeconds(now, seconds, field) {
+  const value = now + seconds;
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError(`${field} is invalid`);
+  return value;
+}
+
 async function releaseResponseBody(response) {
   try { await response.body?.cancel(); } catch { /* response cleanup must not change queue disposition */ }
 }
@@ -21,6 +31,7 @@ function requiredString(value, name, max = 256) {
 }
 
 export async function enqueueDelivery(db, input, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   const tenantId = requiredString(input.tenantId, "tenantId");
   const messageId = requiredString(input.messageId, "messageId");
   const payload = input.payload;
@@ -46,10 +57,13 @@ export async function enqueueDelivery(db, input, now = Math.floor(Date.now() / 1
 }
 
 export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 1000), limit = 50 } = {}) {
+  validateNow(now);
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH) {
     throw new RangeError(`limit must be between 1 and ${MAX_BATCH}`);
   }
-  const leaseUntil = now + 120;
+  const leaseUntil = addSafeSeconds(now, 120, "lease timestamp");
+  // Validate the largest possible retry timestamp before claiming rows or sending externally.
+  addSafeSeconds(now, MAX_BACKOFF_SECONDS, "retry timestamp");
   const rows = await db.prepare(
     "UPDATE delivery_outbox SET status='dispatching', attempts=attempts+1, lease_until=?, lease_token=lower(hex(randomblob(16))), updated_at=? WHERE id IN (SELECT id FROM delivery_outbox WHERE (status='pending' AND next_attempt_at<=?) OR (status='dispatching' AND lease_until<=?) ORDER BY created_at, id LIMIT ?) RETURNING id, tenant_id, message_id, payload_json, attempts, lease_token"
   ).bind(leaseUntil, now, now, now, limit).all();
@@ -70,12 +84,13 @@ export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 
       const attempts = Number(row.attempts || 0);
       const dead = attempts >= MAX_ATTEMPTS;
       const delay = Math.min(2 ** Math.min(attempts, 10), MAX_BACKOFF_SECONDS);
+      const retryAt = addSafeSeconds(now, delay, "retry timestamp");
       const code = error?.name === "TypeError" ? "queue_send_type_error" : "queue_send_failed";
       const finalized = await db.prepare(
         "UPDATE delivery_outbox SET status=?, attempts=?, next_attempt_at=?, lease_until=NULL, lease_token=NULL, last_error_code=?, updated_at=? WHERE id=? AND status='dispatching' AND lease_token=?"
-      ).bind(dead ? "dead" : "pending", attempts, now + delay, code, now, row.id, row.lease_token).run();
+      ).bind(dead ? "dead" : "pending", attempts, retryAt, code, now, row.id, row.lease_token).run();
       results.push(Number(finalized.meta?.changes || 0) === 1
-        ? { id: row.id, status: dead ? "dead" : "retry", retryAt: now + delay, errorCode: code }
+        ? { id: row.id, status: dead ? "dead" : "retry", retryAt, errorCode: code }
         : { id: row.id, status: "lease_lost" });
     }
   }
@@ -192,6 +207,7 @@ export async function handleDeliveryQueue(batch, env) {
 }
 
 export async function outboxHealth(db, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   const row = await db.prepare(
     "SELECT SUM(CASE WHEN status IN ('pending','dispatching') THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='dead' THEN 1 ELSE 0 END) AS dead, MIN(CASE WHEN status='pending' THEN next_attempt_at END) AS next_due FROM delivery_outbox"
   ).first();

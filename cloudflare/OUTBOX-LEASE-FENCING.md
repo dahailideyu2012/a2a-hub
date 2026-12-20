@@ -4,6 +4,8 @@ Both `delivery_outbox` and `task_outbox` use a 120-second dispatch lease. A leas
 
 ## Fencing contract
 
+Before any outbox claim, the dispatcher validates `now` as a non-negative safe integer and computes lease/retry deadlines with checked safe-integer addition. It validates the maximum retry horizon before claiming or sending, so timestamp overflow cannot leave a row claimed or an external send performed without a representable retry deadline. Enqueue and health timestamps are validated before database access.
+
 1. Claiming a due or expired row sets `status='dispatching'`, advances `attempts`, sets `lease_until`, and generates a fresh 128-bit hexadecimal `lease_token` in SQLite.
 2. The claim query returns that token with the outbox payload.
 3. A dispatcher may mark the row dispatched, retry it, or dead-letter it only when both the row ID and its exact lease token still match.

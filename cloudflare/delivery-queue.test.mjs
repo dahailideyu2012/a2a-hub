@@ -96,6 +96,36 @@ test("dispatch schedules exponential retry on queue failure", async () => {
   assert.equal(db.calls.at(-1).args[0], "pending");
 });
 
+test("outbox dispatch validates timestamps and lease arithmetic before database access", async () => {
+  for (const now of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "100"]) {
+    const db = mockDb();
+    await assert.rejects(() => dispatchOutbox(db, { async send() {} }, { now }), /now is invalid/);
+    assert.equal(db.calls.length, 0);
+  }
+  for (const now of [Number.MAX_SAFE_INTEGER - 119, Number.MAX_SAFE_INTEGER - 3599]) {
+    const db = mockDb();
+    await assert.rejects(() => dispatchOutbox(db, { async send() {} }, { now }), /timestamp is invalid/);
+    assert.equal(db.calls.length, 0);
+  }
+});
+
+test("outbox dispatch keeps retry timestamp arithmetic safe at the upper valid boundary", async () => {
+  const now = Number.MAX_SAFE_INTEGER - 3600;
+  const db = mockDb([{ id: "o-boundary", tenant_id: "t1", message_id: "m-boundary", payload_json: "{}", attempts: 1 }]);
+  const result = await dispatchOutbox(db, { async send() { throw new Error("queue down"); } }, { now });
+  assert.equal(result.results[0].status, "retry");
+  assert.equal(result.results[0].retryAt, now + 4);
+  assert.equal(db.calls[0].args[0], now + 120);
+  assert.equal(db.calls.at(-1).args[2], now + 4);
+});
+
+test("outbox timestamp consumers reject invalid now before database access", async () => {
+  const db = mockDb();
+  await assert.rejects(() => enqueueDelivery(db, { tenantId: "t", messageId: "m", payload: {} }, -1), /now is invalid/);
+  await assert.rejects(() => outboxHealth(db, Number.MAX_SAFE_INTEGER + 1), /now is invalid/);
+  assert.equal(db.calls.length, 0);
+});
+
 test("dispatch dead-letters after max attempts", async () => {
   const db = mockDb([{ id: "o3", tenant_id: "t1", message_id: "m3", payload_json: '{}', attempts: MAX_ATTEMPTS - 1 }]);
   const result = await dispatchOutbox(db, { async send() { throw new Error("queue down"); } }, { now: 100 });
