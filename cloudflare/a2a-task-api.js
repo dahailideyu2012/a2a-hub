@@ -2,6 +2,7 @@ import { prepareUsageReservation } from "./usage-metering.js";
 const MAX_TASK_BYTES = 96 * 1024;
 const TASK_STATUSES = new Set(["submitted", "working", "input_required", "completed", "failed", "canceled"]);
 const TERMINAL = new Set(["completed", "failed", "canceled"]);
+const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -10,6 +11,13 @@ function required(value, name, max = 128) {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new TypeError(name + " is invalid");
   return value.trim();
 }
+function decodeTaskId(encoded) {
+  let id;
+  try { id = decodeURIComponent(encoded); } catch { throw new TypeError("taskId is invalid"); }
+  if (!TASK_ID.test(id)) throw new TypeError("taskId is invalid");
+  return id;
+}
+
 function decodeTask(row) {
   return {
     id: row.id, contextId: row.context_id, status: row.status,
@@ -88,11 +96,13 @@ export async function getTask(db, tenantId, id) {
 
 export async function listTasks(db, tenantId, { contextId, status, limit = 50, after = "" } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
-  if (status && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
+  if (contextId !== undefined && contextId !== null) required(contextId, "contextId");
+  if (status !== undefined && status !== null && status !== "" && (typeof status !== "string" || !TASK_STATUSES.has(status))) throw new TypeError("status is invalid");
+  if (typeof after !== "string" || after.length > 128 || (after !== "" && !TASK_ID.test(after))) throw new TypeError("cursor is invalid");
   const clauses = ["tenant_id=?", "id>?"];
   const args = [required(tenantId, "tenantId"), after];
-  if (contextId) { clauses.push("context_id=?"); args.push(required(contextId, "contextId")); }
-  if (status) { clauses.push("status=?"); args.push(status); }
+  if (contextId !== undefined && contextId !== null) { clauses.push("context_id=?"); args.push(required(contextId, "contextId")); }
+  if (status !== undefined && status !== null && status !== "") { clauses.push("status=?"); args.push(status); }
   args.push(limit + 1);
   const result = await db.prepare(SELECT_TASK + " WHERE " + clauses.join(" AND ") + " ORDER BY id LIMIT ?").bind(...args).all();
   const rows = result.results || [];
@@ -123,23 +133,29 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     if (path === "/v1/a2a/tasks" && request.method === "GET") {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
-      const rawLimit = url.searchParams.get("limit") || "50";
-      if (!/^\d+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      const allowed = new Set(["contextId", "status", "limit", "after"]);
+      const entries = [...url.searchParams.entries()];
+      const keys = entries.map(([key]) => key);
+      if (keys.some((key) => !allowed.has(key)) || new Set(keys).size !== keys.length || entries.some(([, value]) => value === "")) {
+        return json({ error: "invalid_task_query" }, 400);
+      }
+      const rawLimit = url.searchParams.get("limit") ?? "50";
+      if (!/^[0-9]+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
       return json(await listTasks(db, identity.tenantId, {
-        contextId: url.searchParams.get("contextId") || undefined,
-        status: url.searchParams.get("status") || undefined,
-        limit: Number(rawLimit), after: url.searchParams.get("after") || "",
+        contextId: url.searchParams.get("contextId") ?? undefined,
+        status: url.searchParams.get("status") ?? undefined,
+        limit: Number(rawLimit), after: url.searchParams.get("after") ?? "",
       }));
     }
     const match = /^\/v1\/a2a\/tasks\/([^/]+)(?:\/(cancel))?$/.exec(path);
     if (match && request.method === "GET" && !match[2]) {
       if (!has("tasks:read")) return json({ error: "insufficient_scope" }, 403);
-      const task = await getTask(db, identity.tenantId, decodeURIComponent(match[1]));
+      const task = await getTask(db, identity.tenantId, decodeTaskId(match[1]));
       return task ? json({ task }) : json({ error: "task_not_found" }, 404);
     }
     if (match && request.method === "POST" && match[2] === "cancel") {
       if (!has("tasks:cancel")) return json({ error: "insufficient_scope" }, 403);
-      return await cancelTask(db, identity.tenantId, decodeURIComponent(match[1]))
+      return await cancelTask(db, identity.tenantId, decodeTaskId(match[1]))
         ? json({ status: "canceled" }) : json({ error: "task_not_cancellable" }, 409);
     }
     return json({ error: "not_found" }, 404);
