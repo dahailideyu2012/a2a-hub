@@ -27,8 +27,13 @@ export async function enqueueDelivery(db, input, now = Math.floor(Date.now() / 1
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new TypeError("payload must be an object");
   }
-  const encoded = JSON.stringify(payload);
-  if (encoded.length > 256 * 1024) throw new RangeError("payload exceeds 256 KiB");
+  let encoded;
+  try { encoded = JSON.stringify(payload); } catch { throw new TypeError("payload must be JSON serializable"); }
+  if (typeof encoded !== "string") throw new TypeError("payload must serialize to a JSON object");
+  let normalized;
+  try { normalized = JSON.parse(encoded); } catch { throw new TypeError("payload must serialize to valid JSON"); }
+  if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) throw new TypeError("payload must serialize to a JSON object");
+  if (new TextEncoder().encode(encoded).byteLength > 256 * 1024) throw new RangeError("payload exceeds 256 KiB");
   const outboxId = input.outboxId || crypto.randomUUID();
   await db.prepare(
     "INSERT INTO delivery_outbox(id, tenant_id, message_id, payload_json, status, attempts, next_attempt_at, created_at, updated_at) VALUES(?,?,?,?, 'pending', 0, ?, ?, ?) ON CONFLICT(tenant_id, message_id) DO NOTHING"
