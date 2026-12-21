@@ -224,3 +224,31 @@ test("capability discovery validates tenant identity and cursor before database 
   assert.equal(result.items.length, 1);
   assert.deepEqual(valid.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 2]);
 });
+
+
+test("Agent discovery HTTP validates allowlisted unique query parameters before database access", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read"] };
+  const invalidQueries = [
+    "?capability=code-review&capability=admin",
+    "?capability=",
+    "?capability=code-review&unknown=1",
+    "?capability=code-review&limit=",
+    "?capability=code-review&limit=1.5",
+    "?capability=code-review&limit=101",
+    "?capability=code-review&after=../cursor",
+  ];
+  for (const query of invalidQueries) {
+    const db = mockDb();
+    const response = await handleAgentRequest(new Request("https://hub/v1/agents/discover" + query), db, identity);
+    assert.equal(response.status, 400, query);
+    assert.equal(db.calls.length, 0, "invalid discovery query must not access DB");
+  }
+
+  const db = mockDb({ rows: [dbRow, { ...dbRow, id: "agent-2" }] });
+  const response = await handleAgentRequest(new Request(
+    "https://hub/v1/agents/discover?capability=code-review&limit=1&after=agent-0"
+  ), db, identity);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).items.length, 1);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 2]);
+});
