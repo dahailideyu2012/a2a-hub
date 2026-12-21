@@ -50,6 +50,6 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 
 ## Lane pause controls
 
-The internal \`setAutomationLanePaused(db, lane, paused, { now, reason })\` primitive persists a pause flag for one of the five fixed lanes. Paused lanes are excluded atomically from both lane-scoped and global claims; other lanes continue normally. Resuming a lane clears its pause reason. Reasons are bounded to 240 characters and reject control characters. \`getAutomationLaneControls\` returns the fixed lane-control ledger in deterministic lane order.
+The internal `setAutomationLanePaused(db, lane, paused, { now, reason })` primitive persists a pause flag for one of the five fixed lanes. Paused lanes are excluded atomically from both lane-scoped and global claims; other lanes continue normally. Resuming a lane clears its pause reason. Reasons are bounded to 240 characters and reject control characters. `getAutomationLaneControls` returns the fixed lane-control ledger in deterministic lane order.
 
 Migration 0012 creates and seeds the lane-control table. These primitives are internal only: no public HTTP or MCP endpoint is added, and pausing a lane does not cancel or revoke already leased tasks. Existing leases retain their current fencing and expiry behavior. Apply the additive migration to a non-production D1 database before enabling this code.
