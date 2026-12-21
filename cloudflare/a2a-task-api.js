@@ -3,6 +3,10 @@ const MAX_TASK_BYTES = 96 * 1024;
 const TASK_STATUSES = new Set(["submitted", "working", "input_required", "completed", "failed", "canceled"]);
 const TERMINAL = new Set(["completed", "failed", "canceled"]);
 
+function validateNow(now) {
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+}
+
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
@@ -22,6 +26,7 @@ function decodeTask(row) {
 const SELECT_TASK = "SELECT id,tenant_id,context_id,initiator_agent_id,target_agent_id,idempotency_key,status,task_json,result_json,error_json,created_at,updated_at,completed_at FROM a2a_tasks";
 
 export async function submitTask(db, identity, input, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   const tenantId = required(identity?.tenantId, "tenantId");
   if (!(identity.scopes || []).some((s) => s === "*" || s === "tasks:write")) throw new Error("insufficient_scope");
   const contextId = required(input?.contextId, "contextId");
@@ -100,6 +105,7 @@ export async function listTasks(db, tenantId, { contextId, status, limit = 50, a
 }
 
 export async function cancelTask(db, tenantId, id, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   const result = await db.batch([
     db.prepare("UPDATE a2a_tasks SET status='canceled',updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status NOT IN ('completed','failed','canceled') AND EXISTS (SELECT 1 FROM task_outbox WHERE tenant_id=? AND task_id=? AND status='pending')")
       .bind(now, now, tenantId, id, tenantId, id),

@@ -119,3 +119,45 @@ test("HTTP task submission returns 429 when the tenant monthly allowance is exha
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
 });
+
+
+test("task submission and cancellation reject invalid clocks before database access", async () => {
+  const invalidValues = [-1, 1.5, NaN, Infinity, "100", Number.MAX_SAFE_INTEGER + 1];
+  for (const now of invalidValues) {
+    const submitDb = mockDb();
+    await assert.rejects(() => submitTask(submitDb, {
+      tenantId: "tenant-1", keyId: "key-1", scopes: ["tasks:write"],
+    }, {
+      contextId: "ctx-1", initiatorAgentId: "agent-1", targetAgentId: "agent-2",
+      idempotencyKey: "idem-1", task: { message: "hello" },
+    }, now), /timestamp is invalid/);
+    assert.equal(submitDb.calls.length, 0, "submitTask must reject before DB access");
+
+    const cancelDb = mockDb();
+    await assert.rejects(() => cancelTask(cancelDb, "tenant-1", "task-1", now), /timestamp is invalid/);
+    assert.equal(cancelDb.calls.length, 0, "cancelTask must reject before DB access");
+  }
+});
+
+test("task submission and cancellation accept the maximum safe timestamp", async () => {
+  const now = Number.MAX_SAFE_INTEGER;
+  const submitDb = mockDb({ taskRow: {
+    id: "task-created", tenant_id: "tenant-1", context_id: "ctx-1",
+    initiator_agent_id: "agent-1", target_agent_id: "agent-2",
+    idempotency_key: "idem-1", status: "submitted",
+    task_json: JSON.stringify({ message: "hello" }), created_at: now,
+    updated_at: now, completed_at: null,
+  }});
+  const result = await submitTask(submitDb, {
+    tenantId: "tenant-1", keyId: "key-1", scopes: ["tasks:write"],
+  }, {
+    contextId: "ctx-1", initiatorAgentId: "agent-1", targetAgentId: "agent-2",
+    idempotencyKey: "idem-1", task: { message: "hello" },
+  }, now);
+  assert.equal(result.task.createdAt, now);
+  assert.equal(submitDb.calls.some(call => call.args.includes(now)), true);
+
+  const cancelDb = mockDb({ changes: 1 });
+  assert.equal(await cancelTask(cancelDb, "tenant-1", "task-1", now), true);
+  assert.equal(cancelDb.calls[0].args[0], now);
+});
