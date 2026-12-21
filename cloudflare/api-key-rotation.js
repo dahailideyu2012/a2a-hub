@@ -83,6 +83,7 @@ export async function handleApiKeyRotationRequest(request, db, identity, keyId) 
     const result = await rotateApiKey(db, { tenantId: identity.tenantId, keyId, actorKeyId: identity.keyId ?? null, scopes: body.scopes, gracePeriodSeconds });
     return json({ key: result }, 201);
   } catch (error) {
+    if (error instanceof SyntaxError) return json({ error: "invalid_json" }, 400);
     if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.code === "api_key_not_rotatable") return json({ error: "api_key_not_found_or_expired" }, 404);
     return json({ error: "api_key_rotation_unavailable" }, 503);
