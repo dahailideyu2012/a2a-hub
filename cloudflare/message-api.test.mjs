@@ -127,3 +127,61 @@ test("HTTP message submission returns 429 when the tenant monthly allowance is e
   assert.equal(response.status, 429);
   assert.equal((await response.json()).error, "monthly_usage_quota_exceeded");
 });
+
+
+test("message listing rejects invalid conversation and cursor data before database access", async () => {
+  for (const options of [
+    { conversationId: "" },
+    { conversationId: 7 },
+    { cursor: "not-base64" },
+    { cursor: btoa(JSON.stringify({ createdAt: -1, id: "msg-1" })) },
+    { cursor: btoa(JSON.stringify({ createdAt: 1, id: "msg/1" })) },
+  ]) {
+    const db = mockDb();
+    await assert.rejects(() => listMessages(db, "tenant-1", options));
+    assert.equal(db.calls.length, 0, JSON.stringify(options));
+  }
+});
+
+test("message collection rejects unknown, duplicate and empty query parameters before database access", async () => {
+  for (const query of [
+    "?unknown=1",
+    "?limit=10&limit=20",
+    "?conversationId=",
+    "?limit=",
+    "?cursor=not-base64",
+  ]) {
+    const db = mockDb();
+    const response = await handleMessageRequest(new Request("https://hub/v1/messages" + query), db, identity);
+    assert.equal(response.status, 400, query);
+    assert.equal(db.calls.length, 0, query);
+  }
+
+  const db = mockDb({ rows: [saved] });
+  const response = await handleMessageRequest(
+    new Request("https://hub/v1/messages?conversationId=c1&limit=10"), db, identity
+  );
+  assert.equal(response.status, 200);
+  const query = db.calls.find((entry) => entry.sql?.includes("ORDER BY created_at"));
+  assert.deepEqual(query.args, ["tenant-1", "c1", 11]);
+});
+
+test("message item routes reject malformed and decoded path identifiers before database access", async () => {
+  for (const path of ["/v1/messages/%ZZ", "/v1/messages/msg%2F1", "/v1/messages/%ZZ/cancel", "/v1/messages/msg%2F1/cancel"]) {
+    const db = mockDb();
+    const method = path.endsWith("/cancel") ? "POST" : "GET";
+    const routeIdentity = method === "POST"
+      ? { ...identity, scopes: [...identity.scopes, "messages:cancel"] }
+      : identity;
+    const response = await handleMessageRequest(new Request("https://hub" + path, { method }), db, routeIdentity);
+    assert.equal(response.status, 400, path);
+    assert.equal(db.calls.length, 0, path);
+  }
+});
+
+test("message item routes decode valid percent-encoded identifiers exactly once", async () => {
+  const db = mockDb({ row: saved });
+  const response = await handleMessageRequest(new Request("https://hub/v1/messages/%6Dsg-1"), db, identity);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "msg-1"]);
+});
