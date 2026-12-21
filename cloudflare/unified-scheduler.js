@@ -19,6 +19,27 @@ function addSafeSeconds(now, seconds, field) {
   if (!Number.isSafeInteger(value) || value < 0) throw new RangeError(`${field} is invalid`);
   return value;
 }
+function serializeTaskPayload(payload) {
+  let payloadJson;
+  try {
+    payloadJson = JSON.stringify(payload);
+  } catch {
+    throw new TypeError("payload must be JSON-serializable");
+  }
+  if (typeof payloadJson !== "string") throw new TypeError("payload must serialize to an object");
+  let normalized;
+  try {
+    normalized = JSON.parse(payloadJson);
+  } catch {
+    throw new TypeError("payload must be JSON-serializable");
+  }
+  if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) {
+    throw new TypeError("payload must serialize to an object");
+  }
+  if (new TextEncoder().encode(payloadJson).byteLength > 16384) throw new RangeError("payload is too large");
+  return payloadJson;
+}
+
 function validateTask(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("task is required");
   if (typeof input.taskKey !== "string" || !TASK_KEY.test(input.taskKey)) throw new TypeError("taskKey is invalid");
@@ -34,8 +55,7 @@ function validateTask(input) {
   if (new Set(dependencies).size !== dependencies.length || dependencies.includes(input.taskKey)) throw new TypeError("dependencies must be unique and cannot include the task itself");
   const payload = input.payload ?? {};
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("payload must be an object");
-  const payloadJson = JSON.stringify(payload);
-  if (new TextEncoder().encode(payloadJson).byteLength > 16384) throw new RangeError("payload is too large");
+  const payloadJson = serializeTaskPayload(payload);
   return { ...input, dependencies, payloadJson };
 }
 

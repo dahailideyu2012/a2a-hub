@@ -16,7 +16,7 @@ This first slice installs the D1 task ledger and a lease-safe state machine. Mig
 | platform_operations | Product and operations | admin, configuration, observability, support workflows |
 | quality_infrastructure | Delivery quality | CI, contract tests, migrations, release evidence, recovery |
 
-Use stable task keys. Dependencies are explicit task keys; a dependent task becomes ready only after every dependency is completed. Priority is 0–100, higher first. Claim batches are bounded and every lease is fenced by an unpredictable token. A runner may optionally claim only one of the five fixed lanes; omitting the lane preserves global priority ordering. Lease expiry and retry timestamps are safe-integer checked before database access.
+Use stable task keys. Dependencies are explicit task keys; a dependent task becomes ready only after every dependency is completed. Priority is 0–100, higher first. Claim batches are bounded and every lease is fenced by an unpredictable token. A runner may optionally claim only one of the five fixed lanes; omitting the lane preserves global priority ordering. Lease expiry and retry timestamps are safe-integer checked before database access. Task payloads must serialize to a JSON object (not a primitive, array, or null); serialization failures and non-object `toJSON` results are rejected before database access. The serialized UTF-8 representation is capped at 16 KiB, with the byte limit checked after serialization.
 
 ## Task lifecycle
 
