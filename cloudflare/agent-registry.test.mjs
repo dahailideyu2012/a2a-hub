@@ -252,3 +252,40 @@ test("Agent discovery HTTP validates allowlisted unique query parameters before 
   assert.equal((await response.json()).items.length, 1);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 2]);
 });
+
+
+test("Agent item routes reject malformed and decoded path identifiers before database access", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read", "agents:write"] };
+  const routes = [
+    ["GET", "/v1/agents/%ZZ", undefined, 400],
+    ["GET", "/v1/agents/agent%2F1", undefined, 400],
+    ["POST", "/v1/agents/%ZZ/heartbeat", undefined, 400],
+    ["POST", "/v1/agents/agent%2F1/heartbeat", undefined, 400],
+    ["DELETE", "/v1/agents/%ZZ", undefined, 400],
+    ["DELETE", "/v1/agents/agent%2F1", undefined, 400],
+  ];
+  for (const [method, path, body, expectedStatus] of routes) {
+    const db = mockDb({ row: dbRow, changes: 1 });
+    const response = await handleAgentRequest(new Request("https://hub" + path, { method, body }), db, identity);
+    assert.equal(response.status, expectedStatus, path);
+    assert.equal(db.calls.length, 0, "invalid decoded Agent identifiers must not access DB");
+  }
+});
+
+test("Agent item routes accept valid percent-encoded identifiers after decoding", async () => {
+  const identity = { tenantId: "tenant-1", scopes: ["agents:read", "agents:write"] };
+  const getDb = mockDb({ row: dbRow });
+  const getResponse = await handleAgentRequest(new Request("https://hub/v1/agents/%61gent-1"), getDb, identity);
+  assert.equal(getResponse.status, 200);
+  assert.equal(getDb.calls[0].args[1], "agent-1");
+
+  const heartbeatDb = mockDb({ changes: 1 });
+  const heartbeatResponse = await handleAgentRequest(new Request("https://hub/v1/agents/%61gent-1/heartbeat", { method: "POST" }), heartbeatDb, identity);
+  assert.equal(heartbeatResponse.status, 200);
+  assert.equal(heartbeatDb.calls[0].args[2], "agent-1");
+
+  const deleteDb = mockDb({ changes: 1 });
+  const deleteResponse = await handleAgentRequest(new Request("https://hub/v1/agents/%61gent-1", { method: "DELETE" }), deleteDb, identity);
+  assert.equal(deleteResponse.status, 200);
+  assert.equal(deleteDb.calls[0].args[2], "agent-1");
+});
