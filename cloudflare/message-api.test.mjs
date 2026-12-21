@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createMessage, getMessage, listMessages, handleMessageRequest } from "./message-api.js";
+import { createMessage, getMessage, listMessages, cancelMessage, handleMessageRequest } from "./message-api.js";
 
 function mockDb({ agent = { id: "agent-1" }, row = null, rows = [] } = {}) {
   const calls = [];
@@ -126,4 +126,35 @@ test("HTTP message submission returns 429 when the tenant monthly allowance is e
   }), db, identity);
   assert.equal(response.status, 429);
   assert.equal((await response.json()).error, "monthly_usage_quota_exceeded");
+});
+
+
+test("message creation and cancellation reject invalid clocks before database access", async () => {
+  const invalidValues = [-1, 1.5, NaN, Infinity, "100", Number.MAX_SAFE_INTEGER + 1];
+  for (const now of invalidValues) {
+    const createDb = mockDb({ row: saved });
+    await assert.rejects(() => createMessage(createDb, identity, {
+      conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "clock-1", payload: { text: "hello" },
+    }, now), /timestamp is invalid/);
+    assert.equal(createDb.calls.length, 0, "createMessage must reject before DB access");
+
+    const cancelDb = mockDb();
+    await assert.rejects(() => cancelMessage(cancelDb, "tenant-1", "msg-1", now), /timestamp is invalid/);
+    assert.equal(cancelDb.calls.length, 0, "cancelMessage must reject before DB access");
+  }
+});
+
+test("message creation and cancellation accept the maximum safe timestamp", async () => {
+  const now = Number.MAX_SAFE_INTEGER;
+  const createDb = mockDb({ row: { ...saved, created_at: now, updated_at: now } });
+  const result = await createMessage(createDb, identity, {
+    conversationId: "c1", senderAgentId: "agent-1", idempotencyKey: "req-1", payload: { text: "hello" },
+  }, now);
+  assert.equal(result.message.createdAt, now);
+  assert.equal(createDb.calls.some(call => call.args?.includes(now)), true);
+
+  const cancelDb = mockDb();
+  assert.equal(await cancelMessage(cancelDb, "tenant-1", "msg-1", now), true);
+  const update = cancelDb.calls.find(call => call.sql?.startsWith("UPDATE messages"));
+  assert.equal(update.args[0], now);
 });
