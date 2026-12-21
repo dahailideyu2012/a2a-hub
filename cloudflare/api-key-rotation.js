@@ -61,7 +61,7 @@ export async function handleApiKeyRotationRequest(request, db, identity, keyId) 
   try {
     const rawBody = await request.text();
     if (new TextEncoder().encode(rawBody).byteLength > 2048) return json({ error: "request_too_large" }, 413);
-    if (rawBody && !/^application\\/json(?:\\s*;|$)/i.test(request.headers.get("content-type") || "")) return json({ error: "content_type_must_be_json" }, 415);
+    if (rawBody && !/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") || "")) return json({ error: "content_type_must_be_json" }, 415);
     let body = {};
     if (rawBody) {
       body = JSON.parse(rawBody);
