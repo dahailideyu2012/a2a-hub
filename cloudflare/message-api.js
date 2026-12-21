@@ -2,6 +2,10 @@ import { prepareUsageReservation } from "./usage-metering.js";
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 const MAX_PAGE_SIZE = 100;
 
+function validateNow(now) {
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+}
+
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: {
     "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
@@ -33,6 +37,7 @@ function present(row) {
 const SELECT_MESSAGE = "SELECT id,tenant_id,conversation_id,sender_agent_id,recipient_agent_id,payload_json,status,created_at,updated_at FROM messages";
 
 export async function createMessage(db, identity, input, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   const tenantId = required(identity?.tenantId, "tenantId");
   if (!(identity.scopes || []).includes("*") && !(identity.scopes || []).includes("messages:send")) throw new Error("insufficient_scope");
   const conversationId = required(input?.conversationId, "conversationId");
@@ -113,6 +118,7 @@ export async function listMessages(db, tenantId, { conversationId, limit = 50, c
 }
 
 export async function cancelMessage(db, tenantId, messageId, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   const result = await db.batch([
     db.prepare("UPDATE messages SET status='cancelled',updated_at=? WHERE tenant_id=? AND id=? AND status IN ('accepted','queued') AND EXISTS (SELECT 1 FROM delivery_outbox WHERE tenant_id=? AND message_id=? AND status='pending')").bind(now, tenantId, messageId, tenantId, messageId),
     db.prepare("UPDATE delivery_outbox SET status='dead',last_error_code='message_cancelled',updated_at=? WHERE tenant_id=? AND message_id=? AND status='pending'").bind(now, tenantId, messageId),
