@@ -237,3 +237,27 @@ test("enqueue measures serialized payload limits in UTF-8 bytes", async () => {
  await assert.rejects(() => enqueueDelivery(db,{tenantId:"t",messageId:"m",payload:{text:"界".repeat(90000)}}),/256 KiB/);
  assert.equal(db.calls.length,0);
 });
+
+
+test("outbox enqueue and dispatcher reject unsafe clock arithmetic before database access", async () => {
+ const enqueueDb = mockDb();
+ await assert.rejects(
+  () => enqueueDelivery(enqueueDb,{tenantId:"t",messageId:"m",payload:{}},Number.MAX_SAFE_INTEGER),
+  /retry time would exceed/
+ );
+ assert.equal(enqueueDb.calls.length,0);
+ const dispatchDb = mockDb();
+ await assert.rejects(
+  () => dispatchOutbox(dispatchDb,{async send(){}},{now:Number.MAX_SAFE_INTEGER}),
+  /lease\/retry time would exceed/
+ );
+ assert.equal(dispatchDb.calls.length,0);
+});
+test("outbox rejects malformed caller-supplied IDs before database access", async () => {
+ const db = mockDb();
+ await assert.rejects(
+  () => enqueueDelivery(db,{tenantId:"t",messageId:"m",outboxId:"  ",payload:{}}),
+  /outboxId/
+ );
+ assert.equal(db.calls.length,0);
+});
