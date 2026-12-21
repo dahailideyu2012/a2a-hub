@@ -160,7 +160,7 @@ test("A2A task collection rejects unknown, duplicate and empty query parameters 
   );
   assert.equal(response.status, 200);
   assert.equal(db.calls.length, 1);
-  assert.deepEqual(db.calls[0].args, ["tenant-1", "task-0", "submitted", "submitted", 11]);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "task-0", "submitted", 11]);
 });
 
 test("A2A task item routes reject malformed and decoded path identifiers before database access", async () => {
