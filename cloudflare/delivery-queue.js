@@ -21,6 +21,7 @@ function requiredString(value, name, max = 256) {
 }
 
 export async function enqueueDelivery(db, input, now = Math.floor(Date.now() / 1000)) {
+  if (!Number.isSafeInteger(now) || now < 0 || now > Number.MAX_SAFE_INTEGER - MAX_BACKOFF_SECONDS) throw new RangeError("now is invalid or retry time would exceed the safe integer range");
   const tenantId = requiredString(input.tenantId, "tenantId");
   const messageId = requiredString(input.messageId, "messageId");
   const payload = input.payload;
@@ -34,7 +35,7 @@ export async function enqueueDelivery(db, input, now = Math.floor(Date.now() / 1
   try { normalized = JSON.parse(encoded); } catch { throw new TypeError("payload must serialize to valid JSON"); }
   if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) throw new TypeError("payload must serialize to a JSON object");
   if (new TextEncoder().encode(encoded).byteLength > 256 * 1024) throw new RangeError("payload exceeds 256 KiB");
-  const outboxId = input.outboxId || crypto.randomUUID();
+  const outboxId = input.outboxId == null ? crypto.randomUUID() : requiredString(input.outboxId, "outboxId", 128);
   await db.prepare(
     "INSERT INTO delivery_outbox(id, tenant_id, message_id, payload_json, status, attempts, next_attempt_at, created_at, updated_at) VALUES(?,?,?,?, 'pending', 0, ?, ?, ?) ON CONFLICT(tenant_id, message_id) DO NOTHING"
   ).bind(outboxId, tenantId, messageId, encoded, now, now, now).run();
@@ -51,6 +52,7 @@ export async function enqueueDelivery(db, input, now = Math.floor(Date.now() / 1
 }
 
 export async function dispatchOutbox(db, queue, { now = Math.floor(Date.now() / 1000), limit = 50 } = {}) {
+  if (!Number.isSafeInteger(now) || now < 0 || now > Number.MAX_SAFE_INTEGER - MAX_BACKOFF_SECONDS) throw new RangeError("now is invalid or lease/retry time would exceed the safe integer range");
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_BATCH) {
     throw new RangeError(`limit must be between 1 and ${MAX_BATCH}`);
   }
