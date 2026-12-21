@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   createAutomationTask, refreshBlockedAutomationTasks, cancelPendingAutomationTask, failBlockedAutomationTasksWithTerminalDependencies, recoverExpiredAutomationLeases,
   claimReadyAutomationTasks, renewAutomationTaskLease, completeAutomationTask, failAutomationTask,
-  getAutomationSchedulerSummary, tickAutomationScheduler,
+  getAutomationSchedulerSummary, tickAutomationScheduler, setAutomationLanePaused, getAutomationLaneControls,
 } from "./unified-scheduler.js";
 
 function fakeDb({ all: allRows = [], first: firstRow = null, changes = 1 } = {}) {
@@ -271,4 +271,57 @@ test("scheduler rejects invalid timestamps and lease identities before database 
   await assert.rejects(() => recoverExpiredAutomationLeases(db, Number.MAX_SAFE_INTEGER + 1), /now/);
   await assert.rejects(() => completeAutomationTask(db, "A-1", "not-a-token", 100), /lease identity/);
   assert.equal(db.calls.length, 0);
+});
+
+test("lane pause controls are persisted, bounded and clear reasons on resume", async () => {
+  const pausedDb = fakeDb({ first: { lane: "billing_operations", is_paused: 1, reason: "capacity review", updated_at: 800 } });
+  assert.deepEqual(await setAutomationLanePaused(pausedDb, "billing_operations", true, {
+    now: 800, reason: "capacity review",
+  }), { lane: "billing_operations", paused: true, reason: "capacity review", updatedAt: 800 });
+  assert.match(pausedDb.calls[0].sql, /INSERT INTO automation_lane_controls/);
+  assert.match(pausedDb.calls[0].sql, /ON CONFLICT\(lane\) DO UPDATE/);
+  assert.match(pausedDb.calls[0].sql, /RETURNING lane,is_paused,reason,updated_at/);
+  assert.deepEqual(pausedDb.calls[0].args, ["billing_operations", 1, "capacity review", 800]);
+
+  const resumedDb = fakeDb({ first: { lane: "billing_operations", is_paused: 0, reason: "", updated_at: 900 } });
+  assert.deepEqual(await setAutomationLanePaused(resumedDb, "billing_operations", false, {
+    now: 900, reason: "stale reason is cleared",
+  }), { lane: "billing_operations", paused: false, reason: "", updatedAt: 900 });
+  assert.deepEqual(resumedDb.calls[0].args, ["billing_operations", 0, "", 900]);
+});
+
+test("lane pause controls validate all inputs before database access", async () => {
+  for (const [lane, paused, options] of [
+    ["unknown", true, { now: 800 }],
+    ["agent_interconnect", 1, { now: 800 }],
+    ["agent_interconnect", true, { now: -1 }],
+    ["agent_interconnect", true, { now: 800, reason: "x".repeat(241) }],
+    ["agent_interconnect", true, { now: 800, reason: "bad\nreason" }],
+  ]) {
+    const db = fakeDb();
+    await assert.rejects(() => setAutomationLanePaused(db, lane, paused, options));
+    assert.equal(db.calls.length, 0);
+  }
+});
+
+test("lane control listing is ordered and returns normalized pause states", async () => {
+  const db = fakeDb({ all: [
+    { lane: "agent_interconnect", is_paused: 1, reason: "review", updated_at: 100 },
+    { lane: "billing_operations", is_paused: 0, reason: "", updated_at: 90 },
+  ] });
+  assert.deepEqual(await getAutomationLaneControls(db), [
+    { lane: "agent_interconnect", paused: true, reason: "review", updatedAt: 100 },
+    { lane: "billing_operations", paused: false, reason: "", updatedAt: 90 },
+  ]);
+  assert.match(db.calls[0].sql, /ORDER BY lane/);
+});
+
+test("paused lanes are excluded from atomic claims without changing lane/global filters", async () => {
+  const db = fakeDb({ all: [] });
+  await claimReadyAutomationTasks(db, "runner-1", { now: 300, lane: "billing_operations" });
+  assert.match(db.calls[0].sql, /automation_lane_controls control WHERE control\.lane=t\.lane AND control\.is_paused=1/);
+  assert.deepEqual(db.calls[0].args.slice(4, 6), ["billing_operations", "billing_operations"]);
+  const global = fakeDb({ all: [] });
+  await claimReadyAutomationTasks(global, "runner-1", { now: 300 });
+  assert.deepEqual(global.calls[0].args.slice(4, 6), [null, null]);
 });
