@@ -111,3 +111,18 @@ test("rotation route restricts grace windows to keys:admin and accepts admin gra
  assert.equal(allowed.status,201);
  assert.equal((await allowed.json()).key.previousKeyRevoked,false);
 });
+
+test("rotation grace deadline uses checked safe-integer addition before database access", async () => {
+ const overflowDb=dbMock();
+ await assert.rejects(
+   ()=>rotateApiKey(overflowDb,{tenantId:"tenant-1",keyId:"key-old",gracePeriodSeconds:3600},Number.MAX_SAFE_INTEGER-3599),
+   error=>error instanceof RangeError && /grace-period expiry/.test(error.message),
+ );
+ assert.equal(overflowDb.calls.length,0);
+
+ const boundaryDb=dbMock();
+ const boundaryNow=Number.MAX_SAFE_INTEGER-3600;
+ const out=await rotateApiKey(boundaryDb,{tenantId:"tenant-1",keyId:"key-old",gracePeriodSeconds:3600},boundaryNow);
+ assert.equal(boundaryDb.calls.length,3);
+ assert.deepEqual(boundaryDb.calls[1].args,[Number.MAX_SAFE_INTEGER,Number.MAX_SAFE_INTEGER,"tenant-1","key-old",boundaryNow,"tenant-1",out.id]);
+});
