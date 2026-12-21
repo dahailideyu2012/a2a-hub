@@ -125,3 +125,14 @@ test("inactive tenant cannot persist a provider event",async()=>{
   const response=await handleBillingWebhook(await requestFor(),db,SECRET,"generic",NOW);
   assert.equal(response.status,404);
 });
+
+
+test("billing webhook fails closed when server clock input is invalid", async () => {
+ const db = dbMock();
+ const request = await requestFor();
+ assert.equal((await handleBillingWebhook(request,db,SECRET,"generic",Number.NaN)).status,500);
+ assert.equal(db.calls.length,0);
+ const request2 = await requestFor();
+ assert.equal((await handleBillingWebhook(request2,db,SECRET,"generic",-1)).status,500);
+ assert.equal(db.calls.length,0);
+});
