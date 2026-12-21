@@ -29,3 +29,14 @@ test("rate limit validates inputs and cleanup is tenant-safe system maintenance"
  assert.match(call.sql,/DELETE FROM api_rate_limits WHERE window_start < \?/);
  assert.deepEqual(call.args,[13600]);
 });
+
+
+test("rate limit rejects timestamps whose computed window end would overflow safe integers", async () => {
+ let calls = 0;
+ const db = { prepare() { calls += 1; throw new Error("database must not be touched"); } };
+ await assert.rejects(
+  () => consumeRateLimit(db, "tenant-1", "api", 10, 86400, Number.MAX_SAFE_INTEGER),
+  /window end would exceed/
+ );
+ assert.equal(calls,0);
+});

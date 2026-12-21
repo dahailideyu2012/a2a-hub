@@ -6,7 +6,7 @@ export async function consumeRateLimit(db, tenantId, bucket, limit, windowSecond
   if (typeof bucket !== "string" || !bucket.trim() || bucket.length > MAX_BUCKET_LENGTH) throw new TypeError("bucket is invalid");
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100000) throw new RangeError("limit is invalid");
   if (!Number.isSafeInteger(windowSeconds) || windowSeconds < 1 || windowSeconds > 86400) throw new RangeError("windowSeconds is invalid");
-  if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("now is invalid");
+  if (!Number.isSafeInteger(now) || now < 0 || now > Number.MAX_SAFE_INTEGER - windowSeconds) throw new RangeError("now is invalid or window end would exceed the safe integer range");
   const windowStart = Math.floor(now / windowSeconds) * windowSeconds;
   const row = await db.prepare(
     "INSERT INTO api_rate_limits(tenant_id,bucket,window_start,count,updated_at) VALUES(?,?,?,1,?) ON CONFLICT (tenant_id,bucket,window_start) DO UPDATE SET count=api_rate_limits.count+1,updated_at=excluded.updated_at WHERE api_rate_limits.count < ? RETURNING count"
