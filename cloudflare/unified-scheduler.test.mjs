@@ -359,3 +359,53 @@ test("scheduler health is lane-complete, aggregate-only and normalizes empty cou
   assert.match(sql, /MIN\(CASE WHEN t\.status='leased' THEN t\.lease_expires_at END\)/);
   assert.doesNotMatch(sql, /payload_json|lease_token|lease_owner|description|task_key/);
 });
+
+
+test("task payload serialization rejects values that do not persist as a JSON object before database access", async () => {
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const invalidPayloads = [
+    { toJSON: () => undefined },
+    { toJSON: () => null },
+    { toJSON: () => "not-an-object" },
+    { toJSON: () => 7 },
+    { value: 1n },
+    cyclic,
+  ];
+  for (const payload of invalidPayloads) {
+    const db = fakeDb();
+    await assert.rejects(() => createAutomationTask(db, {
+      taskKey: "PAYLOAD-INVALID", lane: "quality_infrastructure", title: "Invalid payload", payload,
+    }, { now: 100, id: "payload-invalid" }));
+    assert.equal(db.calls.length, 0);
+  }
+});
+
+test("task payload enforces the serialized UTF-8 byte limit at the exact boundary", async () => {
+  const exactJson = JSON.stringify({ blob: "x".repeat(16373) });
+  assert.equal(new TextEncoder().encode(exactJson).byteLength, 16384);
+  const accepted = fakeDb();
+  await createAutomationTask(accepted, {
+    taskKey: "PAYLOAD-EXACT", lane: "quality_infrastructure", title: "Exact byte boundary",
+    payload: { blob: "x".repeat(16373) },
+  }, { now: 100, id: "payload-exact" });
+  assert.equal(accepted.calls.length, 2);
+  assert.equal(accepted.calls[1].args[8], exactJson);
+
+  const oversized = fakeDb();
+  await assert.rejects(() => createAutomationTask(oversized, {
+    taskKey: "PAYLOAD-OVER", lane: "quality_infrastructure", title: "Over byte boundary",
+    payload: { blob: "x".repeat(16374) },
+  }, { now: 100, id: "payload-over" }), /too large/);
+  assert.equal(oversized.calls.length, 0);
+});
+
+test("task payload preserves JSON object output from custom serialization", async () => {
+  const db = fakeDb();
+  const result = await createAutomationTask(db, {
+    taskKey: "PAYLOAD-TOJSON", lane: "quality_infrastructure", title: "Custom JSON object",
+    payload: { secret: "discarded", toJSON() { return { safe: true, version: 1 }; } },
+  }, { now: 100, id: "payload-tojson" });
+  assert.equal(result.created, true);
+  assert.equal(db.calls[1].args[8], '{"safe":true,"version":1}');
+});
