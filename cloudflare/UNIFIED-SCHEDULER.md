@@ -48,6 +48,10 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 - The existing Worker cron schedule is already once per minute; no new cron schedule is introduced.
 - `tickAutomationScheduler(db, now, limits)` accepts independent `recoveryLimit`, `terminalDependencyLimit`, and `promotionLimit` budgets (each an integer from 1 to 500). Defaults remain 100 per phase. All three budgets are validated before the first database call, so one invalid setting cannot leave a partially executed tick. Operators can tune maintenance throughput without changing claim batch limits or cron cadence.
 
+## Aggregate scheduler health
+
+The internal `getAutomationSchedulerHealth(db)` query returns one aggregate row per fixed lane, including pause state, total tasks, counts by lifecycle status, the oldest ready-task creation time, and the earliest active lease expiry. It uses a left join from the five seeded lane controls so an empty lane remains visible. The projection is aggregate-only: it never returns task keys, descriptions, payloads, lease tokens, owners, or error details. This is intended for a separately authenticated operator surface; it does not add a public endpoint.
+
 ## Lane pause controls
 
 The internal `setAutomationLanePaused(db, lane, paused, { now, reason })` primitive persists a pause flag for one of the five fixed lanes. Paused lanes are excluded atomically from both lane-scoped and global claims; other lanes continue normally. Resuming a lane clears its pause reason. Reasons are bounded to 240 characters and reject control characters. `getAutomationLaneControls` returns the fixed lane-control ledger in deterministic lane order.

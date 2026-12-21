@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   createAutomationTask, refreshBlockedAutomationTasks, cancelPendingAutomationTask, failBlockedAutomationTasksWithTerminalDependencies, recoverExpiredAutomationLeases,
   claimReadyAutomationTasks, renewAutomationTaskLease, completeAutomationTask, failAutomationTask,
-  getAutomationSchedulerSummary, tickAutomationScheduler, setAutomationLanePaused, getAutomationLaneControls,
+  getAutomationSchedulerSummary, getAutomationSchedulerHealth, tickAutomationScheduler, setAutomationLanePaused, getAutomationLaneControls,
 } from "./unified-scheduler.js";
 
 function fakeDb({ all: allRows = [], first: firstRow = null, changes = 1 } = {}) {
@@ -324,4 +324,38 @@ test("paused lanes are excluded from atomic claims without changing lane/global 
   const global = fakeDb({ all: [] });
   await claimReadyAutomationTasks(global, "runner-1", { now: 300 });
   assert.deepEqual(global.calls[0].args.slice(4, 6), [null, null]);
+});
+
+
+test("scheduler health is lane-complete, aggregate-only and normalizes empty counts", async () => {
+  const db = fakeDb({ all: [
+    {
+      lane: "agent_interconnect", is_paused: 1, total_count: 3, ready_count: 1,
+      blocked_count: 1, leased_count: 1, completed_count: 0, failed_count: 0,
+      cancelled_count: 0, oldest_ready_created_at: 100, earliest_lease_expires_at: 250,
+    },
+    {
+      lane: "billing_operations", is_paused: 0, total_count: 0, ready_count: 0,
+      blocked_count: 0, leased_count: 0, completed_count: 0, failed_count: 0,
+      cancelled_count: 0, oldest_ready_created_at: null, earliest_lease_expires_at: null,
+    },
+  ] });
+  assert.deepEqual(await getAutomationSchedulerHealth(db), [
+    {
+      lane: "agent_interconnect", paused: true, total: 3, ready: 1, blocked: 1,
+      leased: 1, completed: 0, failed: 0, cancelled: 0,
+      oldestReadyCreatedAt: 100, earliestLeaseExpiresAt: 250,
+    },
+    {
+      lane: "billing_operations", paused: false, total: 0, ready: 0, blocked: 0,
+      leased: 0, completed: 0, failed: 0, cancelled: 0,
+      oldestReadyCreatedAt: null, earliestLeaseExpiresAt: null,
+    },
+  ]);
+  const sql = db.calls[0].sql;
+  assert.match(sql, /LEFT JOIN automation_tasks/);
+  assert.match(sql, /GROUP BY c\.lane,c\.is_paused ORDER BY c\.lane/);
+  assert.match(sql, /MIN\(CASE WHEN t\.status='ready' THEN t\.created_at END\)/);
+  assert.match(sql, /MIN\(CASE WHEN t\.status='leased' THEN t\.lease_expires_at END\)/);
+  assert.doesNotMatch(sql, /payload_json|lease_token|lease_owner|description|task_key/);
 });
