@@ -224,3 +224,16 @@ test("capability discovery validates tenant identity and cursor before database 
   assert.equal(result.items.length, 1);
   assert.deepEqual(valid.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 2]);
 });
+
+
+test("Agent inventory and discovery reject non-string pagination cursors before database access", async () => {
+  for (const after of [123, true, {}, ["agent-1"]]) {
+    const inventoryDb = mockDb();
+    await assert.rejects(() => listAgents(inventoryDb, "tenant-1", { after }), /cursor is invalid/);
+    assert.equal(inventoryDb.calls.length, 0, "inventory must reject a non-string cursor before DB access");
+
+    const discoveryDb = mockDb();
+    await assert.rejects(() => discoverAgents(discoveryDb, "tenant-1", "code-review", { after }), /cursor is invalid/);
+    assert.equal(discoveryDb.calls.length, 0, "discovery must reject a non-string cursor before DB access");
+  }
+});
