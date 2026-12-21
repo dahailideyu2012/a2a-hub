@@ -39,6 +39,45 @@ function validateTask(input) {
   return { ...input, dependencies, payloadJson };
 }
 
+function validateLaneControl(lane, paused, reason) {
+  if (!LANES.has(lane)) throw new TypeError("lane is invalid");
+  if (typeof paused !== "boolean") throw new TypeError("paused must be boolean");
+  if (typeof reason !== "string" || reason.length > 240 || /[\u0000-\u001f\u007f]/.test(reason)) {
+    throw new RangeError("reason is invalid");
+  }
+  return paused ? reason.trim() : "";
+}
+
+export async function setAutomationLanePaused(db, lane, paused, {
+  now = Math.floor(Date.now() / 1000), reason = "",
+} = {}) {
+  validateNow(now);
+  const safeReason = validateLaneControl(lane, paused, reason);
+  const row = await db.prepare(
+    "INSERT INTO automation_lane_controls(lane,is_paused,reason,updated_at) VALUES(?,?,?,?) " +
+    "ON CONFLICT(lane) DO UPDATE SET is_paused=excluded.is_paused,reason=excluded.reason,updated_at=excluded.updated_at " +
+    "RETURNING lane,is_paused,reason,updated_at"
+  ).bind(lane, paused ? 1 : 0, safeReason, now).first();
+  return {
+    lane,
+    paused: Boolean(row ? row.is_paused : paused),
+    reason: row ? row.reason : safeReason,
+    updatedAt: row ? row.updated_at : now,
+  };
+}
+
+export async function getAutomationLaneControls(db) {
+  const rows = await db.prepare(
+    "SELECT lane,is_paused,reason,updated_at FROM automation_lane_controls ORDER BY lane"
+  ).all();
+  return (rows.results || []).map((row) => ({
+    lane: row.lane,
+    paused: Boolean(row.is_paused),
+    reason: row.reason,
+    updatedAt: row.updated_at,
+  }));
+}
+
 export async function createAutomationTask(db, input, { now = Math.floor(Date.now() / 1000), id = crypto.randomUUID() } = {}) {
   validateNow(now);
   const task = validateTask(input);
@@ -111,7 +150,7 @@ export async function claimReadyAutomationTasks(db, owner, {
   if (lane !== null && !LANES.has(lane)) throw new TypeError("lane is invalid");
   const leaseExpiresAt = addSafeSeconds(now, leaseSeconds, "lease expiry");
   const rows = await db.prepare(
-    "UPDATE automation_tasks SET status='leased',attempt_count=attempt_count+1,lease_owner=?,lease_token=lower(hex(randomblob(16))),lease_expires_at=?,updated_at=? WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='ready' AND t.available_at<=? AND (? IS NULL OR t.lane=?) AND NOT EXISTS (SELECT 1 FROM json_each(t.dependency_keys_json) d LEFT JOIN automation_tasks dep ON dep.task_key=d.value WHERE dep.id IS NULL OR dep.status!='completed') ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?) RETURNING id,task_key,lane,title,description,priority,payload_json,attempt_count,max_attempts,lease_token,lease_expires_at"
+    "UPDATE automation_tasks SET status='leased',attempt_count=attempt_count+1,lease_owner=?,lease_token=lower(hex(randomblob(16))),lease_expires_at=?,updated_at=? WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='ready' AND t.available_at<=? AND (? IS NULL OR t.lane=?) AND NOT EXISTS (SELECT 1 FROM automation_lane_controls control WHERE control.lane=t.lane AND control.is_paused=1) AND NOT EXISTS (SELECT 1 FROM json_each(t.dependency_keys_json) d LEFT JOIN automation_tasks dep ON dep.task_key=d.value WHERE dep.id IS NULL OR dep.status!='completed') ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?) RETURNING id,task_key,lane,title,description,priority,payload_json,attempt_count,max_attempts,lease_token,lease_expires_at"
   ).bind(owner, leaseExpiresAt, now, now, lane, lane, limit).all();
   return (rows.results || []).map((row) => ({
     id: row.id, taskKey: row.task_key, lane: row.lane, title: row.title,

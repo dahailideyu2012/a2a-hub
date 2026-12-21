@@ -47,3 +47,9 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 - claimReadyAutomationTasks supports optional fixed-lane isolation while preserving global claims when lane is null. claimReadyAutomationTasks, completeAutomationTask, and failAutomationTask are runner-facing primitives, not public HTTP endpoints. Do not expose them until an authenticated, scoped operator/runner interface is separately reviewed.
 - The existing Worker cron schedule is already once per minute; no new cron schedule is introduced.
 - `tickAutomationScheduler(db, now, limits)` accepts independent `recoveryLimit`, `terminalDependencyLimit`, and `promotionLimit` budgets (each an integer from 1 to 500). Defaults remain 100 per phase. All three budgets are validated before the first database call, so one invalid setting cannot leave a partially executed tick. Operators can tune maintenance throughput without changing claim batch limits or cron cadence.
+
+## Lane pause controls
+
+The internal \`setAutomationLanePaused(db, lane, paused, { now, reason })\` primitive persists a pause flag for one of the five fixed lanes. Paused lanes are excluded atomically from both lane-scoped and global claims; other lanes continue normally. Resuming a lane clears its pause reason. Reasons are bounded to 240 characters and reject control characters. \`getAutomationLaneControls\` returns the fixed lane-control ledger in deterministic lane order.
+
+Migration 0012 creates and seeds the lane-control table. These primitives are internal only: no public HTTP or MCP endpoint is added, and pausing a lane does not cancel or revoke already leased tasks. Existing leases retain their current fencing and expiry behavior. Apply the additive migration to a non-production D1 database before enabling this code.
