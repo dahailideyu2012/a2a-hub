@@ -170,7 +170,10 @@ test("message item routes reject malformed and decoded path identifiers before d
   for (const path of ["/v1/messages/%ZZ", "/v1/messages/msg%2F1", "/v1/messages/%ZZ/cancel", "/v1/messages/msg%2F1/cancel"]) {
     const db = mockDb();
     const method = path.endsWith("/cancel") ? "POST" : "GET";
-    const response = await handleMessageRequest(new Request("https://hub" + path, { method }), db, identity);
+    const routeIdentity = method === "POST"
+      ? { ...identity, scopes: [...identity.scopes, "messages:cancel"] }
+      : identity;
+    const response = await handleMessageRequest(new Request("https://hub" + path, { method }), db, routeIdentity);
     assert.equal(response.status, 400, path);
     assert.equal(db.calls.length, 0, path);
   }
