@@ -111,3 +111,19 @@ test("rotation route restricts grace windows to keys:admin and accepts admin gra
  assert.equal(allowed.status,201);
  assert.equal((await allowed.json()).key.previousKeyRevoked,false);
 });
+
+
+test("rotation request enforces UTF-8 byte bounds and JSON content type before DB", async () => {
+ const oversized = dbMock();
+ const tooLarge = await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate", {
+  method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({scopes:["界".repeat(700)]}),
+ }), oversized, {tenantId:"tenant-1",scopes:["keys:write"]}, "key-1");
+ assert.equal(tooLarge.status,413);
+ assert.equal(oversized.calls.length,0);
+ const wrongType = dbMock();
+ const rejected = await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate", {
+  method:"POST", headers:{"content-type":"text/plain"}, body:"{}",
+ }), wrongType, {tenantId:"tenant-1",scopes:["keys:write"]}, "key-1");
+ assert.equal(rejected.status,415);
+ assert.equal(wrongType.calls.length,0);
+});
