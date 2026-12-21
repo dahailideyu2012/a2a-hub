@@ -296,7 +296,7 @@ test("lane pause controls validate all inputs before database access", async () 
     ["agent_interconnect", 1, { now: 800 }],
     ["agent_interconnect", true, { now: -1 }],
     ["agent_interconnect", true, { now: 800, reason: "x".repeat(241) }],
-    ["agent_interconnect", true, { now: 800, reason: "bad\\nreason" }],
+    ["agent_interconnect", true, { now: 800, reason: "bad\nreason" }],
   ]) {
     const db = fakeDb();
     await assert.rejects(() => setAutomationLanePaused(db, lane, paused, options));
