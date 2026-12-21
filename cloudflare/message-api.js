@@ -1,6 +1,7 @@
 import { prepareUsageReservation } from "./usage-metering.js";
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 const MAX_PAGE_SIZE = 100;
+const MESSAGE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -11,12 +12,19 @@ function required(value, name, max = 128) {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new TypeError(name + " is invalid");
   return value.trim();
 }
+function decodeMessageId(encoded) {
+  let id;
+  try { id = decodeURIComponent(encoded); } catch { throw new TypeError("messageId is invalid"); }
+  if (!MESSAGE_ID.test(id)) throw new TypeError("messageId is invalid");
+  return id;
+}
+
 function decodeCursor(value) {
   if (!value) return null;
   if (typeof value !== "string" || value.length > 256) throw new TypeError("cursor is invalid");
   let parsed;
   try { parsed = JSON.parse(atob(value.replace(/-/g, "+").replace(/_/g, "/"))); } catch { throw new TypeError("cursor is invalid"); }
-  if (!Number.isSafeInteger(parsed.createdAt) || typeof parsed.id !== "string" || !parsed.id) throw new TypeError("cursor is invalid");
+  if (!Number.isSafeInteger(parsed.createdAt) || parsed.createdAt < 0 || typeof parsed.id !== "string" || !MESSAGE_ID.test(parsed.id)) throw new TypeError("cursor is invalid");
   return parsed;
 }
 function encodeCursor(row) {
@@ -100,10 +108,11 @@ export async function getMessage(db, tenantId, messageId) {
 
 export async function listMessages(db, tenantId, { conversationId, limit = 50, cursor = null } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) throw new RangeError("limit must be between 1 and 100");
+  if (conversationId !== undefined && conversationId !== null) required(conversationId, "conversationId");
   const after = decodeCursor(cursor);
   const clauses = ["tenant_id=?"];
   const args = [required(tenantId, "tenantId")];
-  if (conversationId) { clauses.push("conversation_id=?"); args.push(required(conversationId, "conversationId")); }
+  if (conversationId !== undefined && conversationId !== null) { clauses.push("conversation_id=?"); args.push(required(conversationId, "conversationId")); }
   if (after) { clauses.push("(created_at < ? OR (created_at = ? AND id < ?))"); args.push(after.createdAt, after.createdAt, after.id); }
   args.push(limit + 1);
   const result = await db.prepare(SELECT_MESSAGE + " WHERE " + clauses.join(" AND ") + " ORDER BY created_at DESC,id DESC LIMIT ?").bind(...args).all();
@@ -130,18 +139,29 @@ export async function handleMessageRequest(request, db, identity) {
       return json(result, result.replayed ? 200 : 202);
     }
     if (path === "/v1/messages" && request.method === "GET") {
-      if (!(identity.scopes || []).some((s) => s === "*" || s === "messages:read")) return json({ error: "insufficient_scope" }, 403);
-      return json(await listMessages(db, identity.tenantId, { conversationId: url.searchParams.get("conversationId") || undefined, limit: Number(url.searchParams.get("limit") || 50), cursor: url.searchParams.get("cursor") }));
+      if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "messages:read")) return json({ error: "insufficient_scope" }, 403);
+      const allowed = new Set(["conversationId", "limit", "cursor"]);
+      const entries = [...url.searchParams.entries()];
+      const keys = entries.map(([key]) => key);
+      if (keys.some((key) => !allowed.has(key)) || new Set(keys).size !== keys.length || entries.some(([, value]) => value === "")) {
+        return json({ error: "invalid_message_query" }, 400);
+      }
+      const rawLimit = url.searchParams.get("limit") ?? "50";
+      if (!/^[0-9]+$/.test(rawLimit)) return json({ error: "invalid_limit" }, 400);
+      return json(await listMessages(db, identity.tenantId, {
+        conversationId: url.searchParams.get("conversationId") ?? undefined,
+        limit: Number(rawLimit), cursor: url.searchParams.get("cursor"),
+      }));
     }
     const match = /^\/v1\/messages\/([^/]+)(?:\/(cancel))?$/.exec(path);
     if (match && request.method === "GET" && !match[2]) {
       if (!(identity.scopes || []).some((s) => s === "*" || s === "messages:read")) return json({ error: "insufficient_scope" }, 403);
-      const message = await getMessage(db, identity.tenantId, decodeURIComponent(match[1]));
+      const message = await getMessage(db, identity.tenantId, decodeMessageId(match[1]));
       return message ? json({ message }) : json({ error: "message_not_found" }, 404);
     }
     if (match && request.method === "POST" && match[2] === "cancel") {
       if (!(identity.scopes || []).some((s) => s === "*" || s === "messages:cancel")) return json({ error: "insufficient_scope" }, 403);
-      const ok = await cancelMessage(db, identity.tenantId, decodeURIComponent(match[1]));
+      const ok = await cancelMessage(db, identity.tenantId, decodeMessageId(match[1]));
       return ok ? json({ status: "cancelled" }) : json({ error: "message_not_cancellable" }, 409);
     }
     return json({ error: "not_found" }, 404);
