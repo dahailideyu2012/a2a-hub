@@ -119,3 +119,36 @@ test("HTTP task submission returns 429 when the tenant monthly allowance is exha
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
 });
+
+
+test("task submission and cancellation reject invalid clocks before database access", async () => {
+ const invalidValues = [-1, 1.5, NaN, Infinity, "100", Number.MAX_SAFE_INTEGER + 1];
+ for (const now of invalidValues) {
+  const submitDb = dbMock();
+  await assert.rejects(() => submitTask(submitDb, identity, {
+   contextId: "ctx-1", initiatorAgentId: "agent-1", targetAgentId: "agent-2",
+   idempotencyKey: "idem-1", task: { message: "hello" },
+  }, now), /timestamp is invalid/);
+  assert.equal(submitDb.calls.length, 0, "submitTask must reject before DB access");
+
+  const cancelDb = dbMock();
+  await assert.rejects(() => cancelTask(cancelDb, "tenant-1", "task-1", now), /timestamp is invalid/);
+  assert.equal(cancelDb.calls.length, 0, "cancelTask must reject before DB access");
+ }
+});
+
+test("task submission and cancellation accept the maximum safe timestamp", async () => {
+ const now = Number.MAX_SAFE_INTEGER;
+ const submitDb = dbMock({ task: { ...row, idempotency_key: "idem-1", created_at: now, updated_at: now } });
+ const result = await submitTask(submitDb, identity, {
+  contextId: "ctx-1", initiatorAgentId: "agent-1", targetAgentId: "agent-2",
+  idempotencyKey: "idem-1", task: { message: "hello" },
+ }, now);
+ assert.equal(result.task.createdAt, now);
+ assert.equal(submitDb.calls.some(call => call.args?.includes(now)), true);
+
+ const cancelDb = dbMock({ changes: 1 });
+ assert.equal(await cancelTask(cancelDb, "tenant-1", "task-1", now), true);
+ const update = cancelDb.calls.find(call => call.sql?.startsWith("UPDATE a2a_tasks"));
+ assert.equal(update.args[0], now);
+});
