@@ -60,7 +60,8 @@ export async function handleApiKeyRotationRequest(request, db, identity, keyId) 
   if (!(identity.scopes || []).some((scope) => scope === "*" || scope === "keys:write")) return json({ error: "insufficient_scope" }, 403);
   try {
     const rawBody = await request.text();
-    if (rawBody.length > 2048) return json({ error: "request_too_large" }, 413);
+    if (new TextEncoder().encode(rawBody).byteLength > 2048) return json({ error: "request_too_large" }, 413);
+    if (rawBody && !/^application\/json(?:\s*;|$)/i.test(request.headers.get("content-type") || "")) return json({ error: "content_type_must_be_json" }, 415);
     let body = {};
     if (rawBody) {
       body = JSON.parse(rawBody);
@@ -82,6 +83,7 @@ export async function handleApiKeyRotationRequest(request, db, identity, keyId) 
     const result = await rotateApiKey(db, { tenantId: identity.tenantId, keyId, actorKeyId: identity.keyId ?? null, scopes: body.scopes, gracePeriodSeconds });
     return json({ key: result }, 201);
   } catch (error) {
+    if (error instanceof SyntaxError) return json({ error: "invalid_json" }, 400);
     if (error instanceof TypeError || error instanceof RangeError) return json({ error: "invalid_request", detail: error.message }, 400);
     if (error.code === "api_key_not_rotatable") return json({ error: "api_key_not_found_or_expired" }, 404);
     return json({ error: "api_key_rotation_unavailable" }, 503);
