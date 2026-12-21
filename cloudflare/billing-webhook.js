@@ -114,6 +114,8 @@ export async function handleBillingWebhook(
   if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   if (!db || typeof db.prepare !== "function") return json({ error: "database_unavailable" }, 503);
   if (typeof secret !== "string" || secret.length < 32) return json({ error: "billing_webhook_not_configured" }, 503);
+  if (!Number.isSafeInteger(now) || now < 0) return json({ error: "invalid_server_timestamp" }, 503);
+
   if (typeof providerName !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(providerName)) {
     return json({ error: "billing_provider_invalid" }, 503);
   }

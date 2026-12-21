@@ -125,3 +125,14 @@ test("inactive tenant cannot persist a provider event",async()=>{
   const response=await handleBillingWebhook(await requestFor(),db,SECRET,"generic",NOW);
   assert.equal(response.status,404);
 });
+
+test("invalid server timestamps fail closed before body verification or database access", async () => {
+  const cases = [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, "1800000000"];
+  for (const now of cases) {
+    const db = dbMock();
+    const response = await handleBillingWebhook(await requestFor(), db, SECRET, "generic", now);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "invalid_server_timestamp" });
+    assert.equal(db.calls.length, 0);
+  }
+});
