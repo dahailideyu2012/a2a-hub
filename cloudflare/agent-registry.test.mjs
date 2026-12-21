@@ -208,3 +208,19 @@ test("Agent registry mutation clock accepts the maximum safe non-negative timest
   assert.equal(await disableAgent(disableDb, "tenant-1", "agent-1", now), true);
   assert.equal(disableDb.calls[0].args[0], now);
 });
+
+
+test("capability discovery validates tenant identity and cursor before database access", async () => {
+  const invalidTenant = mockDb();
+  await assert.rejects(() => discoverAgents(invalidTenant, "../tenant", "code-review"), /tenantId is invalid/);
+  assert.equal(invalidTenant.calls.length, 0);
+
+  const invalidCursor = mockDb();
+  await assert.rejects(() => discoverAgents(invalidCursor, "tenant-1", "code-review", { after: "../cursor" }), /cursor is invalid/);
+  assert.equal(invalidCursor.calls.length, 0);
+
+  const valid = mockDb({ rows: [dbRow] });
+  const result = await discoverAgents(valid, "tenant-1", "code-review", { after: "agent-0", limit: 1 });
+  assert.equal(result.items.length, 1);
+  assert.deepEqual(valid.calls[0].args, ["tenant-1", "code-review", "code-review", "agent-0", 2]);
+});

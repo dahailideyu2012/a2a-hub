@@ -94,10 +94,12 @@ export async function listAgents(db, tenantId, { limit = 50, after = "", status 
 }
 
 export async function discoverAgents(db, tenantId, capability, options = {}) {
+  if (typeof tenantId !== "string" || !ID_RE.test(tenantId)) throw new TypeError("tenantId is invalid");
   if (typeof capability !== "string" || !/^[a-zA-Z0-9._:-]{1,80}$/.test(capability)) throw new TypeError("capability is invalid");
   const limit = options.limit ?? 50;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit must be between 1 and 100");
   const after = options.after || "";
+  if (after && !ID_RE.test(after)) throw new TypeError("cursor is invalid");
   const rows = await db.prepare(
     "SELECT id, tenant_id, external_id, display_name, protocol, endpoint, status, capabilities_json, created_at, updated_at FROM agents WHERE tenant_id=? AND status='active' AND (EXISTS (SELECT 1 FROM json_each(agents.capabilities_json) WHERE key=? AND value=1) OR EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(agents.capabilities_json,'$.skills'),'[]')) WHERE value=?)) AND id>? ORDER BY id LIMIT ?"
   ).bind(tenantId, capability, capability, after, limit + 1).all();
