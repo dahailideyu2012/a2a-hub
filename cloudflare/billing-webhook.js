@@ -117,6 +117,7 @@ export async function handleBillingWebhook(
   if (typeof providerName !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(providerName)) {
     return json({ error: "billing_provider_invalid" }, 503);
   }
+  if (!Number.isSafeInteger(now) || now < 0) return json({ error: "invalid_server_timestamp" }, 500);
 
   const contentType = request.headers.get("content-type") || "";
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return json({ error: "content_type_must_be_json" }, 415);
