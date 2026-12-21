@@ -382,3 +382,13 @@ test("tenant usage event type summary aggregates tenant event metadata",async()=
 test("tenant usage hourly summary enforces a 31-day maximum",async()=>{const db=fakeDb({events:[{hour:"2026-12-18T10:00:00Z",event_type:"task.completed",event_count:2,units:5}]});const result=await getUsageHourlySummary(db,"tenant-1",{since:100,until:200});assert.equal(result.hours[0].hour,"2026-12-18T10:00:00Z");await assert.rejects(()=>getUsageHourlySummary(db,"tenant-1",{since:0,until:32*86400}),/31 days/);assert.equal(db.calls.length,1);});
 test("tenant usage agent summary ranks tenant-owned agents with bounded limit",async()=>{const db=fakeDb({events:[{agent_id:"agent-1",display_name:"Worker",protocol:"a2a",event_count:3,units:8,first_event_at:110,last_event_at:190}]});const result=await getUsageAgentSummary(db,"tenant-1",{since:100,until:200,limit:10});assert.equal(result.items[0].agentId,"agent-1");assert.match(db.calls[0].sql,/a\.tenant_id\s*=\s*\?/);assert.deepEqual(db.calls[0].args,["tenant-1",100,200,"","",10]);await assert.rejects(()=>getUsageAgentSummary(db,"tenant-1",{since:100,until:200,limit:51}),/1 and 50/);assert.equal(db.calls.length,1);});
 test("tenant usage API-key summary returns safe metadata without credential material",async()=>{const db=fakeDb({events:[{api_key_id:"key-1",label:"CI",key_prefix:"a2a_live",status:"active",event_count:5,units:11,first_event_at:120,last_event_at:190}]});const result=await getUsageApiKeySummary(db,"tenant-1",{since:100,until:200});assert.equal(result.items[0].apiKeyId,"key-1");assert.equal(result.items[0].keyPrefix,"a2a_live");assert.doesNotMatch(db.calls[0].sql,/key_hash|scopes_json/i);assert.deepEqual(db.calls[0].args,["tenant-1",100,200,"","",20]);});
+
+
+test("usage event list rejects duplicate and empty query parameters before database access", async () => {
+ for (const query of ["?limit=1&limit=2", "?eventType=", "?since=1&since=1"]) {
+  const db = fakeDb();
+  const response = await handleUsageRequest(new Request("https://hub/v1/usage/events" + query), db, {tenantId:"tenant-1",scopes:["usage:read"]});
+  assert.equal(response.status,400,query);
+  assert.equal(db.calls.length,0,query);
+ }
+});
