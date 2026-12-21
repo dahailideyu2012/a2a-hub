@@ -1,5 +1,9 @@
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
+function validateNow(now) {
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
+}
+
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -41,6 +45,7 @@ function validateAgent(input) {
 }
 
 export async function registerAgent(db, tenantId, input, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   const agent = validateAgent(input);
   const id = crypto.randomUUID();
@@ -102,6 +107,7 @@ export async function discoverAgents(db, tenantId, capability, options = {}) {
 }
 
 export async function heartbeatAgent(db, tenantId, agentId, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   const result = await db.prepare(
     "UPDATE agents SET status='active', updated_at=? WHERE tenant_id=? AND id=? AND status IN ('pending','active','unavailable')"
   ).bind(now, tenantId, agentId).run();
@@ -109,6 +115,7 @@ export async function heartbeatAgent(db, tenantId, agentId, now = Math.floor(Dat
 }
 
 export async function disableAgent(db, tenantId, agentId, now = Math.floor(Date.now() / 1000)) {
+  validateNow(now);
   const result = await db.prepare(
     "UPDATE agents SET status='disabled', updated_at=? WHERE tenant_id=? AND id=? AND status!='disabled'"
   ).bind(now, tenantId, agentId).run();

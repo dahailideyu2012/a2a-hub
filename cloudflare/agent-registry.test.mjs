@@ -171,3 +171,40 @@ test("Agent inventory HTTP validates protocol filters before database access", a
   assert.equal(response.status, 200);
   assert.deepEqual(db.calls[0].args, ["tenant-1", "active", "active", "a2a", "a2a", "", 51]);
 });
+
+
+test("Agent registry mutations reject invalid clocks before database access", async () => {
+  const invalidValues = [-1, 1.5, NaN, Infinity, "100", Number.MAX_SAFE_INTEGER + 1];
+  for (const now of invalidValues) {
+    const registerDb = mockDb({ row: dbRow });
+    await assert.rejects(() => registerAgent(registerDb, "tenant-1", {
+      externalId: "workbuddy", name: "WorkBuddy", protocol: "a2a",
+    }, now), /timestamp is invalid/);
+    assert.equal(registerDb.calls.length, 0, "registerAgent must not access DB for invalid time");
+
+    const heartbeatDb = mockDb();
+    await assert.rejects(() => heartbeatAgent(heartbeatDb, "tenant-1", "agent-1", now), /timestamp is invalid/);
+    assert.equal(heartbeatDb.calls.length, 0, "heartbeatAgent must not access DB for invalid time");
+
+    const disableDb = mockDb();
+    await assert.rejects(() => disableAgent(disableDb, "tenant-1", "agent-1", now), /timestamp is invalid/);
+    assert.equal(disableDb.calls.length, 0, "disableAgent must not access DB for invalid time");
+  }
+});
+
+test("Agent registry mutation clock accepts the maximum safe non-negative timestamp", async () => {
+  const now = Number.MAX_SAFE_INTEGER;
+  const registerDb = mockDb({ row: { ...dbRow, created_at: now, updated_at: now } });
+  await registerAgent(registerDb, "tenant-1", {
+    externalId: "workbuddy", name: "WorkBuddy", protocol: "a2a",
+  }, now);
+  assert.equal(registerDb.calls[0].args.at(-1), now);
+
+  const heartbeatDb = mockDb();
+  assert.equal(await heartbeatAgent(heartbeatDb, "tenant-1", "agent-1", now), true);
+  assert.equal(heartbeatDb.calls[0].args[0], now);
+
+  const disableDb = mockDb();
+  assert.equal(await disableAgent(disableDb, "tenant-1", "agent-1", now), true);
+  assert.equal(disableDb.calls[0].args[0], now);
+});
