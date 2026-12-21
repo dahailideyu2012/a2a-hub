@@ -220,6 +220,35 @@ export async function getAutomationSchedulerSummary(db) {
   return (rows.results || []).map((row) => ({ lane: row.lane, status: row.status, count: Number(row.task_count) }));
 }
 
+export async function getAutomationSchedulerHealth(db) {
+  const rows = await db.prepare(
+    "SELECT c.lane,COALESCE(c.is_paused,0) AS is_paused,COUNT(t.id) AS total_count," +
+    "SUM(CASE WHEN t.status='ready' THEN 1 ELSE 0 END) AS ready_count," +
+    "SUM(CASE WHEN t.status='blocked' THEN 1 ELSE 0 END) AS blocked_count," +
+    "SUM(CASE WHEN t.status='leased' THEN 1 ELSE 0 END) AS leased_count," +
+    "SUM(CASE WHEN t.status='completed' THEN 1 ELSE 0 END) AS completed_count," +
+    "SUM(CASE WHEN t.status='failed' THEN 1 ELSE 0 END) AS failed_count," +
+    "SUM(CASE WHEN t.status='cancelled' THEN 1 ELSE 0 END) AS cancelled_count," +
+    "MIN(CASE WHEN t.status='ready' THEN t.created_at END) AS oldest_ready_created_at," +
+    "MIN(CASE WHEN t.status='leased' THEN t.lease_expires_at END) AS earliest_lease_expires_at " +
+    "FROM automation_lane_controls c LEFT JOIN automation_tasks t ON t.lane=c.lane " +
+    "GROUP BY c.lane,c.is_paused ORDER BY c.lane"
+  ).all();
+  return (rows.results || []).map((row) => ({
+    lane: row.lane,
+    paused: Boolean(row.is_paused),
+    total: Number(row.total_count || 0),
+    ready: Number(row.ready_count || 0),
+    blocked: Number(row.blocked_count || 0),
+    leased: Number(row.leased_count || 0),
+    completed: Number(row.completed_count || 0),
+    failed: Number(row.failed_count || 0),
+    cancelled: Number(row.cancelled_count || 0),
+    oldestReadyCreatedAt: row.oldest_ready_created_at == null ? null : Number(row.oldest_ready_created_at),
+    earliestLeaseExpiresAt: row.earliest_lease_expires_at == null ? null : Number(row.earliest_lease_expires_at),
+  }));
+}
+
 export async function tickAutomationScheduler(db, now = Math.floor(Date.now() / 1000), {
   recoveryLimit = 100,
   terminalDependencyLimit = 100,
