@@ -143,7 +143,7 @@ export async function handleAgentRequest(request, db, identity) {
       }
       const capability = url.searchParams.get("capability") || "";
       const limitRaw = url.searchParams.get("limit") || "50";
-      if (!/^\\d+$/.test(limitRaw)) return json({ error: "invalid_limit" }, 400);
+      if (!/^[0-9]+$/.test(limitRaw)) return json({ error: "invalid_limit" }, 400);
       const result = await discoverAgents(db, tenantId, capability, {
         limit: Number(limitRaw),
         after: url.searchParams.get("after") || "",
