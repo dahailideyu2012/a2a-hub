@@ -127,3 +127,14 @@ test("rotation request enforces UTF-8 byte bounds and JSON content type before D
  assert.equal(rejected.status,415);
  assert.equal(wrongType.calls.length,0);
 });
+
+
+test("rotation route reports malformed JSON as a client error without database access", async () => {
+ const db = dbMock();
+ const response = await handleApiKeyRotationRequest(new Request("https://hub/v1/api-keys/key-1/rotate", {
+  method:"POST", headers:{"content-type":"application/json"}, body:"{not-json",
+ }), db, {tenantId:"tenant-1",scopes:["keys:write"]}, "key-1");
+ assert.equal(response.status,400);
+ assert.deepEqual(await response.json(),{error:"invalid_json"});
+ assert.equal(db.calls.length,0);
+});
