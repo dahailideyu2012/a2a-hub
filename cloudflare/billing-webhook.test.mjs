@@ -136,3 +136,14 @@ test("billing webhook fails closed when server clock input is invalid", async ()
  assert.equal((await handleBillingWebhook(request2,db,SECRET,"generic",-1)).status,500);
  assert.equal(db.calls.length,0);
 });
+
+
+test("billing webhook rejects unsafe server clock values before reading or touching DB", async () => {
+ for (const now of [Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER, 1.5]) {
+  const db = dbMock();
+  const request = await requestFor();
+  const response = await handleBillingWebhook(request,db,SECRET,"generic",now);
+  assert.equal(response.status,500);
+  assert.equal(db.calls.length,0);
+ }
+});
