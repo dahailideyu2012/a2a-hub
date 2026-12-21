@@ -134,8 +134,20 @@ export async function handleAgentRequest(request, db, identity) {
   try {
     if (path === "/v1/agents/discover" && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
+      const allowed = new Set(["capability", "limit", "after"]);
+      const keys = [...url.searchParams.keys()];
+      if (keys.some((key) => !allowed.has(key)) ||
+          [...allowed].some((key) => url.searchParams.getAll(key).length > 1) ||
+          [...url.searchParams.entries()].some(([, value]) => value === "")) {
+        return json({ error: "invalid_agent_discovery_parameter" }, 400);
+      }
       const capability = url.searchParams.get("capability") || "";
-      const result = await discoverAgents(db, tenantId, capability);
+      const limitRaw = url.searchParams.get("limit") || "50";
+      if (!/^\\d+$/.test(limitRaw)) return json({ error: "invalid_limit" }, 400);
+      const result = await discoverAgents(db, tenantId, capability, {
+        limit: Number(limitRaw),
+        after: url.searchParams.get("after") || "",
+      });
       return json(result);
     }
     if (path === "/v1/agents" && request.method === "GET") {
