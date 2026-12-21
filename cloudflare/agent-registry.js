@@ -124,6 +124,13 @@ export async function disableAgent(db, tenantId, agentId, now = Math.floor(Date.
   return Number(result.meta?.changes || 0) === 1;
 }
 
+function decodeAgentId(encoded) {
+  let id;
+  try { id = decodeURIComponent(encoded); } catch { throw new TypeError("agent id is invalid"); }
+  if (!ID_RE.test(id)) throw new TypeError("agent id is invalid");
+  return id;
+}
+
 export async function handleAgentRequest(request, db, identity) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/$/, "");
@@ -171,17 +178,17 @@ export async function handleAgentRequest(request, db, identity) {
     const match = /^\/v1\/agents\/([^/]+)(?:\/(heartbeat))?$/.exec(path);
     if (match && match[2] === "heartbeat" && request.method === "POST") {
       if (!has("agents:write")) return json({ error: "insufficient_scope" }, 403);
-      const ok = await heartbeatAgent(db, tenantId, decodeURIComponent(match[1]));
+      const ok = await heartbeatAgent(db, tenantId, decodeAgentId(match[1]));
       return ok ? json({ status: "active" }) : json({ error: "agent_not_found" }, 404);
     }
     if (match && !match[2] && request.method === "GET") {
       if (!has("agents:read")) return json({ error: "insufficient_scope" }, 403);
-      const agent = await getAgent(db, tenantId, decodeURIComponent(match[1]));
+      const agent = await getAgent(db, tenantId, decodeAgentId(match[1]));
       return agent ? json({ agent }) : json({ error: "agent_not_found" }, 404);
     }
     if (match && !match[2] && request.method === "DELETE") {
       if (!has("agents:write")) return json({ error: "insufficient_scope" }, 403);
-      const ok = await disableAgent(db, tenantId, decodeURIComponent(match[1]));
+      const ok = await disableAgent(db, tenantId, decodeAgentId(match[1]));
       return ok ? json({ status: "disabled" }) : json({ error: "agent_not_found" }, 404);
     }
     return json({ error: "not_found" }, 404);
