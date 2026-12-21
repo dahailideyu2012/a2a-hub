@@ -221,3 +221,43 @@ test("delivery consumer permanently rejects non-retryable client errors", async 
   assert.equal(retried, 0);
   assert.equal(db.calls.some(x => x.batch === 2 && x.statements.some(s => s.sql.includes("UPDATE messages SET status='failed'"))), true);
 });
+
+
+test("enqueue rejects cyclic and non-object toJSON payloads before database access", async () => {
+ const db = mockDb();
+ const cyclic = {}; cyclic.self = cyclic;
+ await assert.rejects(() => enqueueDelivery(db,{tenantId:"t",messageId:"m",payload:cyclic}),/JSON serializable/);
+ for (const payload of [{toJSON(){return undefined;}},{toJSON(){return "scalar";}},{toJSON(){return null;}}]) {
+  await assert.rejects(() => enqueueDelivery(db,{tenantId:"t",messageId:"m",payload}),/JSON object/);
+ }
+ assert.equal(db.calls.length,0);
+});
+test("enqueue measures serialized payload limits in UTF-8 bytes", async () => {
+ const db = mockDb();
+ await assert.rejects(() => enqueueDelivery(db,{tenantId:"t",messageId:"m",payload:{text:"界".repeat(90000)}}),/256 KiB/);
+ assert.equal(db.calls.length,0);
+});
+
+
+test("outbox enqueue and dispatcher reject unsafe clock arithmetic before database access", async () => {
+ const enqueueDb = mockDb();
+ await assert.rejects(
+  () => enqueueDelivery(enqueueDb,{tenantId:"t",messageId:"m",payload:{}},Number.MAX_SAFE_INTEGER),
+  /retry time would exceed/
+ );
+ assert.equal(enqueueDb.calls.length,0);
+ const dispatchDb = mockDb();
+ await assert.rejects(
+  () => dispatchOutbox(dispatchDb,{async send(){}},{now:Number.MAX_SAFE_INTEGER}),
+  /lease\/retry time would exceed/
+ );
+ assert.equal(dispatchDb.calls.length,0);
+});
+test("outbox rejects malformed caller-supplied IDs before database access", async () => {
+ const db = mockDb();
+ await assert.rejects(
+  () => enqueueDelivery(db,{tenantId:"t",messageId:"m",outboxId:"  ",payload:{}}),
+  /outboxId/
+ );
+ assert.equal(db.calls.length,0);
+});
