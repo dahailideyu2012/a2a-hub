@@ -14,11 +14,18 @@ function makeSecret() {
   return PREFIX + btoa(binary).split("+").join("-").split("/").join("_").replace(/=+$/g, "");
 }
 
+function addSafeSeconds(now, seconds) {
+  const value = now + seconds;
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError("grace-period expiry is invalid");
+  return value;
+}
+
 export async function rotateApiKey(db, { tenantId, keyId, actorKeyId = null, scopes, gracePeriodSeconds = 0 }, now = Math.floor(Date.now() / 1000)) {
   if (typeof tenantId !== "string" || !tenantId.trim()) throw new TypeError("tenantId is required");
   if (typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(keyId)) throw new TypeError("keyId is invalid");
   if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
   if (!Number.isSafeInteger(gracePeriodSeconds) || gracePeriodSeconds < 0 || gracePeriodSeconds > 3600) throw new TypeError("gracePeriodSeconds must be an integer from 0 to 3600");
+  const previousKeyExpiresAt = gracePeriodSeconds > 0 ? addSafeSeconds(now, gracePeriodSeconds) : null;
   if (gracePeriodSeconds > 0 && scopes !== undefined) throw new TypeError("scope changes require immediate rotation");
   let scopesJson = null;
   if (scopes !== undefined) {
@@ -41,7 +48,7 @@ export async function rotateApiKey(db, { tenantId, keyId, actorKeyId = null, sco
       ).bind(tenantId, keyId, tenantId, nextId)
     : db.prepare(
         "UPDATE api_keys SET expires_at=CASE WHEN expires_at IS NULL OR expires_at>? THEN ? ELSE expires_at END WHERE tenant_id=? AND id=? AND status='active' AND (expires_at IS NULL OR expires_at>?) AND EXISTS (SELECT 1 FROM api_keys WHERE tenant_id=? AND id=? AND status='active')"
-      ).bind(now + gracePeriodSeconds, now + gracePeriodSeconds, tenantId, keyId, now, tenantId, nextId);
+      ).bind(previousKeyExpiresAt, previousKeyExpiresAt, tenantId, keyId, now, tenantId, nextId);
   const audit = db.prepare(
     "INSERT INTO audit_events(id,tenant_id,actor_key_id,action,resource_type,resource_id,outcome,metadata_json,occurred_at) SELECT ?,tenant_id,?,'api_key.rotated','api_key',?,'success',?,? FROM api_keys WHERE tenant_id=? AND id=? AND status='active'"
   ).bind(auditId, actorKeyId, keyId, JSON.stringify({ replacementKeyId: nextId, gracePeriodSeconds, ...(scopesJson === null ? {} : { scopes: JSON.parse(scopesJson) }) }), now, tenantId, nextId);
