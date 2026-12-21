@@ -119,3 +119,63 @@ test("HTTP task submission returns 429 when the tenant monthly allowance is exha
  assert.equal(response.status,429);
  assert.equal((await response.json()).error,"monthly_usage_quota_exceeded");
 });
+
+
+test("task listing rejects invalid context, status and cursor before database access", async () => {
+  for (const options of [
+    { contextId: "" },
+    { contextId: 7 },
+    { status: "unknown" },
+    { status: 7 },
+    { after: "../cursor" },
+    { after: 7 },
+    { after: "x".repeat(129) },
+  ]) {
+    const db = dbMock();
+    await assert.rejects(() => listTasks(db, "tenant-1", options));
+    assert.equal(db.calls.length, 0, JSON.stringify(options));
+  }
+});
+
+test("A2A task collection rejects unknown, duplicate and empty query parameters before database access", async () => {
+  const invalid = [
+    "?unknown=1",
+    "?status=submitted&status=working",
+    "?contextId=",
+    "?limit=",
+    "?after=../cursor",
+  ];
+  for (const query of invalid) {
+    const db = dbMock();
+    const response = await handleA2ATaskRequest(
+      new Request("https://hub/v1/a2a/tasks" + query), db, identity
+    );
+    assert.equal(response.status, 400, query);
+    assert.equal(db.calls.length, 0, query);
+  }
+
+  const db = dbMock();
+  const response = await handleA2ATaskRequest(
+    new Request("https://hub/v1/a2a/tasks?status=submitted&limit=10&after=task-0"), db, identity
+  );
+  assert.equal(response.status, 200);
+  assert.equal(db.calls.length, 1);
+  assert.deepEqual(db.calls[0].args, ["tenant-1", "task-0", "submitted", "submitted", 11]);
+});
+
+test("A2A task item routes reject malformed and decoded path identifiers before database access", async () => {
+  for (const path of ["/v1/a2a/tasks/%ZZ", "/v1/a2a/tasks/task%2F1", "/v1/a2a/tasks/%ZZ/cancel", "/v1/a2a/tasks/task%2F1/cancel"]) {
+    const db = dbMock();
+    const method = path.endsWith("/cancel") ? "POST" : "GET";
+    const response = await handleA2ATaskRequest(new Request("https://hub" + path, { method }), db, identity);
+    assert.equal(response.status, 400, path);
+    assert.equal(db.calls.length, 0, path);
+  }
+});
+
+test("A2A task item routes decode valid percent-encoded identifiers exactly once", async () => {
+  const db = dbMock();
+  const response = await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks/%74ask-1"), db, identity);
+  assert.equal(response.status, 200);
+  assert.equal(db.calls[0].args[1], "task-1");
+});
