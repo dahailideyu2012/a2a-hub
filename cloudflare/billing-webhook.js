@@ -182,6 +182,7 @@ export async function handleBillingWebhook(
     }
 
     if (INVOICE_EVENTS.has(event.type)) {
+      if (!Number.isSafeInteger(event.created) || event.created < 0) return json({ error: "invalid_provider_event_timestamp" }, 400);
       if (!onlyKeys(event.data, new Set([
         "providerInvoiceId", "providerSubscriptionId", "invoiceNumber", "status", "currency",
         "amountDue", "amountPaid", "periodStart", "periodEnd", "issuedAt", "paidAt",
