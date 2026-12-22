@@ -26,10 +26,11 @@ def authorize(principal: Principal, resource: Resource, action: str) -> Authoriz
     """Authorize exact tenant + exact action scope; wildcard is action-local only."""
     if not principal.subject_id or not principal.tenant_id or not resource.resource_id or not resource.tenant_id:
         return AuthorizationDecision(False, "missing_identity")
-    if not action or action.strip() != action or ":" in action or "*" in action:
+    parts = action.split(":") if isinstance(action, str) else []
+    if len(parts) != 2 or any(not part or part.strip() != part or "*" in part for part in parts):
         return AuthorizationDecision(False, "invalid_action")
     if principal.tenant_id != resource.tenant_id:
         return AuthorizationDecision(False, "tenant_mismatch")
-    if action in principal.scopes or f"{action}:*" in principal.scopes:
+    if action in principal.scopes or f"{parts[0]}:*" in principal.scopes:
         return AuthorizationDecision(True, "scope_granted")
     return AuthorizationDecision(False, "scope_missing")
