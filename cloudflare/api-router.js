@@ -1,5 +1,10 @@
 import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, revokeApiKey, revokeApiKeys } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
+import { markStaleAgentsUnavailable } from "./agent-lifecycle-operations.js";
+import { recoverTenantExpiredTaskExecutions } from "./tenant-task-recovery.js";
+import { listDeadLetterDeliveries, requeueDeadLetterDelivery } from "./message-dead-letter-operations.js";
+import { getApiKeySecurityPosture } from "./api-key-security-posture.js";
+import { getAutomationLaneOperationsSnapshot } from "./scheduler-lane-operations.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { getAgentRegistryStatusSummary, getAgentRegistryCreatedDaily, getAgentRegistryActivityDaily, getAgentRegistryEndpointCoverage, getAgentRegistryAgeSummary, getAgentRegistryLastUpdateAgeSummary, getAgentRegistryEndpointCoverageDaily } from "./agent-registry-analytics.js";
@@ -40,6 +45,34 @@ function json(body, status = 200, extraHeaders = {}) {
 }
 function hasScope(identity, scope) {
   return (identity.scopes || []).some((value) => value === "*" || value === scope);
+}
+function operationQuery(url, allowed) {
+  const result = {};
+  for (const [key, value] of url.searchParams) {
+    if (!allowed.includes(key) || Object.hasOwn(result, key) || value === "") throw new TypeError("query is invalid");
+    result[key] = value;
+  }
+  return result;
+}
+function operationInteger(value, fallback, name, min, max) {
+  if (value === undefined) return fallback;
+  if (!/^[0-9]+$/.test(value)) throw new TypeError(name + " is invalid");
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < min || number > max) throw new RangeError(name + " is out of range");
+  return number;
+}
+async function operationBody(request) {
+  if (!(request.headers.get("content-type") || "").toLowerCase().includes("application/json")) throw new TypeError("JSON content type is required");
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).byteLength > 4096) throw new RangeError("request_too_large");
+  if (!raw) return {};
+  const value = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("body must be an object");
+  return value;
+}
+function operationError(error) {
+  if (error instanceof TypeError || error instanceof SyntaxError || error instanceof RangeError) return json({ error: "invalid_request" }, 400);
+  return json({ error: "api_service_unavailable" }, 503);
 }
 async function handleSessionRequest(request, env, identity) {
   const url = new URL(request.url);
@@ -115,6 +148,44 @@ export async function routeApiRequest(request, env) {
   });
 
   const route = async () => {
+    if (path === "/v1/agents/operations/stale-sweep") {
+      if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, { allow: "POST" });
+      if (!hasScope(identity, "operations:write")) return json({ error: "insufficient_scope" }, 403);
+      try { const body = await operationBody(request); if (Object.keys(body).some((key) => !["staleAfterSeconds","limit"].includes(key))) throw new TypeError("body fields are invalid"); return json(await markStaleAgentsUnavailable(env.A2A_HUB_DB,identity.tenantId,{now:Math.floor(Date.now()/1000),staleAfterSeconds:body.staleAfterSeconds??300,limit:body.limit??100})); }
+      catch (error) { return operationError(error); }
+    }
+    if (path === "/v1/a2a/tasks/operations/recover-expired") {
+      if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, { allow: "POST" });
+      if (!hasScope(identity, "operations:write")) return json({ error: "insufficient_scope" }, 403);
+      try { const body = await operationBody(request); if (Object.keys(body).some((key) => !["limit","maxExecutionAttempts"].includes(key))) throw new TypeError("body fields are invalid"); return json(await recoverTenantExpiredTaskExecutions(env.A2A_HUB_DB,identity.tenantId,{now:Math.floor(Date.now()/1000),limit:body.limit??50,maxExecutionAttempts:body.maxExecutionAttempts??8})); }
+      catch (error) { return operationError(error); }
+    }
+    if (path === "/v1/messages/dead-letters") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405, { allow: "GET" });
+      if (!hasScope(identity, "operations:read")) return json({ error: "insufficient_scope" }, 403);
+      try { const q=operationQuery(url,["limit","after"]); return json(await listDeadLetterDeliveries(env.A2A_HUB_DB,identity.tenantId,{limit:operationInteger(q.limit,50,"limit",1,100),after:q.after??""})); }
+      catch (error) { return operationError(error); }
+    }
+    const deadLetterRequeueMatch = /^\/v1\/messages\/dead-letters\/([^/]+)\/requeue$/.exec(path);
+    if (deadLetterRequeueMatch) {
+      if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, { allow: "POST" });
+      if (!hasScope(identity, "operations:write")) return json({ error: "insufficient_scope" }, 403);
+      let outboxId; try { outboxId=decodeURIComponent(deadLetterRequeueMatch[1]); } catch { return json({ error: "invalid_outbox_id" }, 400); }
+      try { return json(await requeueDeadLetterDelivery(env.A2A_HUB_DB,identity.tenantId,outboxId)); }
+      catch (error) { return operationError(error); }
+    }
+    if (path === "/v1/api-keys/security-posture") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405, { allow: "GET" });
+      if (!hasScope(identity, "operations:read")) return json({ error: "insufficient_scope" }, 403);
+      try { const q=operationQuery(url,["staleAfterSeconds"]); return json(await getApiKeySecurityPosture(env.A2A_HUB_DB,identity.tenantId,{now:Math.floor(Date.now()/1000),staleAfterSeconds:operationInteger(q.staleAfterSeconds,90*86400,"staleAfterSeconds",86400,366*86400)})); }
+      catch (error) { return operationError(error); }
+    }
+    if (path === "/v1/operations/scheduler/lanes") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405, { allow: "GET" });
+      if (!hasScope(identity, "operations:read")) return json({ error: "insufficient_scope" }, 403);
+      try { const q=operationQuery(url,["staleLeaseGraceSeconds"]); return json(await getAutomationLaneOperationsSnapshot(env.A2A_HUB_DB,identity.tenantId?{now:Math.floor(Date.now()/1000),staleLeaseGraceSeconds:operationInteger(q.staleLeaseGraceSeconds,0,"staleLeaseGraceSeconds",0,86400)}:{})); }
+      catch (error) { return operationError(error); }
+    }
     const rotateKeyMatch = /^\/v1\/api-keys\/([^/]+)\/rotate$/.exec(path);
     if (rotateKeyMatch) {
       let keyId;
