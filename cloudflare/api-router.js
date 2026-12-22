@@ -18,6 +18,7 @@ import { handleSubscriptionLifecycleRequest, handleSubscriptionEventHistoryReque
 import { getSubscriptionEventDailySummary, getSubscriptionTransitionSummary, getSubscriptionEventTypeSummary } from "./subscription-event-analytics.js";
 import { handleUsageDailyCsvExport } from "./usage-daily-export.js";
 import { handleBillingWebhook } from "./billing-webhook.js";
+import { reconcileBillingLedger } from "./billing-event-reconciliation.js";
 import { getInvoiceCollectionDaily, getInvoicePaymentLatency, getInvoiceCollectionRate, getSubscriptionRenewalHorizon, getSubscriptionCreatedDaily, getBillingProviderFailureDaily } from "./billing-analytics.js";
 import { getApiKeyExpiryHorizon, getApiKeyAgeSummary, getApiKeyScopeDistribution, getApiKeyLastUsedHorizon, getApiKeyCreatedDaily, getApiKeyRevocationDaily } from "./api-key-analytics.js";
 import { getTaskStatusSummary, getTaskCreatedDaily, getTaskCompletionLatency, getTaskOpenAgeSummary, getTaskFailureDaily, getTaskCompletionSla, getTaskOutboxStatusSummary, getTaskOutboxDaily, getTaskExecutionLeaseSummary } from "./task-analytics.js";
@@ -148,6 +149,12 @@ export async function routeApiRequest(request, env) {
     if (path === "/v1/usage/daily/export.csv") return handleUsageDailyCsvExport(request, env.A2A_HUB_DB, identity, "tenant");
     if (path === "/v1/usage" || path === "/v1/usage/events" || path === "/v1/usage/daily") return handleUsageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/audit/events" || path === "/v1/audit/events/export.csv") return handleAuditRequest(request, env.A2A_HUB_DB, identity);
+    if (path === "/v1/billing/reconciliation") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405, { allow: "GET" });
+      if (!hasScope(identity, "billing:read")) return json({ error: "insufficient_scope" }, 403);
+      try { return json({ items: await reconcileBillingLedger(env.A2A_HUB_DB, { tenantId: identity.tenantId, limit: Number(new URL(request.url).searchParams.get("limit") || 100) }) }); }
+      catch { return json({ error: "billing_reconciliation_invalid" }, 400); }
+    }
     if (path === "/v1/billing/subscription-events") return handleSubscriptionEventHistoryRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/billing/subscriptions" || path === "/v1/billing/subscriptions/summary" || (path.startsWith("/v1/billing/subscriptions/") && !path.slice("/v1/billing/subscriptions/".length).includes("/"))) return handleBillingReadRequest(request, env.A2A_HUB_DB, identity);
     if (path.startsWith("/v1/billing/subscriptions/")) return handleSubscriptionLifecycleRequest(request, env.A2A_HUB_DB, identity);
