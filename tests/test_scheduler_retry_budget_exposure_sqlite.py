@@ -18,7 +18,7 @@ def add(c, i, lane, status, attempts, max_attempts, updated):
             id, task_key, lane, title, status, priority, dependency_keys_json,
             payload_json, max_attempts, attempt_count, available_at, created_at,
             updated_at, lease_owner, lease_token, lease_expires_at
-        ) VALUES(?,?,?, 'probe',?,50,'[]','{}',?,?,1,1,?,?,?,?,?)""",
+        ) VALUES(?,?,?, 'probe',?,50,'[]','{}',?,?,1,1,?,?,?,?)""",
         (i, "K-" + i, lane, status, max_attempts, attempts, updated, *lease),
     )
 
