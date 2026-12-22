@@ -1,0 +1,7 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {getSchedulerBlockerAge} from "./scheduler-blocker-age.js";
+function mock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:rows};}};}};}};}
+test("blocked-task age returns bounded lane and age-band aggregates only",async()=>{const db=mock([{lane:"agent_interconnect",age_band:"1h_to_24h",blocked_count:3,oldest_blocked_at:100,dependency_edge_count:4}]);const r=await getSchedulerBlockerAge(db,{now:1000});assert.equal(r.blockedTotal,3);assert.equal(r.items[0].oldestBlockedAgeSeconds,900);assert.equal(r.dependencyEdgeTotal,4);assert.deepEqual(db.calls[0].args,[1000,1000,1000,null,null,20]);assert.doesNotMatch(db.calls[0].sql,/task_key|payload_json|lease_owner|lease_token|description/i);});
+test("lane filter is bound and result cap is hard bounded",async()=>{const db=mock();await getSchedulerBlockerAge(db,{now:1000,lane:"security_permissions",limit:10});assert.deepEqual(db.calls[0].args,[1000,1000,1000,"security_permissions","security_permissions",10]);});
+test("invalid clock, lane and limit reject before DB",async()=>{const db=mock();await assert.rejects(()=>getSchedulerBlockerAge(db,{now:-1}));await assert.rejects(()=>getSchedulerBlockerAge(db,{now:1,lane:"unknown"}));await assert.rejects(()=>getSchedulerBlockerAge(db,{now:1,limit:21}));assert.equal(db.calls.length,0);});
