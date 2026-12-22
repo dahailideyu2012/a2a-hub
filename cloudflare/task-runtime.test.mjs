@@ -375,3 +375,29 @@ test("A2A JSON-RPC response size limit cancels an oversized response stream", as
   }), (error) => error.code === "a2a_result_too_large");
   assert.equal(canceled, 1);
 });
+
+test("long-running Agent execution renews its lease while work is in progress", async () => {
+  const { db } = runtimeDb();
+  let observedSignal;
+  const runtime = createTaskRuntime({
+    db, leaseSeconds: 30, leaseRenewalIntervalMs: 10,
+    adapters: [{ protocol: "http-json", async execute({ signal }) {
+      observedSignal = signal;
+      await new Promise(resolve => setTimeout(resolve, 45));
+      return { completed: true };
+    } }],
+    now: () => 123,
+  });
+  const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+  assert.equal(result.status, "completed");
+  assert.equal(observedSignal.aborted, false);
+  const renewals = db.calls.filter(call => call.sql.includes("SET execution_lease_until=MAX"));
+  assert.ok(renewals.length >= 1);
+  assert.match(renewals[0].sql, /execution_lease_token=\\?/);
+  assert.deepEqual(renewals[0].args.slice(2, 5), ["tenant-1", "task-1", "test-lease-token"]);
+});
+
+test("lease renewal interval must be shorter than the lease duration", () => {
+  const { db } = runtimeDb();
+  assert.throws(() => createTaskRuntime({ db, leaseSeconds: 30, leaseRenewalIntervalMs: 30_000 }), /leaseRenewalIntervalMs/);
+});

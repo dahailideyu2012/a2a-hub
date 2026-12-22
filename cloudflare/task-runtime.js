@@ -60,7 +60,7 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
   }
   return {
     protocol: PROTOCOL,
-    async execute({ agent, task, taskId, contextId }) {
+    async execute({ agent, task, taskId, contextId, signal }) {
       if (!agent || agent.protocol !== PROTOCOL || !agent.endpoint) {
         throw executionError("agent_protocol_unsupported", "Agent does not expose the http-json execution protocol");
       }
@@ -70,7 +70,7 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
         response = await fetchImpl(endpoint, {
           method: "POST",
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
           headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify({
             protocol: "a2a-hub.task.execute.v1",
@@ -117,7 +117,7 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
   }
   return {
     protocol: "a2a-jsonrpc-v0.3",
-    async execute({ agent, task, taskId, contextId }) {
+    async execute({ agent, task, taskId, contextId, signal }) {
       if (!agent || agent.protocol !== "a2a-jsonrpc-v0.3" || !agent.endpoint) {
         throw executionError("agent_protocol_unsupported", "Agent does not expose the A2A JSON-RPC v0.3 protocol");
       }
@@ -145,7 +145,7 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
         response = await fetchImpl(endpoint, {
           method: "POST",
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
           headers: {
             "content-type": "application/json",
             accept: "application/json",
@@ -224,10 +224,11 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
   };
 }
 
-export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), createA2AJsonRpcAdapter()], now = () => Math.floor(Date.now() / 1000), leaseSeconds = 120, maxExecutionAttempts = 8 }) {
+export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), createA2AJsonRpcAdapter()], now = () => Math.floor(Date.now() / 1000), leaseSeconds = 120, maxExecutionAttempts = 8, leaseRenewalIntervalMs = Math.max(1000, Math.floor(leaseSeconds * 1000 / 3)) }) {
   if (!db || typeof db.prepare !== "function") throw new TypeError("db is required");
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 30 || leaseSeconds > 900) throw new RangeError("leaseSeconds must be between 30 and 900");
   if (!Number.isInteger(maxExecutionAttempts) || maxExecutionAttempts < 1 || maxExecutionAttempts > 32) throw new RangeError("maxExecutionAttempts must be between 1 and 32");
+  if (!Number.isInteger(leaseRenewalIntervalMs) || leaseRenewalIntervalMs < 10 || leaseRenewalIntervalMs >= leaseSeconds * 1000) throw new RangeError("leaseRenewalIntervalMs must be between 10ms and the lease duration");
   const adapterMap = new Map(adapters.map((adapter) => [adapter.protocol, adapter]));
   return {
     async execute({ tenantId, taskId }) {
@@ -275,6 +276,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
           message: error.message || "Agent execution failed",
         }), failedAt, retryable ? null : failedAt, tenantId, taskId, leaseToken).run();
       };
+      let leaseLost = false;
       try {
         let task;
         try { task = JSON.parse(taskRow.task_json); } catch {
@@ -290,9 +292,40 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         if (!adapter) {
           throw executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
         }
-        const result = await adapter.execute({
-          agent, task, taskId, contextId: taskRow.context_id, tenantId,
-        });
+        const leaseController = new AbortController();
+        let renewalBusy = false;
+        let renewalPromise = Promise.resolve();
+        const heartbeat = setInterval(() => {
+          if (renewalBusy || leaseLost) return;
+          renewalBusy = true;
+          renewalPromise = (async () => {
+            try {
+              const renewedAt = now();
+              const renewed = await db.prepare(
+                "UPDATE a2a_tasks SET execution_lease_until=MAX(execution_lease_until,?),updated_at=? WHERE tenant_id=? AND id=? AND status='working' AND execution_lease_token=? AND execution_lease_until>?"
+              ).bind(renewedAt + leaseSeconds, renewedAt, tenantId, taskId, leaseToken, renewedAt).run();
+              if (Number(renewed.meta?.changes || 0) !== 1) {
+                leaseLost = true;
+                leaseController.abort();
+              }
+            } catch {
+              leaseLost = true;
+              leaseController.abort();
+            } finally {
+              renewalBusy = false;
+            }
+          })();
+        }, leaseRenewalIntervalMs);
+        let result;
+        try {
+          result = await adapter.execute({
+            agent, task, taskId, contextId: taskRow.context_id, tenantId, signal: leaseController.signal,
+          });
+        } finally {
+          clearInterval(heartbeat);
+          await renewalPromise;
+        }
+        if (leaseLost) return { status: "ignored", reason: "task_lease_lost" };
         const encoded = JSON.stringify(result === undefined ? null : result);
         if (new TextEncoder().encode(encoded).byteLength > MAX_RESULT_BYTES) {
           throw executionError("agent_result_too_large", "Agent result exceeds 96 KiB");
@@ -305,6 +338,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
           ? { status: "completed", result: result === undefined ? null : result }
           : { status: "ignored", reason: "task_lease_lost" };
       } catch (error) {
+        if (leaseLost) return { status: "ignored", reason: "task_lease_lost" };
         await failTask(error, error.retryable === true);
         if (error.retryable === true) throw error;
         return { status: "failed", error: { code: error.code || "agent_execution_failed", message: error.message || "Agent execution failed" } };
