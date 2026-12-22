@@ -126,7 +126,7 @@ test("scheduled tick runs the unified scheduler maintenance against the existing
     prepare(sql) {
       return { bind(...args) {
         calls.push({ sql, args });
-        return { async run() { return { meta: { changes: 0 } }; } };
+        return { async run() { return { meta: { changes: 0 } }; }, async all() { return { results: [] }; } };
       }};
     },
   };
