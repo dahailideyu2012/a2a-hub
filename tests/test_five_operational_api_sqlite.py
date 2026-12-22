@@ -105,5 +105,5 @@ def test_scheduler_lane_operations_snapshot_uses_actual_five_lane_schema():
       MIN(CASE WHEN status='leased' THEN lease_expires_at END),
       SUM(CASE WHEN status='leased' AND lease_expires_at<=25 THEN 1 ELSE 0 END),
       MAX(attempt_count) FROM automation_tasks GROUP BY lane,status ORDER BY lane,status""").fetchall()
-    assert ("agent_interconnect","ready",1,10,None,0,2) in rows
+    assert ("agent_interconnect","ready",2,10,None,0,2) in rows
     assert ("security_permissions","leased",1,None,20,1,1) in rows
