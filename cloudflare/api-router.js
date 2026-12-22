@@ -1,6 +1,7 @@
 import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, revokeApiKey, revokeApiKeys } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
+import { listSchedulerAlerts, listAcceptanceEvidence } from "./scheduler-observability.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { getAgentRegistryStatusSummary, getAgentRegistryCreatedDaily, getAgentRegistryActivityDaily, getAgentRegistryEndpointCoverage, getAgentRegistryAgeSummary, getAgentRegistryLastUpdateAgeSummary, getAgentRegistryEndpointCoverageDaily } from "./agent-registry-analytics.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
@@ -40,6 +41,21 @@ function json(body, status = 200, extraHeaders = {}) {
 }
 function hasScope(identity, scope) {
   return (identity.scopes || []).some((value) => value === "*" || value === scope);
+}
+function readOnlyQuery(url, allowed) {
+  const result = {};
+  for (const [key, value] of url.searchParams) {
+    if (!allowed.includes(key) || Object.hasOwn(result, key) || value === "") throw new TypeError("query is invalid");
+    result[key] = value;
+  }
+  return result;
+}
+function boundedQueryInteger(value, fallback, min, max, name) {
+  if (value === undefined) return fallback;
+  if (!/^[0-9]+$/.test(value)) throw new TypeError(name + " is invalid");
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < min || number > max) throw new RangeError(name + " is out of range");
+  return number;
 }
 async function handleSessionRequest(request, env, identity) {
   const url = new URL(request.url);
@@ -115,6 +131,18 @@ export async function routeApiRequest(request, env) {
   });
 
   const route = async () => {
+    if (path === "/v1/operations/scheduler/alerts") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405, { allow: "GET" });
+      if (!hasScope(identity, "operations:read")) return json({ error: "insufficient_scope" }, 403);
+      try { const q=readOnlyQuery(url,["state","limit"]); return json({items:await listSchedulerAlerts(env.A2A_HUB_DB,{state:q.state??"open",limit:boundedQueryInteger(q.limit,100,1,200,"limit")})}); }
+      catch { return json({ error: "invalid_request" }, 400); }
+    }
+    if (path === "/v1/operations/acceptance-evidence") {
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405, { allow: "GET" });
+      if (!hasScope(identity, "operations:read")) return json({ error: "insufficient_scope" }, 403);
+      try { const q=readOnlyQuery(url,["prNumber","limit"]); return json({items:await listAcceptanceEvidence(env.A2A_HUB_DB,{prNumber:q.prNumber===undefined?null:boundedQueryInteger(q.prNumber,0,1,10000000,"prNumber"),limit:boundedQueryInteger(q.limit,100,1,200,"limit")})}); }
+      catch { return json({ error: "invalid_request" }, 400); }
+    }
     const rotateKeyMatch = /^\/v1\/api-keys\/([^/]+)\/rotate$/.exec(path);
     if (rotateKeyMatch) {
       let keyId;

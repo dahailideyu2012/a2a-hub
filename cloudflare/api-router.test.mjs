@@ -682,3 +682,19 @@ test("Agent registry analytics enforce agents:read before tenant-bound D1 querie
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM agents WHERE tenant_id=? AND created_at")),false);
 });
+
+test("scheduler alerts and acceptance evidence APIs require operations:read and reject query injection", async () => {
+ const db=dbMock({keyScopes:["operations:read"]});
+ const alerts=await routeApiRequest(authorized("/v1/operations/scheduler/alerts?state=open&limit=10"),{A2A_HUB_DB:db});
+ assert.equal(alerts.status,200);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM scheduler_alerts")));
+ const evidence=await routeApiRequest(authorized("/v1/operations/acceptance-evidence?prNumber=571"),{A2A_HUB_DB:db});
+ assert.equal(evidence.status,200);
+ assert.ok(db.calls.some(x=>x.sql?.includes("FROM acceptance_evidence")));
+ const deniedDb=dbMock({keyScopes:["agents:read"]});
+ const denied=await routeApiRequest(authorized("/v1/operations/scheduler/alerts"),{A2A_HUB_DB:deniedDb});
+ assert.equal(denied.status,403);
+ assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM scheduler_alerts")),false);
+ const malformed=await routeApiRequest(authorized("/v1/operations/scheduler/alerts?state=secret&state=open"),{A2A_HUB_DB:db});
+ assert.equal(malformed.status,400);
+});

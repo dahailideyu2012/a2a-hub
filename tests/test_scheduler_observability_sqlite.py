@@ -1,0 +1,87 @@
+"""Real SQLite probes for operational endpoints and scheduler evidence migration."""
+from pathlib import Path
+import sqlite3
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATIONS = ROOT / "cloudflare" / "migrations"
+
+
+def database():
+    db = sqlite3.connect(":memory:")
+    db.execute("PRAGMA foreign_keys=ON")
+    for name in (
+        "0001_commercial_core.sql", "0002_delivery_outbox.sql",
+        "0003_a2a_tasks.sql", "0004_task_outbox.sql",
+        "0005_api_rate_limits.sql", "0006_outbox_lease_fencing.sql",
+        "0007_task_execution_leases.sql", "0008_audit_events.sql",
+        "0009_subscription_billing.sql", "0010_subscription_events.sql",
+        "0011_unified_automation_scheduler.sql", "0012_scheduler_observability.sql",
+    ):
+        db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
+    return db
+
+
+def seed(db):
+    db.execute("INSERT INTO tenants(id,slug,display_name,created_at,updated_at) VALUES('t1','one','One',1,1)")
+    db.execute("INSERT INTO tenants(id,slug,display_name,created_at,updated_at) VALUES('t2','two','Two',1,1)")
+    for tenant, agent in (("t1", "a1"), ("t2", "a2")):
+        db.execute("INSERT INTO agents(id,tenant_id,external_id,display_name,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)", (agent, tenant, agent, agent, "active", 1, 1))
+        db.execute("INSERT INTO api_keys(id,tenant_id,label,key_prefix,key_hash,created_at,last_used_at) VALUES(?,?,?,?,?,?,?)", ("k"+tenant,tenant,"test","a2a_",tenant*32,1,None))
+    db.execute("INSERT INTO messages(id,tenant_id,conversation_id,sender_agent_id,idempotency_key,payload_json,created_at,updated_at) VALUES('m1','t1','c1','a1','i1','{}',1,1)")
+    db.execute("INSERT INTO delivery_outbox(id,tenant_id,message_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('d1','t1','m1','{}','dead',4,1,1,1)")
+    db.execute("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,idempotency_key,status,task_json,created_at,updated_at,execution_attempts,execution_lease_until,execution_lease_token) VALUES('task1','t1','c1','a1','i1','working','{}',1,1,2,50,'tok1')")
+    db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o1','t1','task1','{}','dispatched',1,1,1,1)")
+    db.execute("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,idempotency_key,status,task_json,created_at,updated_at,execution_attempts,execution_lease_until,execution_lease_token) VALUES('task2','t2','c2','a2','i2','working','{}',1,1,2,50,'tok2')")
+    db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o2','t2','task2','{}','dispatched',1,1,1,1)")
+    db.commit()
+
+
+def test_task_recovery_sqlite_updates_only_selected_tenant_task_and_outbox():
+    db = database()
+    seed(db)
+    recovered = db.execute("""UPDATE a2a_tasks SET status='submitted',error_json=json_object('code','task_execution_lease_expired'),updated_at=100,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id='t1' AND id IN (SELECT id FROM a2a_tasks WHERE tenant_id='t1' AND status='working' AND execution_lease_until<=100 ORDER BY execution_lease_until,id LIMIT 10) RETURNING id""").fetchall()
+    ids = [row[0] for row in recovered]
+    assert ids == ["task1"]
+    db.execute("UPDATE task_outbox SET status='pending',attempts=0,next_attempt_at=100,lease_until=NULL,lease_token=NULL,last_error_code='task_execution_lease_expired',updated_at=100 WHERE tenant_id='t1' AND task_id IN (?) AND status IN ('dispatched','dead')", ids)
+    assert db.execute("SELECT status FROM task_outbox WHERE id='o1'").fetchone()[0] == "pending"
+    assert db.execute("SELECT status FROM task_outbox WHERE id='o2'").fetchone()[0] == "dispatched"
+    assert db.execute("SELECT status FROM a2a_tasks WHERE id='task2'").fetchone()[0] == "working"
+
+
+def test_dead_letter_requeue_is_tenant_scoped_and_preserves_attempt_ledger():
+    db = database()
+    seed(db)
+    db.execute("INSERT INTO delivery_attempts(id,tenant_id,message_id,attempt_no,status,created_at) VALUES('da1','t1','m1',1,'permanent_failure',1)")
+    db.execute("UPDATE delivery_outbox SET status='pending',attempts=0,next_attempt_at=100,lease_until=NULL,lease_token=NULL,last_error_code=NULL,updated_at=100 WHERE tenant_id='t1' AND id='d1' AND status='dead'")
+    assert db.execute("SELECT status,attempts,lease_until,lease_token,last_error_code FROM delivery_outbox WHERE id='d1'").fetchone() == ("pending",0,None,None,None)
+    assert db.execute("SELECT count(*) FROM delivery_attempts WHERE id='da1'").fetchone()[0] == 1
+    assert db.execute("SELECT status FROM delivery_outbox WHERE tenant_id='t2' AND id='d1'").fetchone() is None
+
+
+def test_agent_sweep_heartbeat_race_guard_and_api_key_aggregate_are_tenant_fenced():
+    db = database()
+    seed(db)
+    db.execute("UPDATE agents SET status='unavailable',updated_at=100 WHERE tenant_id='t1' AND status='active' AND updated_at<=50 AND id IN (SELECT id FROM agents WHERE tenant_id='t1' AND status='active' AND updated_at<=50 ORDER BY updated_at,id LIMIT 10)")
+    assert db.execute("SELECT status FROM agents WHERE id='a1'").fetchone()[0] == "active"
+    stats = db.execute("SELECT COUNT(*),SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) FROM api_keys WHERE tenant_id='t1'").fetchone()
+    assert stats == (1,1)
+    assert db.execute("SELECT COUNT(*) FROM api_keys WHERE tenant_id='t2'").fetchone()[0] == 1
+
+
+def test_scheduler_trigger_records_attempts_and_evidence_gate_fails_closed():
+    db = database()
+    seed(db)
+    db.execute("INSERT INTO automation_tasks(id,task_key,lane,title,status,priority,dependency_keys_json,payload_json,attempt_count,max_attempts,available_at,lease_owner,lease_token,lease_expires_at,created_at,updated_at) VALUES('at1','A-1','agent_interconnect','Test','leased',50,'[]','{}',1,3,1,'runner','token',200,1,10)")
+    db.execute("UPDATE automation_tasks SET status='ready',available_at=120,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,last_error_code='timeout',updated_at=100 WHERE id='at1'")
+    attempt = db.execute("SELECT lane,attempt_no,outcome,error_code,retry_at FROM automation_task_attempts WHERE task_id='at1'").fetchone()
+    assert attempt == ("agent_interconnect",1,"retry_scheduled","timeout",120)
+    db.execute("""INSERT INTO acceptance_evidence(pr_number,head_sha,base_sha,python_ci_status,js_ci_status,safety_guard_status,workbuddy_status,checked_at,accepted_at,final_status,details_json)
+      VALUES(571,? ,?,'success','success','success','pending',100,NULL,'BLOCKED','{}')""",("a"*40,"b"*40))
+    assert db.execute("SELECT final_status,accepted_at FROM acceptance_evidence WHERE pr_number=571").fetchone() == ("BLOCKED",None)
+    try:
+        db.execute("""INSERT INTO acceptance_evidence(pr_number,head_sha,base_sha,python_ci_status,js_ci_status,safety_guard_status,workbuddy_status,checked_at,accepted_at,final_status,details_json)
+          VALUES(572,? ,?,'success','success','success','pending',100,100,'ACCEPT','{}')""",("c"*40,"b"*40))
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("database must forbid ACCEPT without WorkBuddy")
