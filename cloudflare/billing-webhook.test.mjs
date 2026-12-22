@@ -125,3 +125,29 @@ test("inactive tenant cannot persist a provider event",async()=>{
   const response=await handleBillingWebhook(await requestFor(),db,SECRET,"generic",NOW);
   assert.equal(response.status,404);
 });
+
+
+test("older signed invoice events are rejected and cannot regress paid invoice snapshots", async () => {
+  const db = dbMock({
+    existingInvoice: { tenant_id: "tenant-1", provider_event_created_at: NOW + 120 },
+    batchResults: [{ meta: { changes: 1 } }, { meta: { changes: 0 } }, { meta: { changes: 0 } }],
+  });
+  const stale = { ...INVOICE_EVENT, id: "evt_inv_stale", created: NOW - 60,
+    data: { ...INVOICE_EVENT.data, status: "open", amountPaid: 0 } };
+  const response = await handleBillingWebhook(await requestFor(stale), db, SECRET, "generic", NOW);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: "stale_invoice_event" });
+  const rejection = db.calls.find(call => call.kind === "run" && call.sql.includes("status='rejected'"));
+  assert.ok(rejection);
+  assert.ok(rejection.args.includes("stale_invoice_event"));
+  const upsert = db.calls.find(call => call.kind === "batch" && call.sql.includes("INSERT INTO billing_invoices"));
+  assert.match(upsert.sql, /provider_event_created_at<=excluded\.provider_event_created_at/);
+});
+
+test("invoice provider event timestamp must be a non-negative safe integer", async () => {
+  const db = dbMock();
+  const invalid = { ...INVOICE_EVENT, created: -1 };
+  const response = await handleBillingWebhook(await requestFor(invalid), db, SECRET, "generic", NOW);
+  assert.equal(response.status, 400);
+  assert.equal(db.calls.length, 0);
+});

@@ -163,11 +163,13 @@ export function prepareInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()/1000
   for(const key of ["amountDue","amountPaid"])if(!Number.isSafeInteger(invoice[key])||invoice[key]<0)throw new TypeError(key+" must be a non-negative integer in minor currency units");
   if(invoice.amountPaid>invoice.amountDue)throw new RangeError("amountPaid cannot exceed amountDue");
   if(!Number.isSafeInteger(now)||now<0)throw new TypeError("timestamp is invalid");
+  const providerEventCreatedAt=invoice.providerEventCreatedAt??now;
+  if(!Number.isSafeInteger(providerEventCreatedAt)||providerEventCreatedAt<0)throw new TypeError("providerEventCreatedAt must be a non-negative safe integer");
   const id=crypto.randomUUID();
   const guard=requirePriorChange?" AND changes()=1":"";
-  const statement=db.prepare("INSERT INTO billing_invoices(id,tenant_id,subscription_id,provider,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,created_at) SELECT ?,?,s.id,?,?,?,?,?,?,?,?,?,?,?,? FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id=t.id AND s.provider=? AND s.provider_subscription_id=? WHERE t.id=? AND t.status='active'"+guard+" ON CONFLICT(provider,provider_invoice_id) DO UPDATE SET status=excluded.status,amount_due=excluded.amount_due,amount_paid=excluded.amount_paid,paid_at=excluded.paid_at WHERE billing_invoices.tenant_id=excluded.tenant_id")
-    .bind(id,tenantId,provider,providerInvoiceId,invoice.invoiceNumber??null,invoice.status,currency,invoice.amountDue,invoice.amountPaid,invoice.periodStart??null,invoice.periodEnd??null,invoice.issuedAt??null,invoice.paidAt??null,now,provider,invoice.providerSubscriptionId??"",tenantId);
-  return {statement,tenantId,provider,providerInvoiceId};
+  const statement=db.prepare("INSERT INTO billing_invoices(id,tenant_id,subscription_id,provider,provider_invoice_id,invoice_number,status,currency,amount_due,amount_paid,period_start,period_end,issued_at,paid_at,provider_event_created_at,created_at) SELECT ?,?,s.id,?,?,?,?,?,?,?,?,?,?,?,?,? FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id=t.id AND s.provider=? AND s.provider_subscription_id=? WHERE t.id=? AND t.status='active'"+guard+" ON CONFLICT(provider,provider_invoice_id) DO UPDATE SET status=excluded.status,amount_due=excluded.amount_due,amount_paid=excluded.amount_paid,paid_at=excluded.paid_at,provider_event_created_at=excluded.provider_event_created_at WHERE billing_invoices.tenant_id=excluded.tenant_id AND billing_invoices.provider_event_created_at<=excluded.provider_event_created_at")
+    .bind(id,tenantId,provider,providerInvoiceId,invoice.invoiceNumber??null,invoice.status,currency,invoice.amountDue,invoice.amountPaid,invoice.periodStart??null,invoice.periodEnd??null,invoice.issuedAt??null,invoice.paidAt??null,providerEventCreatedAt,now,provider,invoice.providerSubscriptionId??"",tenantId);
+  return {statement,tenantId,provider,providerInvoiceId,providerEventCreatedAt};
 }
 
 export async function upsertInvoiceSnapshot(db,invoice,now=Math.floor(Date.now()/1000)){
