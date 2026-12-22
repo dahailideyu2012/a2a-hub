@@ -116,3 +116,128 @@ def test_scheduler_trigger_records_attempts_and_evidence_gate_fails_closed():
         pass
     else:
         raise AssertionError("database must forbid ACCEPT without WorkBuddy")
+
+def test_scheduler_attempt_trigger_records_completion_retry_lease_expiry_and_terminal_failure():
+    db = database()
+    seed(db)
+    cases = (
+        ("done", "completed", None, "completed"),
+        ("retry", "ready", "temporary_error", "retry_scheduled"),
+        ("lease-expired", "failed", "scheduler_lease_expired", "lease_expired"),
+        ("terminal", "failed", "max_attempts_exhausted", "terminal_failure"),
+    )
+    for task_id, final_status, error_code, _ in cases:
+        db.execute(
+            """INSERT INTO automation_tasks(
+              id,task_key,lane,title,status,priority,dependency_keys_json,payload_json,
+              attempt_count,max_attempts,available_at,lease_owner,lease_token,
+              lease_expires_at,created_at,updated_at
+            ) VALUES(?,?,?,'Trigger probe','leased',50,'[]','{}',2,3,1,'runner','token',200,1,10)""",
+            (task_id, "KEY-" + task_id, "quality_infrastructure"),
+        )
+        db.execute(
+            """UPDATE automation_tasks SET status=?,last_error_code=?,available_at=120,
+              lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=100,
+              completed_at=CASE WHEN ?='completed' THEN 100 ELSE NULL END WHERE id=?""",
+            (final_status, error_code, final_status, task_id),
+        )
+    rows = db.execute(
+        """SELECT task_id,outcome,error_code,retry_at FROM automation_task_attempts
+           WHERE task_id IN ('done','retry','lease-expired','terminal') ORDER BY task_id"""
+    ).fetchall()
+    assert rows == [
+        ("done", "completed", None, None),
+        ("lease-expired", "lease_expired", "scheduler_lease_expired", None),
+        ("retry", "retry_scheduled", "temporary_error", 120),
+        ("terminal", "terminal_failure", "max_attempts_exhausted", None),
+    ]
+
+
+def test_scheduler_alert_tables_persist_open_update_resolve_history_and_enforce_checks():
+    db = database()
+    seed(db)
+    db.execute(
+        """INSERT INTO scheduler_alerts(
+          alert_key,lane,alert_type,severity,state,current_value,threshold_value,
+          first_seen_at,last_seen_at,occurrences,resolved_at
+        ) VALUES('agent_interconnect:backlog_high','agent_interconnect','backlog_high',
+          'warning','open',30,25,100,100,1,NULL)"""
+    )
+    db.execute(
+        """INSERT INTO scheduler_alert_events(
+          alert_key,lane,alert_type,event_type,current_value,threshold_value,occurred_at
+        ) VALUES('agent_interconnect:backlog_high','agent_interconnect','backlog_high','opened',30,25,100)"""
+    )
+    db.execute(
+        """UPDATE scheduler_alerts SET current_value=40,last_seen_at=110,occurrences=occurrences+1
+           WHERE alert_key='agent_interconnect:backlog_high' AND state='open'"""
+    )
+    db.execute(
+        """INSERT INTO scheduler_alert_events(
+          alert_key,lane,alert_type,event_type,current_value,threshold_value,occurred_at
+        ) VALUES('agent_interconnect:backlog_high','agent_interconnect','backlog_high','updated',40,25,110)"""
+    )
+    db.execute(
+        """UPDATE scheduler_alerts SET state='resolved',resolved_at=120,last_seen_at=120
+           WHERE alert_key='agent_interconnect:backlog_high' AND state='open'"""
+    )
+    db.execute(
+        """INSERT INTO scheduler_alert_events(
+          alert_key,lane,alert_type,event_type,current_value,threshold_value,occurred_at
+        ) VALUES('agent_interconnect:backlog_high','agent_interconnect','backlog_high','resolved',40,25,120)"""
+    )
+    assert db.execute(
+        "SELECT state,current_value,occurrences,resolved_at FROM scheduler_alerts WHERE alert_key=?",
+        ("agent_interconnect:backlog_high",),
+    ).fetchone() == ("resolved", 40, 2, 120)
+    assert db.execute(
+        "SELECT event_type,current_value,occurred_at FROM scheduler_alert_events ORDER BY id"
+    ).fetchall() == [("opened", 30, 100), ("updated", 40, 110), ("resolved", 40, 120)]
+    try:
+        db.execute(
+            """INSERT INTO scheduler_alerts(
+              alert_key,lane,alert_type,severity,state,current_value,threshold_value,
+              first_seen_at,last_seen_at,occurrences
+            ) VALUES('bad','not_a_lane','backlog_high','warning','open',1,1,1,1,1)"""
+        )
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("scheduler alert lane CHECK must reject unknown lanes")
+
+
+def test_acceptance_evidence_allows_only_complete_accept_and_is_append_only():
+    db = database()
+    seed(db)
+    db.execute(
+        """INSERT INTO acceptance_evidence(
+          pr_number,head_sha,base_sha,python_ci_status,js_ci_status,safety_guard_status,
+          workbuddy_status,workbuddy_comment_id,checked_at,accepted_at,final_status,details_json
+        ) VALUES(573,?,?,'success','success','success','accepted','7933000000',200,200,'ACCEPT','{}')""",
+        ("d" * 40, "e" * 40),
+    )
+    assert db.execute(
+        "SELECT final_status,accepted_at,workbuddy_comment_id FROM acceptance_evidence WHERE pr_number=573"
+    ).fetchone() == ("ACCEPT", 200, "7933000000")
+    for statement in (
+        "UPDATE acceptance_evidence SET final_status='BLOCKED' WHERE pr_number=573",
+        "DELETE FROM acceptance_evidence WHERE pr_number=573",
+    ):
+        try:
+            db.execute(statement)
+        except sqlite3.IntegrityError:
+            pass
+        else:
+            raise AssertionError("acceptance evidence must reject UPDATE and DELETE")
+    try:
+        db.execute(
+            """INSERT INTO acceptance_evidence(
+              pr_number,head_sha,base_sha,python_ci_status,js_ci_status,safety_guard_status,
+              workbuddy_status,checked_at,accepted_at,final_status,details_json
+            ) VALUES(574,?,?,'success','success','success','pending',201,201,'ACCEPT','{}')""",
+            ("f" * 40, "e" * 40),
+        )
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("database CHECK must reject ACCEPT without WorkBuddy")
