@@ -103,6 +103,6 @@ test("depth zero returns only the root and SQL applies depth and row caps", asyn
   const result = await getAutomationTaskDependencyGraph(db, "TASK-ROOT", { maxDepth: 0, maxNodes: 1 });
   assert.equal(result.nodes.length, 1);
   assert.match(db.calls[0].sql, /WHERE walk\.depth<\?/);
-  assert.match(db.calls[0].sql, /LIMIT \?/);
+  assert.match(db.calls[0].sql, /ORDER BY 2 ASC,1 ASC LIMIT \?/);
   assert.deepEqual(db.calls[0].args, ["TASK-ROOT", 0, 2]);
 });
