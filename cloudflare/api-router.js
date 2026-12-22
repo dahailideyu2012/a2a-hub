@@ -2,6 +2,7 @@ import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, rev
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
+import { handleRemoteAgentDiscoverySyncRequest } from "./remote-agent-discovery-sync.js";
 import { getAgentRegistryStatusSummary, getAgentRegistryCreatedDaily, getAgentRegistryActivityDaily, getAgentRegistryEndpointCoverage, getAgentRegistryAgeSummary, getAgentRegistryLastUpdateAgeSummary, getAgentRegistryEndpointCoverageDaily } from "./agent-registry-analytics.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
 import { handleA2ATaskRequest, submitTask } from "./a2a-task-api.js";
@@ -142,6 +143,8 @@ export async function routeApiRequest(request, env) {
     if (agentUsageEventsMatch) return handleAgentUsageEventsRequest(request, env.A2A_HUB_DB, identity, agentUsageEventsMatch[1]);
     const agentUsageMatch = /^\/v1\/agents\/([^/]+)\/usage$/.exec(path);
     if (agentUsageMatch) return handleAgentUsageRequest(request, env.A2A_HUB_DB, identity, agentUsageMatch[1]);
+    const remoteDiscoverySync = /^\\/v1\\/agents\\/([^/]+)\\/discovery-sync$/.exec(path);
+    if (remoteDiscoverySync) return handleRemoteAgentDiscoverySyncRequest(request, env.A2A_HUB_DB, identity, remoteDiscoverySync[1]);
     if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/a2a/tasks" || path.startsWith("/v1/a2a/tasks/")) return handleA2ATaskRequest(request, env.A2A_HUB_DB, identity);
