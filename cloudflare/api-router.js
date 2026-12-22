@@ -143,7 +143,7 @@ export async function routeApiRequest(request, env) {
     if (agentUsageEventsMatch) return handleAgentUsageEventsRequest(request, env.A2A_HUB_DB, identity, agentUsageEventsMatch[1]);
     const agentUsageMatch = /^\/v1\/agents\/([^/]+)\/usage$/.exec(path);
     if (agentUsageMatch) return handleAgentUsageRequest(request, env.A2A_HUB_DB, identity, agentUsageMatch[1]);
-    const remoteDiscoverySync = /^\\/v1\\/agents\\/([^/]+)\\/discovery-sync$/.exec(path);
+    const remoteDiscoverySync = /^\/v1\/agents\/([^/]+)\/discovery-sync$/.exec(path);
     if (remoteDiscoverySync) return handleRemoteAgentDiscoverySyncRequest(request, env.A2A_HUB_DB, identity, remoteDiscoverySync[1]);
     if (path === "/v1/agents" || path.startsWith("/v1/agents/")) return handleAgentRequest(request, env.A2A_HUB_DB, identity);
     if (path === "/v1/messages" || path.startsWith("/v1/messages/")) return handleMessageRequest(request, env.A2A_HUB_DB, identity);
