@@ -10,7 +10,7 @@ test("returns a complete five-lane alert state matrix and totals",async()=>{
  const r=await getSchedulerAlertStateSummary(db);
  assert.equal(r.items.length,20);assert.equal(r.totals.alerts,3);assert.equal(r.totals.occurrences,8);
  assert.equal(r.totals.openAlerts,2);assert.equal(r.totals.criticalOpenAlerts,2);
- assert.equal(r.items[0].latestSeenAt,900);assert.equal(r.items[19].alertCount,0);
+ assert.equal(r.items[1].latestSeenAt,900);assert.equal(r.items[19].alertCount,0);
  assert.deepEqual(db.calls[0].args,[null,null,null,null,null,null]);
 });
 test("filters narrow output and remain bound parameters",async()=>{
