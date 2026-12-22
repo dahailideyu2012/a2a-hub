@@ -34,6 +34,7 @@ export async function getAutomationTaskDependencyGraph(db, taskKey, {
     "JOIN json_each(parent.dependency_keys_json) dep " +
     "WHERE walk.depth<? " +
     "AND NOT EXISTS (SELECT 1 FROM json_each(walk.path) visited WHERE visited.value=dep.value) " +
+    "ORDER BY 2 ASC,1 ASC " +
     "LIMIT ?" +
     ") " +
     "SELECT walk.task_key,walk.depth,t.lane,t.status,t.priority,t.attempt_count,t.max_attempts, " +
