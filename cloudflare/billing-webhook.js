@@ -69,7 +69,7 @@ async function applyVerifiedInvoiceEvent(db,event,provider,payloadDigest,now){
   const prior=await readPrior();
   if(prior)return resolvePrior(prior);
 
-  const invoice=prepareInvoiceSnapshot(db,{...event.data,tenantId:event.tenantId,provider},now,true);
+  const invoice=prepareInvoiceSnapshot(db,{...event.data,tenantId:event.tenantId,provider,providerEventCreatedAt:event.created},now,true);
   const insert=db.prepare("INSERT INTO billing_provider_events(id,provider,provider_event_id,tenant_id,event_type,payload_digest,status,received_at) SELECT ?,?,?,?,?,?,'pending',? FROM tenants WHERE id=? AND status='active' ON CONFLICT(provider,provider_event_id) DO NOTHING")
     .bind(crypto.randomUUID(),provider,event.id,event.tenantId,event.type,payloadDigest,now,event.tenantId);
   const markApplied=db.prepare("UPDATE billing_provider_events SET status='applied',processed_at=? WHERE provider=? AND provider_event_id=? AND tenant_id=? AND payload_digest=? AND status='pending' AND changes()=1")
@@ -91,14 +91,16 @@ async function applyVerifiedInvoiceEvent(db,event,provider,payloadDigest,now){
     const error=new Error("tenant is inactive or provider event was not persisted");error.code="tenant_inactive";throw error;
   }
   if(invoiceChanges!==1){
-    const priorInvoice=await db.prepare("SELECT tenant_id FROM billing_invoices WHERE provider=? AND provider_invoice_id=? LIMIT 1")
+    const priorInvoice=await db.prepare("SELECT tenant_id,provider_event_created_at FROM billing_invoices WHERE provider=? AND provider_invoice_id=? LIMIT 1")
       .bind(provider,event.data.providerInvoiceId).first();
-    await db.prepare("UPDATE billing_provider_events SET status='rejected',rejection_code='invoice_snapshot_rejected',processed_at=? WHERE provider=? AND provider_event_id=? AND tenant_id=? AND status='pending'")
-      .bind(now,provider,event.id,event.tenantId).run();
+    const stale = priorInvoice && priorInvoice.tenant_id === event.tenantId &&
+      Number(priorInvoice.provider_event_created_at || 0) > invoice.providerEventCreatedAt;
+    await db.prepare("UPDATE billing_provider_events SET status='rejected',rejection_code=?,processed_at=? WHERE provider=? AND provider_event_id=? AND tenant_id=? AND status='pending'")
+      .bind(stale ? "stale_invoice_event" : "invoice_snapshot_rejected",now,provider,event.id,event.tenantId).run();
     if(priorInvoice&&priorInvoice.tenant_id!==event.tenantId){
       const error=new Error("provider invoice id is already bound to another tenant");error.code="invoice_conflict";throw error;
     }
-    return {applied:false,replayed:false,reason:"invoice_snapshot_rejected"};
+    return {applied:false,replayed:false,reason:stale?"stale_invoice_event":"invoice_snapshot_rejected"};
   }
   if(marked!==1)throw new Error("invoice webhook batch did not complete event status transition");
   return {applied:true,replayed:false};
@@ -161,6 +163,7 @@ export async function handleBillingWebhook(
   try {
     const payloadDigest = await digestHex(rawBody);
     if (SUBSCRIPTION_EVENTS.has(event.type)) {
+      if (!Number.isSafeInteger(event.created) || event.created < 0) return json({ error: "invalid_provider_event_timestamp" }, 400);
       if (!onlyKeys(event.data, new Set([
         "providerSubscriptionId", "planCode", "status", "currentPeriodStart",
         "currentPeriodEnd", "cancelAtPeriodEnd", "canceledAt",
