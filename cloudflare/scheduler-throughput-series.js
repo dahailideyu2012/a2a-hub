@@ -9,7 +9,7 @@ export async function getSchedulerThroughputSeries(db,{now=Math.floor(Date.now()
  const windowStart=now-days*86400;
  const result=await db.prepare("SELECT strftime('%Y-%m-%d',finished_at,'unixepoch') AS day,lane,outcome,COUNT(*) AS attempt_count FROM automation_task_attempts WHERE finished_at>=? AND finished_at<=? GROUP BY day,lane,outcome ORDER BY day ASC,lane ASC,outcome ASC")
  .bind(windowStart,now).all();
- const items=(result.results||[]).filter(row=>typeof row.day==="string"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(row.day)&&LANES.includes(row.lane)&&OUTCOMES.includes(row.outcome))
+ const items=(result.results||[]).filter(row=>typeof row.day==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(row.day)&&LANES.includes(row.lane)&&OUTCOMES.includes(row.outcome))
  .map(row=>({day:row.day,lane:row.lane,outcome:row.outcome,attempts:count(row.attempt_count)}));
  return {generatedAt:now,windowStart,days,timezone:"UTC",totals:{
   attempts:items.reduce((sum,x)=>sum+x.attempts,0),
