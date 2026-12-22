@@ -83,7 +83,12 @@ def test_scheduler_lane_snapshot_query_reports_backlog_age_and_expired_leases():
     db.execute("""INSERT INTO automation_tasks(id,task_key,lane,title,status,priority,dependency_keys_json,payload_json,attempt_count,max_attempts,available_at,lease_owner,lease_token,lease_expires_at,created_at,updated_at)
       VALUES('lane2','L-2','security_permissions','Leased','leased',50,'[]','{}',1,3,10,'runner','tok',20,1,1)""")
     rows = db.execute("""SELECT lane,SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END),MIN(CASE WHEN status='ready' THEN available_at END),SUM(CASE WHEN status='leased' AND lease_expires_at<=25 THEN 1 ELSE 0 END) FROM automation_tasks GROUP BY lane ORDER BY lane""").fetchall()
-    assert rows == [('agent_interconnect',1,10,0),('security_permissions',0,None,1)]
+    metrics = {row[0]: row[1:] for row in rows}
+    # Migration 0011 seeds one ready inventory task in every lane.
+    assert metrics["agent_interconnect"] == (2,10,0)
+    assert metrics["security_permissions"][0] == 1
+    assert metrics["security_permissions"][1] is not None
+    assert metrics["security_permissions"][2] == 1
 
 
 def test_scheduler_trigger_records_attempts_and_evidence_gate_fails_closed():
