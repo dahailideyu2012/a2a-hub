@@ -31,6 +31,8 @@ def seed(db):
     db.execute("INSERT INTO delivery_outbox(id,tenant_id,message_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('d1','t1','m1','{}','dead',4,1,1,1)")
     db.execute("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,idempotency_key,status,task_json,created_at,updated_at,execution_attempts,execution_lease_until,execution_lease_token) VALUES('task1','t1','c1','a1','i1','working','{}',1,1,2,50,'tok1')")
     db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o1','t1','task1','{}','dispatched',1,1,1,1)")
+    db.execute("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,idempotency_key,status,task_json,created_at,updated_at,execution_attempts,execution_lease_until,execution_lease_token) VALUES('task3','t1','c3','a1','i3','working','{}',1,1,8,50,'tok3')")
+    db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o3','t1','task3','{}','dispatched',2,1,1,1)"
     db.execute("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,idempotency_key,status,task_json,created_at,updated_at,execution_attempts,execution_lease_until,execution_lease_token) VALUES('task2','t2','c2','a2','i2','working','{}',1,1,2,50,'tok2')")
     db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o2','t2','task2','{}','dispatched',1,1,1,1)")
     db.commit()
@@ -39,11 +41,15 @@ def seed(db):
 def test_task_recovery_sqlite_updates_only_selected_tenant_task_and_outbox():
     db = database()
     seed(db)
-    recovered = db.execute("""UPDATE a2a_tasks SET status='submitted',error_json=json_object('code','task_execution_lease_expired'),updated_at=100,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id='t1' AND id IN (SELECT id FROM a2a_tasks WHERE tenant_id='t1' AND status='working' AND execution_lease_until<=100 ORDER BY execution_lease_until,id LIMIT 10) RETURNING id""").fetchall()
-    ids = [row[0] for row in recovered]
-    assert ids == ["task1"]
-    db.execute("UPDATE task_outbox SET status='pending',attempts=0,next_attempt_at=100,lease_until=NULL,lease_token=NULL,last_error_code='task_execution_lease_expired',updated_at=100 WHERE tenant_id='t1' AND task_id IN (?) AND status IN ('dispatched','dead')", ids)
+    recovered = db.execute("""UPDATE a2a_tasks SET status=CASE WHEN execution_attempts>=8 THEN 'failed' ELSE 'submitted' END,error_json=json_object('code','task_execution_lease_expired'),updated_at=100,completed_at=CASE WHEN execution_attempts>=8 THEN 100 ELSE NULL END,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id='t1' AND id IN (SELECT id FROM a2a_tasks WHERE tenant_id='t1' AND status='working' AND execution_lease_until<=100 ORDER BY execution_lease_until,id LIMIT 10) RETURNING id,status""").fetchall()
+    retry_ids = [row[0] for row in recovered if row[1] == "submitted"]
+    exhausted_ids = [row[0] for row in recovered if row[1] == "failed"]
+    assert retry_ids == ["task1"]
+    assert exhausted_ids == ["task3"]
+    db.execute("UPDATE task_outbox SET status='pending',attempts=0,next_attempt_at=100,lease_until=NULL,lease_token=NULL,last_error_code='task_execution_lease_expired',updated_at=100 WHERE tenant_id='t1' AND task_id IN (?) AND status IN ('dispatched','dead')", retry_ids)
+    db.execute("UPDATE task_outbox SET status='dead',lease_until=NULL,lease_token=NULL,last_error_code='task_execution_attempts_exhausted',updated_at=100 WHERE tenant_id='t1' AND task_id IN (?) AND status!='dead'", exhausted_ids)
     assert db.execute("SELECT status FROM task_outbox WHERE id='o1'").fetchone()[0] == "pending"
+    assert db.execute("SELECT status FROM task_outbox WHERE id='o3'").fetchone()[0] == "dead"
     assert db.execute("SELECT status FROM task_outbox WHERE id='o2'").fetchone()[0] == "dispatched"
     assert db.execute("SELECT status FROM a2a_tasks WHERE id='task2'").fetchone()[0] == "working"
 

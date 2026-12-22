@@ -35,7 +35,7 @@ END;
 CREATE TABLE IF NOT EXISTS scheduler_alerts (
   alert_key TEXT PRIMARY KEY,
   lane TEXT NOT NULL CHECK (lane IN ('agent_interconnect','security_permissions','billing_operations','platform_operations','quality_infrastructure')),
-  alert_type TEXT NOT NULL CHECK (alert_type IN ('backlog_high','oldest_ready_high','expired_leases','retry_spike')),
+  alert_type TEXT NOT NULL CHECK (alert_type IN ('backlog_high','oldest_ready_high','expired_leases','retry_spike','terminal_failures')),
   severity TEXT NOT NULL CHECK (severity IN ('warning','critical')),
   state TEXT NOT NULL CHECK (state IN ('open','resolved')),
   current_value INTEGER NOT NULL,

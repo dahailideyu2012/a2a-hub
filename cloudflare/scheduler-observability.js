@@ -4,21 +4,21 @@ const WB=new Set(["accepted","blocked","rejected","pending","missing"]);
 const SHA=/^[a-f0-9]{40}$/i;
 function nowValue(now){if(!Number.isSafeInteger(now)||now<0)throw new RangeError("now is invalid");}
 function integer(v,n,min,max){if(!Number.isInteger(v)||v<min||v>max)throw new RangeError(n+" is invalid");}
-export async function evaluateAutomationLaneAlerts(db,{now=Math.floor(Date.now()/1000),backlogThreshold=25,oldestReadySeconds=300,expiredLeaseThreshold=1,retryThreshold=5,retryWindowSeconds=3600}={}){
- nowValue(now);integer(backlogThreshold,"backlogThreshold",1,100000);integer(oldestReadySeconds,"oldestReadySeconds",30,604800);integer(expiredLeaseThreshold,"expiredLeaseThreshold",1,10000);integer(retryThreshold,"retryThreshold",1,10000);integer(retryWindowSeconds,"retryWindowSeconds",60,604800);
+export async function evaluateAutomationLaneAlerts(db,{now=Math.floor(Date.now()/1000),backlogThreshold=25,oldestReadySeconds=300,expiredLeaseThreshold=1,retryThreshold=5,retryWindowSeconds=3600,failureThreshold=1}={}){
+ nowValue(now);integer(backlogThreshold,"backlogThreshold",1,100000);integer(oldestReadySeconds,"oldestReadySeconds",30,604800);integer(expiredLeaseThreshold,"expiredLeaseThreshold",1,10000);integer(retryThreshold,"retryThreshold",1,10000);integer(retryWindowSeconds,"retryWindowSeconds",60,604800);integer(failureThreshold,"failureThreshold",1,10000);
  const [snap,retries,open]=await Promise.all([
-  db.prepare("SELECT lane,SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END) AS backlog_count,MIN(CASE WHEN status='ready' THEN available_at END) AS oldest_ready_at,SUM(CASE WHEN status='leased' AND lease_expires_at<=? THEN 1 ELSE 0 END) AS expired_leases FROM automation_tasks GROUP BY lane").bind(now).all(),
+  db.prepare("SELECT lane,SUM(CASE WHEN status='ready' THEN 1 ELSE 0 END) AS backlog_count,MIN(CASE WHEN status='ready' THEN available_at END) AS oldest_ready_at,SUM(CASE WHEN status='leased' AND lease_expires_at<=? THEN 1 ELSE 0 END) AS expired_leases,SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed_count FROM automation_tasks GROUP BY lane").bind(now).all(),
   db.prepare("SELECT lane,COUNT(*) AS retry_count FROM automation_task_attempts WHERE outcome IN ('retry_scheduled','lease_expired') AND finished_at>=? GROUP BY lane").bind(now-retryWindowSeconds).all(),
   db.prepare("SELECT alert_key,lane,alert_type,current_value,threshold_value FROM scheduler_alerts WHERE state='open'").all()
  ]);
  const retryMap=new Map((retries.results||[]).map(x=>[x.lane,Number(x.retry_count||0)]));
  const metrics=new Map((snap.results||[]).map(x=>[x.lane,x]));
  const triggered=[];
- for(const lane of LANES){const m=metrics.get(lane)||{};const backlog=Number(m.backlog_count||0),age=m.oldest_ready_at==null?0:Math.max(0,now-Number(m.oldest_ready_at)),expired=Number(m.expired_leases||0),retry=retryMap.get(lane)||0;
+ for(const lane of LANES){const m=metrics.get(lane)||{};const backlog=Number(m.backlog_count||0),age=m.oldest_ready_at==null?0:Math.max(0,now-Number(m.oldest_ready_at)),expired=Number(m.expired_leases||0),failed=Number(m.failed_count||0),retry=retryMap.get(lane)||0;
   if(backlog>=backlogThreshold)triggered.push({lane,type:"backlog_high",severity:backlog>=backlogThreshold*2?"critical":"warning",value:backlog,threshold:backlogThreshold});
   if(age>=oldestReadySeconds)triggered.push({lane,type:"oldest_ready_high",severity:age>=oldestReadySeconds*3?"critical":"warning",value:age,threshold:oldestReadySeconds});
   if(expired>=expiredLeaseThreshold)triggered.push({lane,type:"expired_leases",severity:"critical",value:expired,threshold:expiredLeaseThreshold});
-  if(retry>=retryThreshold)triggered.push({lane,type:"retry_spike",severity:retry>=retryThreshold*2?"critical":"warning",value:retry,threshold:retryThreshold});
+  if(retry>=retryThreshold)triggered.push({lane,type:"retry_spike",severity:retry>=retryThreshold*2?"critical":"warning",value:retry,threshold:retryThreshold});\n  if(failed>=failureThreshold)triggered.push({lane,type:"terminal_failures",severity:"critical",value:failed,threshold:failureThreshold});
  }
  const activeKeys=new Set(triggered.map(x=>x.lane+":"+x.type)),openRows=open.results||[],statements=[];
  for(const a of triggered){const key=a.lane+":"+a.type,was=openRows.some(x=>x.alert_key===key);statements.push(db.prepare("INSERT INTO scheduler_alerts(alert_key,lane,alert_type,severity,state,current_value,threshold_value,first_seen_at,last_seen_at,occurrences,resolved_at) VALUES(?,?,?,?, 'open',?,?,?, ?,1,NULL) ON CONFLICT(alert_key) DO UPDATE SET severity=excluded.severity,state='open',current_value=excluded.current_value,threshold_value=excluded.threshold_value,last_seen_at=excluded.last_seen_at,occurrences=scheduler_alerts.occurrences+CASE WHEN scheduler_alerts.state='open' THEN 0 ELSE 1 END,resolved_at=NULL").bind(key,a.lane,a.type,a.severity,a.value,a.threshold,now,now));statements.push(db.prepare("INSERT INTO scheduler_alert_events(alert_key,lane,alert_type,event_type,current_value,threshold_value,occurred_at) VALUES(?,?,?,?,?,?,?)").bind(key,a.lane,a.type,was?"updated":"opened",a.value,a.threshold,now));}
