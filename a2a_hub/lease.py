@@ -1,6 +1,7 @@
 """Fenced task leases with explicit expiry and recovery semantics."""
 from __future__ import annotations
 from dataclasses import dataclass
+from math import isfinite
 from threading import RLock
 from time import monotonic
 from typing import Callable
@@ -26,7 +27,7 @@ class LeaseRegistry:
         self._lock = RLock()
 
     def acquire(self, task_id: str, owner: str, token: str, ttl: float) -> Lease:
-        if not task_id or not owner or not token or ttl <= 0:
+        if not task_id or not owner or not token or not isfinite(ttl) or ttl <= 0:
             raise ValueError("task, owner, token and positive ttl are required")
         with self._lock:
             now = self._clock()
@@ -39,8 +40,8 @@ class LeaseRegistry:
             return lease
 
     def renew(self, task_id: str, owner: str, token: str, ttl: float) -> Lease:
-        if ttl <= 0:
-            raise ValueError("ttl must be positive")
+        if not isfinite(ttl) or ttl <= 0:
+            raise ValueError("ttl must be a finite positive number")
         with self._lock:
             now = self._clock()
             current = self._leases.get(task_id)
