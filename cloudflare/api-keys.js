@@ -11,6 +11,8 @@ const SCOPE_CATALOG = Object.freeze([
   { scope: "messages:cancel", description: "Cancel tenant messages." },
   { scope: "messages:read", description: "Read tenant messages and delivery state." },
   { scope: "messages:send", description: "Send tenant-scoped messages." },
+  { scope: "operations:read", description: "Read tenant operational health, dead letters and security posture." },
+  { scope: "operations:write", description: "Run tenant-scoped recovery and lifecycle maintenance operations." },
   { scope: "sessions:read", description: "Read tenant Agent sessions." },
   { scope: "sessions:write", description: "Create and update tenant Agent sessions." },
   { scope: "tasks:cancel", description: "Cancel tenant A2A tasks." },

@@ -682,3 +682,32 @@ test("Agent registry analytics enforce agents:read before tenant-bound D1 querie
  assert.equal((await denied.json()).result.isError,true);
  assert.equal(deniedDb.calls.some(x=>x.sql?.includes("FROM agents WHERE tenant_id=? AND created_at")),false);
 });
+
+test("five operational APIs require explicit operations scopes and remain tenant-bound", async () => {
+ const db=dbMock({keyScopes:["operations:read","operations:write"]});
+ const cases=[
+  {path:"/v1/agents/operations/stale-sweep",method:"POST",body:{limit:5},sql:"UPDATE agents SET status='unavailable'"},
+  {path:"/v1/a2a/tasks/operations/recover-expired",method:"POST",body:{limit:5},sql:"UPDATE a2a_tasks SET status=CASE"},
+  {path:"/v1/messages/dead-letters?limit=5",method:"GET",sql:"FROM delivery_outbox WHERE tenant_id=? AND status='dead'"},
+  {path:"/v1/messages/dead-letters/outbox-1/requeue",method:"POST",sql:"UPDATE delivery_outbox SET status='pending'"},
+  {path:"/v1/api-keys/security-posture",method:"GET",sql:"FROM api_keys WHERE tenant_id=?"},
+  {path:"/v1/operations/scheduler/lanes",method:"GET",sql:"FROM automation_tasks GROUP BY lane,status"},
+ ];
+ for (const item of cases) {
+  const response=await routeApiRequest(authorized(item.path,{method:item.method,body:item.body}),{A2A_HUB_DB:db});
+  assert.equal(response.status,200,item.path);
+  assert.ok(db.calls.some(x=>x.sql?.includes(item.sql)),item.path);
+ }
+ const denied=dbMock({keyScopes:["agents:read"]});
+ const deniedResponse=await routeApiRequest(authorized("/v1/operations/scheduler/lanes"),{A2A_HUB_DB:denied});
+ assert.equal(deniedResponse.status,403);
+ assert.equal(denied.calls.some(x=>x.sql?.includes("FROM automation_tasks GROUP BY lane,status")),false);
+});
+test("operational API rejects duplicate/empty query and invalid body before operation query", async () => {
+ const db=dbMock({keyScopes:["operations:read","operations:write"]});
+ const badQuery=await routeApiRequest(authorized("/v1/messages/dead-letters?limit=&limit=2"),{A2A_HUB_DB:db});
+ assert.equal(badQuery.status,400);
+ const badBody=await routeApiRequest(authorized("/v1/agents/operations/stale-sweep",{method:"POST",body:{limit:501}}),{A2A_HUB_DB:db});
+ assert.equal(badBody.status,400);
+ assert.equal(db.calls.some(x=>x.sql?.includes("UPDATE agents SET status='unavailable'")),false);
+});
