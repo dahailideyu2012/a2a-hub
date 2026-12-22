@@ -17,6 +17,13 @@ from ..models import TaskEvent, TaskState
 from .base import AdapterError, BaseAdapter, TaskContext
 
 
+def _reject_redirect(response: Any, operation: str) -> None:
+    """Fail closed instead of following an Agent-controlled redirect."""
+    status_code = getattr(response, "status_code", 200)
+    if isinstance(status_code, int) and 300 <= status_code < 400:
+        raise AdapterError(f"{operation} 拒绝 HTTP 重定向")
+
+
 class RemoteA2AAdapter(BaseAdapter):
     type = "remote_a2a"
     streaming = True
@@ -45,18 +52,26 @@ class RemoteA2AAdapter(BaseAdapter):
         if not self.card_url:
             raise AdapterError("未配置远程 A2A 端点 url")
         try:
-            async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
                 r = await client.get(self.card_url, headers=self.headers)
-            r.raise_for_status()
-            self._remote_card = r.json()
-        except httpx.HTTPStatusError:
-            # 部分实现把卡片放在 /.well-known/agent-card.json
-            alt = self.card_url.replace("agent.json", "agent-card.json")
-            async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-                r = await client.get(alt, headers=self.headers)
-            r.raise_for_status()
-            self._remote_card = r.json()
+                _reject_redirect(r, "Agent Card 请求")
+                try:
+                    r.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 404:
+                        raise
+                    # 部分实现把卡片放在 /.well-known/agent-card.json；仅 404 时回退。
+                    alt = self.card_url.replace("agent.json", "agent-card.json")
+                    r = await client.get(alt, headers=self.headers)
+                    _reject_redirect(r, "Agent Card 备用地址请求")
+                    r.raise_for_status()
+                card = r.json()
+            if not isinstance(card, dict):
+                raise AdapterError("远程 Agent Card 必须是 JSON 对象")
+            self._remote_card = card
         except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, AdapterError):
+                raise
             raise AdapterError(f"拉取远程 Agent Card 失败：{exc}") from exc
         return self._remote_card
 
@@ -109,7 +124,7 @@ class RemoteA2AAdapter(BaseAdapter):
         }
 
         got = False
-        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
             method = "message/stream" if self.prefer_stream else "message/send"
             payload["method"] = method
             try:
@@ -119,6 +134,7 @@ class RemoteA2AAdapter(BaseAdapter):
                         yield ev
                 else:
                     resp = await client.post(self.endpoint, headers=headers, json=payload)
+                    _reject_redirect(resp, "远程 A2A 调用")
                     resp.raise_for_status()
                     async for ev in self._apply_rpc_result_with_poll(client, headers, ctx, resp.json()):
                         got = True
@@ -128,6 +144,7 @@ class RemoteA2AAdapter(BaseAdapter):
                 if self.prefer_stream and exc.response.status_code in (400, 404, 405, 501):
                     payload["method"] = "message/send"
                     resp = await client.post(self.endpoint, headers=headers, json=payload)
+                    _reject_redirect(resp, "远程 A2A 降级调用")
                     resp.raise_for_status()
                     async for ev in self._apply_rpc_result_with_poll(client, headers, ctx, resp.json()):
                         got = True
@@ -150,6 +167,7 @@ class RemoteA2AAdapter(BaseAdapter):
         self, client: httpx.AsyncClient, headers: dict[str, str], payload: dict, ctx: TaskContext
     ) -> AsyncIterator[TaskEvent]:
         async with client.stream("POST", self.endpoint, headers=headers, json=payload) as resp:
+            _reject_redirect(resp, "远程 A2A 流式调用")
             if resp.status_code >= 400:
                 raw = (await resp.aread()).decode("utf-8", "replace")[:400]
                 raise httpx.HTTPStatusError(
@@ -197,6 +215,7 @@ class RemoteA2AAdapter(BaseAdapter):
                 response = await client.post(
                     self.endpoint, headers=headers, json=payload
                 )
+                _reject_redirect(response, "远程 tasks/get 轮询")
                 response.raise_for_status()
                 return response.json()
             except httpx.HTTPStatusError as exc:
