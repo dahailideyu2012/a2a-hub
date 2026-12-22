@@ -144,6 +144,59 @@ class RemoteA2AAdapter(BaseAdapter):
             for e in ctx.finish():
                 yield e
 
+    async def continue_task(
+        self,
+        ctx: TaskContext,
+        remote_task_id: str,
+        user_input: str,
+    ) -> AsyncIterator[TaskEvent]:
+        """向等待输入的远程 Task 追加用户消息，并继续轮询同一个 Task。
+
+        调用方必须从已保存的远端 Task checkpoint 提供 remote_task_id；
+        本方法不会创建新 Task，也不会在续接失败时退化为 message/send 新任务。
+        """
+        if not self.endpoint:
+            raise AdapterError("远程 A2A 适配器未配置 url")
+        if not isinstance(remote_task_id, str) or not remote_task_id.strip() or len(remote_task_id) > 128:
+            raise AdapterError("远程 Task ID 无效")
+        if not isinstance(user_input, str) or not user_input.strip() or len(user_input.encode("utf-8")) > 64 * 1024:
+            raise AdapterError("续接输入必须为 1–65536 字节的非空文本")
+
+        payload = {
+            "jsonrpc": "2.0",
+            "id": f"continue-{ctx.task.id}",
+            "method": "message/send",
+            "params": {
+                "message": {
+                    "role": "user",
+                    "parts": [{"kind": "text", "text": user_input}],
+                    "messageId": ctx.message.messageId,
+                    "contextId": ctx.task.contextId,
+                    "taskId": remote_task_id,
+                    "kind": "message",
+                },
+                "metadata": {
+                    "hubTaskId": ctx.task.id,
+                    "remoteTaskId": remote_task_id,
+                    "continuation": True,
+                },
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            **self.headers,
+        }
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
+            response = await client.post(self.endpoint, headers=headers, json=payload)
+            response.raise_for_status()
+            envelope = response.json()
+            result = envelope.get("result") or {}
+            if result.get("kind") == "task" and result.get("id") != remote_task_id:
+                raise AdapterError("远程续接响应 Task ID 与 checkpoint 不匹配")
+            async for event in self._apply_rpc_result_with_poll(client, headers, ctx, envelope):
+                yield event
+
     # ------------------------------------------------------------------ #
 
     async def _stream_call(
