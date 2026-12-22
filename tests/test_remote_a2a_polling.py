@@ -107,6 +107,7 @@ async def test_remote_send_polls_tasks_get_until_terminal(monkeypatch):
     assert [call["method"] for call in client.calls] == ["message/send", "tasks/get"]
     assert client.calls[1]["params"] == {"id": "remote-task-1"}
     assert task.status.state == TaskState.COMPLETED
+    assert task.metadata["remoteTaskId"] == "remote-task-1"
     assert "remote result" in task.final_text()
     assert any(getattr(event, "final", False) for event in events)
 
@@ -495,3 +496,75 @@ async def test_remote_polling_does_not_retry_non_transient_http_status(monkeypat
             pass
 
     assert len(client.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_input_required_remote_task_can_be_continued_without_creating_a_new_task(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+
+    client = _Client([{
+        "jsonrpc": "2.0",
+        "id": "continue-local",
+        "result": {
+            "kind": "task",
+            "id": "remote-task-input",
+            "status": {"state": "completed"},
+            "artifacts": [{"name": "answer", "parts": [{"kind": "text", "text": "continued"}]}],
+        },
+    }])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return await client.__aenter__()
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(
+        id="remote-input", name="Remote Input", type="remote_a2a",
+        config={"url": "https://remote.example/a2a", "stream": False},
+    )
+    adapter = RemoteA2AAdapter(spec)
+    task = Task()
+    context = TaskContext(task=task, message=Message.user("approve"), adapter=adapter,
+                          metadata={"remoteTaskId": "remote-task-input", "continuationInput": "Here is the missing information"})
+
+    events = [event async for event in adapter.execute(context)]
+
+    assert len(client.calls) == 1
+    assert client.calls[0]["method"] == "message/send"
+    assert client.calls[0]["params"]["message"]["taskId"] == "remote-task-input"
+    assert client.calls[0]["params"]["metadata"]["continuation"] is True
+    assert task.status.state == TaskState.COMPLETED
+    assert "continued" in task.final_text()
+    assert events
+
+
+@pytest.mark.asyncio
+async def test_remote_continuation_rejects_task_id_mismatch_and_invalid_input(monkeypatch):
+    import a2a_hub.adapters.remote_a2a as remote_module
+    from a2a_hub.adapters.base import AdapterError
+
+    client = _Client([{"result": {"kind": "task", "id": "another-task", "status": {"state": "working"}}}])
+
+    class _ClientFactory:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return await client.__aenter__()
+        async def __aexit__(self, *args):
+            return await client.__aexit__(*args)
+
+    monkeypatch.setattr(remote_module.httpx, "AsyncClient", _ClientFactory)
+    spec = AgentSpec(id="remote-input", name="Remote Input", type="remote_a2a",
+                     config={"url": "https://remote.example/a2a", "stream": False})
+    adapter = RemoteA2AAdapter(spec)
+    context = TaskContext(task=Task(), message=Message.user("reply"), adapter=adapter)
+    with pytest.raises(AdapterError, match="Task ID"):
+        async for _ in adapter.continue_task(context, "remote-task-input", "continue"):
+            pass
+    with pytest.raises(AdapterError, match="续接输入"):
+        async for _ in adapter.continue_task(context, "remote-task-input", " "):
+            pass

@@ -382,7 +382,7 @@ class AgentRegistry:
                 briefing = ""
         ctx = TaskContext(
             task=task, message=message, adapter=record.adapter, bus=self.bus,
-            briefing=briefing,
+            metadata=dict(task.metadata or {}), briefing=briefing,
         )
         record.task_count += 1
 
