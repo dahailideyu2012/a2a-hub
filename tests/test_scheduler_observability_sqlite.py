@@ -90,6 +90,14 @@ def test_scheduler_trigger_records_attempts_and_evidence_gate_fails_closed():
     db.execute("""INSERT INTO acceptance_evidence(pr_number,head_sha,base_sha,python_ci_status,js_ci_status,safety_guard_status,workbuddy_status,checked_at,accepted_at,final_status,details_json)
       VALUES(571,? ,?,'success','success','success','pending',100,NULL,'BLOCKED','{}')""",("a"*40,"b"*40))
     assert db.execute("SELECT final_status,accepted_at FROM acceptance_evidence WHERE pr_number=571").fetchone() == ("BLOCKED",None)
+    db.execute("""INSERT INTO acceptance_evidence(pr_number,head_sha,base_sha,python_ci_status,js_ci_status,safety_guard_status,workbuddy_status,checked_at,accepted_at,final_status,details_json)
+      VALUES(571,? ,?,'success','success','success','pending',101,NULL,'BLOCKED','{}')""",("a"*40,"b"*40))
+    try:
+        db.execute("UPDATE acceptance_evidence SET final_status='ACCEPT' WHERE pr_number=571")
+    except sqlite3.IntegrityError:
+        pass
+    else:
+        raise AssertionError("acceptance evidence must be append-only")
     try:
         db.execute("""INSERT INTO acceptance_evidence(pr_number,head_sha,base_sha,python_ci_status,js_ci_status,safety_guard_status,workbuddy_status,checked_at,accepted_at,final_status,details_json)
           VALUES(572,? ,?,'success','success','success','pending',100,100,'ACCEPT','{}')""",("c"*40,"b"*40))

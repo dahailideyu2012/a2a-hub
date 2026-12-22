@@ -72,8 +72,10 @@ CREATE TABLE IF NOT EXISTS acceptance_evidence (
   accepted_at INTEGER,
   final_status TEXT NOT NULL CHECK (final_status IN ('ACCEPT','BLOCKED','REJECTED')),
   details_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(details_json)),
-  UNIQUE(pr_number,head_sha),
   CHECK ((final_status='ACCEPT' AND python_ci_status='success' AND js_ci_status='success' AND safety_guard_status='success' AND workbuddy_status='accepted' AND accepted_at IS NOT NULL)
       OR final_status!='ACCEPT')
 );
 CREATE INDEX IF NOT EXISTS idx_acceptance_evidence_pr_time ON acceptance_evidence(pr_number,checked_at DESC);
+CREATE INDEX IF NOT EXISTS idx_acceptance_evidence_head ON acceptance_evidence(pr_number,head_sha,checked_at DESC);
+CREATE TRIGGER IF NOT EXISTS trg_acceptance_evidence_no_update BEFORE UPDATE ON acceptance_evidence BEGIN SELECT RAISE(ABORT,'acceptance evidence is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS trg_acceptance_evidence_no_delete BEFORE DELETE ON acceptance_evidence BEGIN SELECT RAISE(ABORT,'acceptance evidence is append-only'); END;
