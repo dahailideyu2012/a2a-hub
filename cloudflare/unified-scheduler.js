@@ -200,4 +200,47 @@ export async function tickAutomationScheduler(db, now = Math.floor(Date.now() / 
   return { recovered, failedBlocked, unblocked };
 }
 
+
+const TASK_STATUSES = new Set(["blocked", "ready", "leased", "completed", "failed", "cancelled"]);
+
+function presentAutomationTaskStatus(row) {
+  return {
+    taskKey: row.task_key,
+    lane: row.lane,
+    status: row.status,
+    priority: Number(row.priority),
+    attemptCount: Number(row.attempt_count),
+    maxAttempts: Number(row.max_attempts),
+    availableAt: row.available_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    completedAt: row.completed_at,
+    leaseExpiresAt: row.lease_expires_at,
+    lastErrorCode: row.last_error_code,
+  };
+}
+
+export async function getAutomationTaskStatus(db, taskKey) {
+  if (typeof taskKey !== "string" || !TASK_KEY.test(taskKey)) throw new TypeError("taskKey is invalid");
+  const row = await db.prepare(
+    "SELECT task_key,lane,status,priority,attempt_count,max_attempts,available_at,created_at,updated_at,completed_at,lease_expires_at,last_error_code FROM automation_tasks WHERE task_key=? LIMIT 1"
+  ).bind(taskKey).first();
+  return row ? presentAutomationTaskStatus(row) : null;
+}
+
+export async function listAutomationTasks(db, {
+  lane = null, status = null, after = "", limit = 50,
+} = {}) {
+  if (lane !== null && !LANES.has(lane)) throw new TypeError("lane is invalid");
+  if (status !== null && !TASK_STATUSES.has(status)) throw new TypeError("status is invalid");
+  if (typeof after !== "string" || (after !== "" && !TASK_KEY.test(after))) throw new TypeError("after cursor is invalid");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit is invalid");
+  const rows = await db.prepare(
+    "SELECT task_key,lane,status,priority,attempt_count,max_attempts,available_at,created_at,updated_at,completed_at,lease_expires_at,last_error_code FROM automation_tasks WHERE (? IS NULL OR lane=?) AND (? IS NULL OR status=?) AND (?='' OR task_key>?) ORDER BY task_key LIMIT ?"
+  ).bind(lane, lane, status, status, after, after, limit + 1).all();
+  const found = rows.results || [];
+  const items = found.slice(0, limit).map(presentAutomationTaskStatus);
+  return { items, nextCursor: found.length > limit ? items.at(-1).taskKey : null };
+}
+
 export { LANES, MAX_BACKOFF_SECONDS };

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   createAutomationTask, refreshBlockedAutomationTasks, cancelPendingAutomationTask, failBlockedAutomationTasksWithTerminalDependencies, recoverExpiredAutomationLeases,
   claimReadyAutomationTasks, renewAutomationTaskLease, completeAutomationTask, failAutomationTask,
-  getAutomationSchedulerSummary, tickAutomationScheduler,
+  getAutomationSchedulerSummary, tickAutomationScheduler, getAutomationTaskStatus, listAutomationTasks,
 } from "./unified-scheduler.js";
 
 function fakeDb({ all: allRows = [], first: firstRow = null, changes = 1 } = {}) {
@@ -271,4 +271,51 @@ test("scheduler rejects invalid timestamps and lease identities before database 
   await assert.rejects(() => recoverExpiredAutomationLeases(db, Number.MAX_SAFE_INTEGER + 1), /now/);
   await assert.rejects(() => completeAutomationTask(db, "A-1", "not-a-token", 100), /lease identity/);
   assert.equal(db.calls.length, 0);
+});
+
+
+test("task status queries return bounded lifecycle metadata without payload or lease credentials", async () => {
+  const rows = [
+    { task_key: "A-1", lane: "agent_interconnect", status: "ready", priority: 90, attempt_count: 0, max_attempts: 3, available_at: 10, created_at: 1, updated_at: 2, completed_at: null, lease_expires_at: null, last_error_code: null },
+    { task_key: "A-2", lane: "security_permissions", status: "leased", priority: 80, attempt_count: 2, max_attempts: 3, available_at: 11, created_at: 2, updated_at: 3, completed_at: null, lease_expires_at: 50, last_error_code: null },
+    { task_key: "A-3", lane: "billing_operations", status: "failed", priority: 70, attempt_count: 3, max_attempts: 3, available_at: 12, created_at: 3, updated_at: 4, completed_at: null, lease_expires_at: null, last_error_code: "runner_timeout" },
+  ];
+  const db = fakeDb({ all: rows, first: rows[1] });
+  const page = await listAutomationTasks(db, { status: "leased", after: "A-0", limit: 2 });
+  assert.equal(page.items.length, 2);
+  assert.equal(page.nextCursor, "A-2");
+  assert.equal(page.items[1].attemptCount, 2);
+  assert.equal(page.items[1].leaseExpiresAt, 50);
+  const sql = db.calls[0].sql;
+  assert.match(sql, /task_key>\?/);
+  assert.match(sql, /ORDER BY task_key LIMIT \?/);
+  assert.doesNotMatch(sql, /payload_json|lease_token|lease_owner|description/);
+  assert.deepEqual(db.calls[0].args, [null, null, "leased", "leased", "A-0", "A-0", 3]);
+  const one = await getAutomationTaskStatus(db, "A-2");
+  assert.equal(one.taskKey, "A-2");
+  assert.equal(one.status, "leased");
+  assert.doesNotMatch(db.calls[1].sql, /payload_json|lease_token|lease_owner|description/);
+});
+
+test("task status query validates lane, status, cursor and limit before database access", async () => {
+  const db = fakeDb();
+  for (const options of [
+    { lane: "unknown" },
+    { status: "running" },
+    { after: "../bad" },
+    { after: 1 },
+    { limit: 0 },
+    { limit: 101 },
+    { limit: 1.5 },
+  ]) {
+    await assert.rejects(() => listAutomationTasks(db, options));
+  }
+  await assert.rejects(() => getAutomationTaskStatus(db, "../bad"), /taskKey/);
+  assert.equal(db.calls.length, 0);
+});
+
+test("task status lookup returns null for an unknown task", async () => {
+  const db = fakeDb({ first: null });
+  assert.equal(await getAutomationTaskStatus(db, "A-404"), null);
+  assert.equal(db.calls.length, 1);
 });
