@@ -60,7 +60,7 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
   }
   return {
     protocol: PROTOCOL,
-    async execute({ agent, task, taskId, contextId }) {
+    async execute({ agent, task, taskId, contextId, signal }) {
       if (!agent || agent.protocol !== PROTOCOL || !agent.endpoint) {
         throw executionError("agent_protocol_unsupported", "Agent does not expose the http-json execution protocol");
       }
@@ -70,7 +70,7 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
         response = await fetchImpl(endpoint, {
           method: "POST",
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
           headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify({
             protocol: "a2a-hub.task.execute.v1",
@@ -80,6 +80,7 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
           }),
         });
       } catch (error) {
+        if (signal?.aborted) throw executionError("task_cancelled", "Task cancellation requested");
         throw executionError("agent_transport_failed", error?.name === "TimeoutError" ? "Agent execution timed out" : "Agent endpoint is unavailable", true);
       }
       if (response.status >= 300 && response.status < 400) {
@@ -117,7 +118,7 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
   }
   return {
     protocol: "a2a-jsonrpc-v0.3",
-    async execute({ agent, task, taskId, contextId }) {
+    async execute({ agent, task, taskId, contextId, signal }) {
       if (!agent || agent.protocol !== "a2a-jsonrpc-v0.3" || !agent.endpoint) {
         throw executionError("agent_protocol_unsupported", "Agent does not expose the A2A JSON-RPC v0.3 protocol");
       }
@@ -145,7 +146,7 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
         response = await fetchImpl(endpoint, {
           method: "POST",
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
           headers: {
             "content-type": "application/json",
             accept: "application/json",
@@ -154,6 +155,7 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
           body: JSON.stringify(requestBody),
         });
       } catch (error) {
+        if (signal?.aborted) throw executionError("task_cancelled", "Task cancellation requested");
         throw executionError("a2a_transport_failed", error?.name === "TimeoutError" ? "A2A Agent timed out" : "A2A Agent endpoint is unavailable", true);
       }
       if (response.status >= 300 && response.status < 400) {
@@ -236,7 +238,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         throw executionError("task_identity_invalid", "Tenant and task identity are required");
       }
       const taskRow = await db.prepare(
-        "SELECT id,tenant_id,context_id,target_agent_id,status,task_json,execution_attempts,execution_lease_until FROM a2a_tasks WHERE tenant_id=? AND id=? LIMIT 1"
+        "SELECT id,tenant_id,context_id,target_agent_id,status,task_json,execution_attempts,execution_lease_until,cancel_requested_at FROM a2a_tasks WHERE tenant_id=? AND id=? LIMIT 1"
       ).bind(tenantId, taskId).first();
       if (!taskRow) return { status: "ignored", reason: "task_not_found" };
       if (["completed", "failed", "canceled"].includes(taskRow.status)) {
@@ -267,14 +269,37 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
       const fence = " AND execution_lease_token=?";
       const failTask = async (error, retryable) => {
         const failedAt = now();
-        const nextStatus = retryable ? "submitted" : "failed";
-        await db.prepare(
+        const nextStatus = error.code === "task_cancelled" ? "canceled" : retryable ? "submitted" : "failed";
+        const saved = await db.prepare(
           "UPDATE a2a_tasks SET status=?,error_json=?,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='working'" + fence
         ).bind(nextStatus, JSON.stringify({
           code: error.code || "agent_execution_failed",
           message: error.message || "Agent execution failed",
         }), failedAt, retryable ? null : failedAt, tenantId, taskId, leaseToken).run();
+        if (nextStatus === "canceled" && Number(saved.meta?.changes || 0) === 1) {
+          await db.prepare("UPDATE task_outbox SET status='dead',lease_until=NULL,lease_token=NULL,last_error_code='task_cancelled',updated_at=? WHERE tenant_id=? AND task_id=? AND status!='dead'")
+            .bind(failedAt, tenantId, taskId).run();
+        }
       };
+      const cancellationController = new AbortController();
+      let monitoringCancellation = true;
+      const cancellationMonitor = (async () => {
+        while (monitoringCancellation && !cancellationController.signal.aborted) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          if (!monitoringCancellation) break;
+          try {
+            const state = await db.prepare(
+              "SELECT cancel_requested_at FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='working' AND execution_lease_token=? LIMIT 1"
+            ).bind(tenantId, taskId, leaseToken).first();
+            if (state?.cancel_requested_at !== null && state?.cancel_requested_at !== undefined) {
+              cancellationController.abort();
+              break;
+            }
+          } catch {
+            // A transient cancellation-read failure must not abort otherwise healthy work.
+          }
+        }
+      })();
       try {
         let task;
         try { task = JSON.parse(taskRow.task_json); } catch {
@@ -290,9 +315,19 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         if (!adapter) {
           throw executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
         }
+        if (taskRow.cancel_requested_at !== null && taskRow.cancel_requested_at !== undefined) {
+          throw executionError("task_cancelled", "Task cancellation requested");
+        }
         const result = await adapter.execute({
           agent, task, taskId, contextId: taskRow.context_id, tenantId,
+          signal: cancellationController.signal,
         });
+        const cancellation = await db.prepare(
+          "SELECT cancel_requested_at FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='working' AND execution_lease_token=? LIMIT 1"
+        ).bind(tenantId, taskId, leaseToken).first();
+        if (cancellation?.cancel_requested_at !== null && cancellation?.cancel_requested_at !== undefined) {
+          throw executionError("task_cancelled", "Task cancellation requested");
+        }
         const encoded = JSON.stringify(result === undefined ? null : result);
         if (new TextEncoder().encode(encoded).byteLength > MAX_RESULT_BYTES) {
           throw executionError("agent_result_too_large", "Agent result exceeds 96 KiB");
@@ -305,9 +340,16 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
           ? { status: "completed", result: result === undefined ? null : result }
           : { status: "ignored", reason: "task_lease_lost" };
       } catch (error) {
-        await failTask(error, error.retryable === true);
-        if (error.retryable === true) throw error;
-        return { status: "failed", error: { code: error.code || "agent_execution_failed", message: error.message || "Agent execution failed" } };
+        const failure = cancellationController.signal.aborted
+          ? executionError("task_cancelled", "Task cancellation requested")
+          : error;
+        await failTask(failure, failure.retryable === true);
+        if (failure.retryable === true) throw failure;
+        if (failure.code === "task_cancelled") return { status: "canceled", reason: "task_cancelled" };
+        return { status: "failed", error: { code: failure.code || "agent_execution_failed", message: failure.message || "Agent execution failed" } };
+      } finally {
+        monitoringCancellation = false;
+        await cancellationMonitor;
       }
     },
   };
