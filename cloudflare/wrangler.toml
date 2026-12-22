@@ -30,6 +30,14 @@ class_name = "AgentSessionCoordinator"
 tag = "v1"
 new_sqlite_classes = ["AgentSessionCoordinator"]
 
+[[durable_objects.bindings]]
+name = "TASK_LEASES"
+class_name = "TaskLeaseCoordinator"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["TaskLeaseCoordinator"]
+
 [[queues.producers]]
 binding = "TASK_QUEUE"
 queue = "a2a-hub-task-execution"
