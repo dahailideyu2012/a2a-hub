@@ -13,3 +13,10 @@ def test_cross_tenant_denied_even_with_scope():
 def test_missing_identity_and_malformed_action_fail_closed():
     assert not authorize(Principal("", "t", frozenset({"read"})), Resource("r", "t"), "read").allowed
     assert not authorize(Principal("u", "t", frozenset({"*"})), Resource("r", "t"), "*").allowed
+
+
+def test_action_local_wildcard_grants_only_its_resource_family():
+    p = Principal("u1", "t1", frozenset({"task:*"}))
+    r = Resource("task1", "t1")
+    assert authorize(p, r, "task:read").allowed
+    assert not authorize(p, r, "billing:read").allowed
