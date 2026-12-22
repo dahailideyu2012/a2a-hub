@@ -6,7 +6,7 @@ const identity = { tenantId: "tenant-1", keyId: "key-1", scopes: ["tasks:write",
 const row = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", initiator_agent_id: "agent-1",
   target_agent_id: "agent-2", idempotency_key: "req-1", status: "submitted", task_json: '{"message":"hello"}',
   result_json: null, error_json: null, created_at: 10, updated_at: 10, completed_at: null };
-function dbMock({ agent = { id: "agent-1" }, task = row, rows = [row], changes = 1 } = {}) {
+function dbMock({ agent = { id: "agent-1" }, task = row, rows = [row], changes = 1, batchChanges = null } = {}) {
  const calls = [];
  return {
   calls,
@@ -22,7 +22,7 @@ function dbMock({ agent = { id: "agent-1" }, task = row, rows = [row], changes =
   async batch(statements) {
    calls.push({batch:statements.length});
    for (const statement of statements) calls.push({sql:statement.sql,args:statement.args,inBatch:true});
-   return statements.map(() => ({meta:{changes}}));
+   return statements.map((_, index) => ({meta:{changes:batchChanges?.[index] ?? changes}}));
   },
  };
 }
@@ -48,21 +48,40 @@ test("task listing always filters tenant and validates cursor bounds", async () 
  assert.equal(db.calls[0].args[0],"tenant-1");
  await assert.rejects(()=>listTasks(db,"tenant-1",{limit:101}),/between 1 and 100/);
 });
-test("cancel is tenant-scoped and atomically cancels only tasks with pending outbox", async () => {
- const db=dbMock();
- assert.equal(await cancelTask(db,"tenant-1","task-1",20),true);
+test("queued task cancellation is tenant-scoped and atomically cancels the pending outbox", async () => {
+ const db=dbMock({batchChanges:[1,1,0]});
+ assert.deepEqual(await cancelTask(db,"tenant-1","task-1",20),{status:"canceled"});
  const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks"));
- assert.match(update.sql,/status NOT IN \('completed','failed','canceled'\)/);
- assert.match(update.sql,/task_outbox WHERE tenant_id=\? AND task_id=\? AND status='pending'/);
- assert.equal(update.args[2],"tenant-1");
- assert.match(db.calls.find(x=>x.sql?.startsWith("UPDATE task_outbox")).sql,/status='pending'/);
+ assert.ok(update.sql.includes("status IN ('submitted','input_required')"));
+ assert.doesNotMatch(update.sql,/EXISTS/);
+ assert.equal(update.args[3],"tenant-1");
+ assert.ok(db.calls.find(x=>x.sql?.startsWith("UPDATE task_outbox")).sql.includes("status!='dead'"));
 });
-test("cancel cannot claim success once task outbox is no longer pending", async () => {
+
+test("running task cancellation records a cooperative request without prematurely changing terminal state", async () => {
+ const db=dbMock({batchChanges:[0,0,1]});
+ assert.deepEqual(await cancelTask(db,"tenant-1","task-1",20),{status:"cancel_requested"});
+ const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks SET cancel_requested_at"));
+ assert.match(update.sql,/status='working' AND cancel_requested_at IS NULL/);
+ assert.deepEqual(update.args,[20,20,"tenant-1","task-1"]);
+});
+
+test("cancellation cannot claim success once a task is terminal or no longer cancellable", async () => {
  const db=dbMock({changes:0});
- assert.equal(await cancelTask(db,"tenant-1","task-1",20),false);
+ assert.equal(await cancelTask(db,"tenant-1","task-1",20),null);
  const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks"));
- assert.match(update.sql,/EXISTS \(SELECT 1 FROM task_outbox/);
+ assert.ok(update.sql.includes("status IN ('submitted','input_required')"));
 });
+
+test("HTTP running-task cancellation returns 202 while the worker acknowledges it", async () => {
+ const db=dbMock({batchChanges:[0,0,1]});
+ const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks/task-1/cancel",{
+  method:"POST",
+ }),db,identity);
+ assert.equal(response.status,202);
+ assert.deepEqual(await response.json(),{status:"cancel_requested"});
+});
+
 test("HTTP handlers enforce scopes before database calls", async () => {
  const db=dbMock();
  const response=await handleA2ATaskRequest(new Request("https://hub/v1/a2a/tasks"),db,{tenantId:"tenant-1",scopes:[]});

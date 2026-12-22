@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createA2AJsonRpcAdapter, createHttpJsonAdapter, createTaskRuntime, handleTaskExecutionRequest, MAX_RESULT_BYTES } from "./task-runtime.js";
 
-function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null, executionAttempts = 0 } = {}) {
+function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null, executionAttempts = 0, cancelRequestedAt = null } = {}) {
   const calls = [];
-  const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson, execution_lease_until: executionLeaseUntil, execution_attempts: executionAttempts };
+  const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson, execution_lease_until: executionLeaseUntil, execution_attempts: executionAttempts, cancel_requested_at: cancelRequestedAt };
   const agent = { id: targetAgentId, tenant_id: "tenant-1", protocol, endpoint, status: agentStatus };
   const db = {
     calls,
@@ -374,4 +374,66 @@ test("A2A JSON-RPC response size limit cancels an oversized response stream", as
     task: {}, taskId: "oversized", contextId: "ctx",
   }), (error) => error.code === "a2a_result_too_large");
   assert.equal(canceled, 1);
+});
+
+
+test("runtime aborts an in-flight Agent request after a cooperative cancellation request", async () => {
+  const { db, task } = runtimeDb();
+  let observedSignal;
+  const runtime = createTaskRuntime({
+    db,
+    adapters: [{
+      protocol: "http-json",
+      async execute({ signal }) {
+        observedSignal = signal;
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, 1000);
+          signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new Error("fetch aborted"));
+          }, { once: true });
+          setTimeout(() => { task.cancel_requested_at = 250; }, 10);
+        });
+        return { shouldNotComplete: true };
+      },
+    }],
+    now: () => 300,
+  });
+  const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+  assert.equal(observedSignal.aborted, true);
+  assert.deepEqual(result, { status: "canceled", reason: "task_cancelled" });
+  assert.ok(db.calls.some((call) => call.sql.includes("SET status=?") && call.args[0] === "canceled"));
+  assert.ok(db.calls.some((call) => call.sql.includes("UPDATE task_outbox SET status='dead'")));
+});
+
+test("runtime refuses to start work when cancellation was already requested", async () => {
+  const { db } = runtimeDb({ cancelRequestedAt: 100 });
+  let executed = false;
+  const runtime = createTaskRuntime({
+    db,
+    adapters: [{ protocol: "http-json", async execute() { executed = true; return {}; } }],
+    now: () => 200,
+  });
+  const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+  assert.equal(executed, false);
+  assert.deepEqual(result, { status: "canceled", reason: "task_cancelled" });
+});
+
+test("HTTP adapter passes the runtime abort signal to fetch", async () => {
+  const controller = new AbortController();
+  let captured;
+  const adapter = createHttpJsonAdapter({
+    fetchImpl: async (_url, init) => {
+      captured = init.signal;
+      return new Response(JSON.stringify({ result: { ok: true } }), {
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  await adapter.execute({
+    agent: { protocol: "http-json", endpoint: "https://agent.example/execute" },
+    task: {}, taskId: "task-signal", contextId: "ctx", signal: controller.signal,
+  });
+  assert.ok(captured);
+  assert.equal(captured.aborted, false);
 });

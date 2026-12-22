@@ -100,13 +100,21 @@ export async function listTasks(db, tenantId, { contextId, status, limit = 50, a
 }
 
 export async function cancelTask(db, tenantId, id, now = Math.floor(Date.now() / 1000)) {
+  if (typeof tenantId !== "string" || !tenantId.trim() || typeof id !== "string" || !id.trim()) {
+    throw new TypeError("tenantId and taskId are required");
+  }
+  if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
   const result = await db.batch([
-    db.prepare("UPDATE a2a_tasks SET status='canceled',updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status NOT IN ('completed','failed','canceled') AND EXISTS (SELECT 1 FROM task_outbox WHERE tenant_id=? AND task_id=? AND status='pending')")
-      .bind(now, now, tenantId, id, tenantId, id),
-    db.prepare("UPDATE task_outbox SET status='dead',last_error_code='task_cancelled',lease_until=NULL,updated_at=? WHERE tenant_id=? AND task_id=? AND status='pending' AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='canceled')")
+    db.prepare("UPDATE a2a_tasks SET status='canceled',cancel_requested_at=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status IN ('submitted','input_required')")
+      .bind(now, now, now, tenantId, id),
+    db.prepare("UPDATE task_outbox SET status='dead',last_error_code='task_cancelled',lease_until=NULL,lease_token=NULL,updated_at=? WHERE tenant_id=? AND task_id=? AND status!='dead' AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='canceled')")
       .bind(now, tenantId, id, tenantId, id),
+    db.prepare("UPDATE a2a_tasks SET cancel_requested_at=?,updated_at=? WHERE tenant_id=? AND id=? AND status='working' AND cancel_requested_at IS NULL")
+      .bind(now, now, tenantId, id),
   ]);
-  return Number(result?.[0]?.meta?.changes || 0) === 1;
+  if (Number(result?.[0]?.meta?.changes || 0) === 1) return { status: "canceled" };
+  if (Number(result?.[2]?.meta?.changes || 0) === 1) return { status: "cancel_requested" };
+  return null;
 }
 
 export async function handleA2ATaskRequest(request, db, identity) {
@@ -139,8 +147,8 @@ export async function handleA2ATaskRequest(request, db, identity) {
     }
     if (match && request.method === "POST" && match[2] === "cancel") {
       if (!has("tasks:cancel")) return json({ error: "insufficient_scope" }, 403);
-      return await cancelTask(db, identity.tenantId, decodeURIComponent(match[1]))
-        ? json({ status: "canceled" }) : json({ error: "task_not_cancellable" }, 409);
+      const result = await cancelTask(db, identity.tenantId, decodeURIComponent(match[1]));
+      return result ? json(result, result.status === "cancel_requested" ? 202 : 200) : json({ error: "task_not_cancellable" }, 409);
     }
     return json({ error: "not_found" }, 404);
   } catch (error) {
