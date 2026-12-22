@@ -276,6 +276,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
           message: error.message || "Agent execution failed",
         }), failedAt, retryable ? null : failedAt, tenantId, taskId, leaseToken).run();
       };
+      let leaseLost = false;
       try {
         let task;
         try { task = JSON.parse(taskRow.task_json); } catch {
@@ -292,7 +293,6 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
           throw executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
         }
         const leaseController = new AbortController();
-        let leaseLost = false;
         let renewalBusy = false;
         let renewalPromise = Promise.resolve();
         const heartbeat = setInterval(() => {
@@ -338,6 +338,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
           ? { status: "completed", result: result === undefined ? null : result }
           : { status: "ignored", reason: "task_lease_lost" };
       } catch (error) {
+        if (leaseLost) return { status: "ignored", reason: "task_lease_lost" };
         await failTask(error, error.retryable === true);
         if (error.retryable === true) throw error;
         return { status: "failed", error: { code: error.code || "agent_execution_failed", message: error.message || "Agent execution failed" } };
