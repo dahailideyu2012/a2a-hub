@@ -10,4 +10,4 @@ def add(c,i,lane,updated,expiry):
 def test_lane_lease_capacity_aggregates_active_and_expired_without_tokens():
  c=db();add(c,"a","agent_interconnect",950,1100);add(c,"b","agent_interconnect",900,990);add(c,"c","billing_operations",980,1200)
  rows=c.execute("""SELECT lane,COUNT(*),SUM(CASE WHEN lease_expires_at>? THEN 1 ELSE 0 END),SUM(CASE WHEN lease_expires_at<=? THEN 1 ELSE 0 END),AVG(MAX(0,?-updated_at)),MAX(MAX(0,?-updated_at)),MIN(CASE WHEN lease_expires_at>? THEN lease_expires_at END),MAX(lease_expires_at) FROM automation_tasks WHERE status='leased' GROUP BY lane ORDER BY lane""",(1000,1000,1000,1000,1000)).fetchall()
- assert rows==[("agent_interconnect",2,1,1,75.0,100,990,1100),("billing_operations",1,1,0,20.0,20,1200,1200)]
+ assert rows==[("agent_interconnect",2,1,1,75.0,100,1100,1100),("billing_operations",1,1,0,20.0,20,1200,1200)]
