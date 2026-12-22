@@ -563,7 +563,7 @@ async def test_remote_continuation_rejects_task_id_mismatch_and_invalid_input(mo
     adapter = RemoteA2AAdapter(spec)
     context = TaskContext(task=Task(), message=Message.user("reply"), adapter=adapter)
     with pytest.raises(AdapterError, match="Task ID"):
-        async for _ in adapter.continue_task(context, "remote-task-input", "continue")
+        async for _ in adapter.continue_task(context, "remote-task-input", "continue"):
             pass
     with pytest.raises(AdapterError, match="续接输入"):
         async for _ in adapter.continue_task(context, "remote-task-input", " "):
