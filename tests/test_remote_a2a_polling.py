@@ -107,6 +107,7 @@ async def test_remote_send_polls_tasks_get_until_terminal(monkeypatch):
     assert [call["method"] for call in client.calls] == ["message/send", "tasks/get"]
     assert client.calls[1]["params"] == {"id": "remote-task-1"}
     assert task.status.state == TaskState.COMPLETED
+    assert task.metadata["remoteTaskId"] == "remote-task-1"
     assert "remote result" in task.final_text()
     assert any(getattr(event, "final", False) for event in events)
 
@@ -527,11 +528,10 @@ async def test_input_required_remote_task_can_be_continued_without_creating_a_ne
     )
     adapter = RemoteA2AAdapter(spec)
     task = Task()
-    context = TaskContext(task=task, message=Message.user("approve"), adapter=adapter)
+    context = TaskContext(task=task, message=Message.user("approve"), adapter=adapter,
+                          metadata={"remoteTaskId": "remote-task-input", "continuationInput": "Here is the missing information"})
 
-    events = [event async for event in adapter.continue_task(
-        context, "remote-task-input", "Here is the missing information",
-    )]
+    events = [event async for event in adapter.execute(context)]
 
     assert len(client.calls) == 1
     assert client.calls[0]["method"] == "message/send"
