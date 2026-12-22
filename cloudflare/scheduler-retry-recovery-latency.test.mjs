@@ -1,0 +1,7 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {getSchedulerRetryRecoveryLatency} from "./scheduler-retry-recovery-latency.js";
+function mock(rows=[]){const calls=[];return {calls,prepare(sql){return {bind(...args){return {async all(){calls.push({sql,args});return {results:rows};}};}};}};}
+test("retry recovery reports scheduled and observed retry latency without task identity",async()=>{const db=mock([{lane:"agent_interconnect",retry_count:2,recovered_count:1,awaiting_retry_count:1,planned_delay_avg_seconds:30,planned_delay_max_seconds:60,recovery_lag_avg_seconds:12,recovery_lag_max_seconds:12}]);const r=await getSchedulerRetryRecoveryLatency(db,{from:100,to:200});assert.equal(r.totalRetries,2);assert.equal(r.items[0].recoveryLagAverageSeconds,12);assert.deepEqual(db.calls[0].args,[100,200,null,null,5]);assert.doesNotMatch(db.calls[0].sql,/task_key|error_code|lease_token|payload_json/i);});
+test("retry recovery lane filter is allowlisted and bound",async()=>{const db=mock();await getSchedulerRetryRecoveryLatency(db,{from:0,to:60,lane:"billing_operations",limit:1});assert.deepEqual(db.calls[0].args,[0,60,"billing_operations","billing_operations",1]);});
+test("invalid window, lane and limit reject before DB",async()=>{const db=mock();for(const o of [{from:1,to:1},{from:0,to:604801},{from:0,to:10,lane:"other"},{from:0,to:10,limit:6}])await assert.rejects(()=>getSchedulerRetryRecoveryLatency(db,o));assert.equal(db.calls.length,0);});
