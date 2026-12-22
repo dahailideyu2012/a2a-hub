@@ -9,8 +9,6 @@ const SCOPE_CATALOG = Object.freeze([
   { scope: "keys:read", description: "List and inspect tenant API keys." },
   { scope: "keys:write", description: "Create, rotate and revoke tenant API keys within delegated scope." },
   { scope: "messages:cancel", description: "Cancel tenant messages." },
-  { scope: "operations:read", description: "Read platform operational alerts and acceptance evidence." },
-  { scope: "operations:write", description: "Run tenant-scoped platform maintenance operations." },
   { scope: "messages:read", description: "Read tenant messages and delivery state." },
   { scope: "messages:send", description: "Send tenant-scoped messages." },
   { scope: "sessions:read", description: "Read tenant Agent sessions." },
