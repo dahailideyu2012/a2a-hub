@@ -37,7 +37,7 @@ async function readLimitedText(response, maximumBytes) {
   return new TextDecoder().decode(combined);
 }
 
-function validateEndpoint(value) {
+function validateEndpoint(value, allowedHosts = []) {
   let endpoint;
   try { endpoint = new URL(value); } catch {
     throw executionError("agent_endpoint_invalid", "Agent endpoint is invalid");
@@ -47,13 +47,16 @@ function validateEndpoint(value) {
       /^\d+(?:\.\d+){3}$/.test(endpoint.hostname) ||
       endpoint.hostname === "localhost" || endpoint.hostname.endsWith(".localhost") ||
       endpoint.hostname.endsWith(".local") || endpoint.hostname.endsWith(".internal") ||
-      endpoint.hostname.endsWith(".test") || !endpoint.hostname.includes(".")) {
+      endpoint.hostname.endsWith(".test") || endpoint.hostname.endsWith(".") || !endpoint.hostname.includes(".")) {
     throw executionError("agent_endpoint_unsafe", "Agent endpoint must be a public HTTPS URL");
+  }
+  if (allowedHosts.length && !allowedHosts.includes(endpoint.hostname.toLowerCase())) {
+    throw executionError("agent_egress_host_not_allowed", "Agent host is not in the configured egress allowlist");
   }
   return endpoint;
 }
 
-export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, allowedHosts = [] } = {}) {
   if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120_000) {
     throw new RangeError("timeoutMs must be between 100 and 120000");
@@ -64,7 +67,7 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
       if (!agent || agent.protocol !== PROTOCOL || !agent.endpoint) {
         throw executionError("agent_protocol_unsupported", "Agent does not expose the http-json execution protocol");
       }
-      const endpoint = validateEndpoint(agent.endpoint);
+      const endpoint = validateEndpoint(agent.endpoint, allowedHosts);
       let response;
       try {
         response = await fetchImpl(endpoint, {
@@ -110,7 +113,7 @@ export function createHttpJsonAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_T
   };
 }
 
-export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS, allowedHosts = [] } = {}) {
   if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120_000) {
     throw new RangeError("timeoutMs must be between 100 and 120000");
@@ -121,7 +124,7 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
       if (!agent || agent.protocol !== "a2a-jsonrpc-v0.3" || !agent.endpoint) {
         throw executionError("agent_protocol_unsupported", "Agent does not expose the A2A JSON-RPC v0.3 protocol");
       }
-      const endpoint = validateEndpoint(agent.endpoint);
+      const endpoint = validateEndpoint(agent.endpoint, allowedHosts);
       const requestBody = {
         jsonrpc: "2.0",
         id: taskId,
@@ -224,11 +227,12 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
   };
 }
 
-export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), createA2AJsonRpcAdapter()], now = () => Math.floor(Date.now() / 1000), leaseSeconds = 120, maxExecutionAttempts = 8 }) {
+export function createTaskRuntime({ db, adapters, allowedHosts = [], now = () => Math.floor(Date.now() / 1000), leaseSeconds = 120, maxExecutionAttempts = 8 }) {
   if (!db || typeof db.prepare !== "function") throw new TypeError("db is required");
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 30 || leaseSeconds > 900) throw new RangeError("leaseSeconds must be between 30 and 900");
   if (!Number.isInteger(maxExecutionAttempts) || maxExecutionAttempts < 1 || maxExecutionAttempts > 32) throw new RangeError("maxExecutionAttempts must be between 1 and 32");
-  const adapterMap = new Map(adapters.map((adapter) => [adapter.protocol, adapter]));
+  const registeredAdapters = adapters || [createHttpJsonAdapter({ allowedHosts }), createA2AJsonRpcAdapter({ allowedHosts })];
+  const adapterMap = new Map(registeredAdapters.map((adapter) => [adapter.protocol, adapter]));
   return {
     async execute({ tenantId, taskId }) {
       if (typeof tenantId !== "string" || !tenantId.trim() ||
@@ -286,6 +290,9 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         if (!agent || agent.status !== "active") {
           throw executionError("target_agent_unavailable", "Target Agent is not active", true);
         }
+        if (agent.tenant_id !== tenantId) {
+          throw executionError("agent_tenant_mismatch", "Target Agent does not belong to the task tenant");
+        }
         const adapter = adapterMap.get(agent.protocol);
         if (!adapter) {
           throw executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
@@ -334,7 +341,10 @@ export async function handleTaskExecutionRequest(request, env) {
   try {
     const runtime = createTaskRuntime({
       db: env.A2A_HUB_DB,
-      adapters: env.TASK_ADAPTERS || [createHttpJsonAdapter(), createA2AJsonRpcAdapter()],
+      adapters: env.TASK_ADAPTERS,
+      allowedHosts: typeof env.AGENT_EGRESS_ALLOWED_HOSTS === "string"
+        ? env.AGENT_EGRESS_ALLOWED_HOSTS.split(",").map((host) => host.trim().toLowerCase()).filter(Boolean)
+        : [],
     });
     const outcome = await runtime.execute({ tenantId, taskId });
     return new Response(JSON.stringify(outcome), {
