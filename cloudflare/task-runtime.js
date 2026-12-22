@@ -117,29 +117,34 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
   }
   return {
     protocol: "a2a-jsonrpc-v0.3",
-    async execute({ agent, task, taskId, contextId }) {
+    async execute({ agent, task, taskId, contextId, remoteTaskId = null, persistRemoteTaskId = async () => {} }) {
       if (!agent || agent.protocol !== "a2a-jsonrpc-v0.3" || !agent.endpoint) {
         throw executionError("agent_protocol_unsupported", "Agent does not expose the A2A JSON-RPC v0.3 protocol");
       }
       const endpoint = validateEndpoint(agent.endpoint);
-      const requestBody = {
-        jsonrpc: "2.0",
-        id: taskId,
-        method: "message/send",
-        params: {
-          message: {
-            messageId: taskId,
-            contextId,
-            role: "user",
-            parts: [{ kind: "text", text: JSON.stringify(task) }],
-          },
-          configuration: {
-            blocking: true,
-            acceptedOutputModes: ["application/json", "text/plain"],
-          },
-          metadata: { "a2a-hub": { taskId } },
-        },
-      };
+      if (remoteTaskId !== null && (typeof remoteTaskId !== "string" || !remoteTaskId.trim() || remoteTaskId.length > 256)) {
+        throw executionError("a2a_remote_task_id_invalid", "Stored remote A2A task id is invalid");
+      }
+      const requestBody = remoteTaskId
+        ? { jsonrpc: "2.0", id: taskId, method: "tasks/get", params: { id: remoteTaskId } }
+        : {
+            jsonrpc: "2.0",
+            id: taskId,
+            method: "message/send",
+            params: {
+              message: {
+                messageId: taskId,
+                contextId,
+                role: "user",
+                parts: [{ kind: "text", text: JSON.stringify(task) }],
+              },
+              configuration: {
+                blocking: true,
+                acceptedOutputModes: ["application/json", "text/plain"],
+              },
+              metadata: { "a2a-hub": { taskId } },
+            },
+          };
       let response;
       try {
         response = await fetchImpl(endpoint, {
@@ -205,8 +210,11 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
           ? result.status.state.toLowerCase()
           : "";
         const validStates = new Set(["submitted", "working", "input-required", "completed", "canceled", "failed", "rejected", "auth-required"]);
-        if (typeof result.id !== "string" || !result.id.trim() || !validStates.has(state)) {
+        if (typeof result.id !== "string" || !result.id.trim() || result.id.length > 256 || !validStates.has(state)) {
           throw executionError("a2a_result_invalid", "A2A Task must include an id and a supported status state");
+        }
+        if (remoteTaskId && result.id !== remoteTaskId) {
+          throw executionError("a2a_remote_task_mismatch", "Remote A2A task id does not match the persisted task");
         }
         if (state === "completed") return result;
         if (state === "failed" || state === "canceled" || state === "rejected") {
@@ -215,6 +223,7 @@ export function createA2AJsonRpcAdapter({ fetchImpl = fetch, timeoutMs = DEFAULT
         if (state === "input-required" || state === "auth-required") {
           throw executionError("a2a_remote_task_" + state, "Remote A2A task requires " + (state === "input-required" ? "additional input" : "authentication") + "; interactive continuation is not supported");
         }
+        if (!remoteTaskId) await persistRemoteTaskId(result.id);
         throw executionError("a2a_remote_task_pending", "Remote A2A task is not terminal", true);
       }
       if (result.role === "agent" && typeof result.messageId === "string" &&
@@ -236,7 +245,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         throw executionError("task_identity_invalid", "Tenant and task identity are required");
       }
       const taskRow = await db.prepare(
-        "SELECT id,tenant_id,context_id,target_agent_id,status,task_json,execution_attempts,execution_lease_until FROM a2a_tasks WHERE tenant_id=? AND id=? LIMIT 1"
+        "SELECT id,tenant_id,context_id,target_agent_id,status,task_json,execution_attempts,execution_lease_until,remote_task_id FROM a2a_tasks WHERE tenant_id=? AND id=? LIMIT 1"
       ).bind(tenantId, taskId).first();
       if (!taskRow) return { status: "ignored", reason: "task_not_found" };
       if (["completed", "failed", "canceled"].includes(taskRow.status)) {
@@ -292,6 +301,18 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         }
         const result = await adapter.execute({
           agent, task, taskId, contextId: taskRow.context_id, tenantId,
+          remoteTaskId: taskRow.remote_task_id ?? null,
+          persistRemoteTaskId: async (remoteTaskId) => {
+            if (typeof remoteTaskId !== "string" || !remoteTaskId.trim() || remoteTaskId.length > 256) {
+              throw executionError("a2a_remote_task_id_invalid", "Remote A2A task id is invalid");
+            }
+            const saved = await db.prepare(
+              "UPDATE a2a_tasks SET remote_task_id=?,updated_at=? WHERE tenant_id=? AND id=? AND status='working' AND execution_lease_token=?"
+            ).bind(remoteTaskId, now(), tenantId, taskId, leaseToken).run();
+            if (Number(saved.meta?.changes || 0) !== 1) {
+              throw executionError("task_lease_lost", "Task execution lease was lost before remote task checkpoint");
+            }
+          },
         });
         const encoded = JSON.stringify(result === undefined ? null : result);
         if (new TextEncoder().encode(encoded).byteLength > MAX_RESULT_BYTES) {
