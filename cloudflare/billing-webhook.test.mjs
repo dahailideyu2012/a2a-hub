@@ -66,6 +66,18 @@ test("valid signed subscription webhook applies normalized state and stores only
   assert.equal(db.calls.filter(call => call.kind === "batch").length, 4);
 });
 
+test("stale but correctly signed subscription events are rejected without regressing entitlement", async () => {
+  const db = dbMock({ existingSubscription: { id: "sub-row", status: "active", provider_event_created_at: NOW + 60 } });
+  const staleEvent = { ...SUB_EVENT, id: "evt_stale", created: NOW - 10, data: { ...SUB_EVENT.data, planCode: "free", status: "past_due" } };
+  const response = await handleBillingWebhook(await requestFor(staleEvent), db, SECRET, "generic", NOW);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: "stale_provider_event" });
+  const writes = db.calls.filter(call => call.kind === "batch");
+  assert.equal(writes.length, 2);
+  assert.match(writes[0].sql, /INSERT INTO billing_provider_events/);
+  assert.match(writes[1].sql, /rejection_code='stale_provider_event'/);
+});
+
 test("valid signed invoice webhook applies invoice snapshot and event status atomically", async () => {
   const db = dbMock();
   const response = await handleBillingWebhook(await requestFor(INVOICE_EVENT), db, SECRET, "generic", NOW);
