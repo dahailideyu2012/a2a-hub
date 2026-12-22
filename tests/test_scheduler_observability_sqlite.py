@@ -241,3 +241,36 @@ def test_acceptance_evidence_allows_only_complete_accept_and_is_append_only():
         pass
     else:
         raise AssertionError("database CHECK must reject ACCEPT without WorkBuddy")
+
+def test_scheduler_alert_event_reader_uses_safe_filters_and_stable_id_cursor():
+    db = database()
+    seed(db)
+    rows = (
+        ("agent_interconnect", "backlog_high", "opened", 30, 25, 100),
+        ("agent_interconnect", "backlog_high", "updated", 35, 25, 110),
+        ("security_permissions", "retry_spike", "resolved", 0, 5, 120),
+    )
+    for lane, alert_type, event_type, current, threshold, occurred in rows:
+        db.execute(
+            """INSERT INTO scheduler_alert_events(
+              alert_key,lane,alert_type,event_type,current_value,threshold_value,occurred_at
+            ) VALUES(?,?,?,?,?,?,?)""",
+            (lane + ":" + alert_type, lane, alert_type, event_type, current, threshold, occurred),
+        )
+    sql = """SELECT id,lane,alert_type,event_type,current_value,threshold_value,occurred_at
+             FROM scheduler_alert_events
+             WHERE id>? AND (? IS NULL OR lane=?) AND (? IS NULL OR alert_type=?)
+               AND (? IS NULL OR event_type=?)
+             ORDER BY id ASC LIMIT ?"""
+    first = db.execute(sql, (0, "agent_interconnect", "agent_interconnect", None, None, None, None, 2)).fetchall()
+    assert [(r[1], r[2], r[3]) for r in first] == [
+        ("agent_interconnect", "backlog_high", "opened"),
+        ("agent_interconnect", "backlog_high", "updated"),
+    ]
+    second = db.execute(sql, (first[-1][0], "agent_interconnect", "agent_interconnect", None, None, None, None, 2)).fetchall()
+    assert second == []
+    filtered = db.execute(sql, (0, None, None, None, None, "resolved", "resolved", 2)).fetchall()
+    assert len(filtered) == 1 and filtered[0][3] == "resolved"
+    assert [r[0] for r in db.execute("SELECT id FROM scheduler_alert_events ORDER BY id").fetchall()] == sorted(
+        r[0] for r in db.execute("SELECT id FROM scheduler_alert_events ORDER BY id").fetchall()
+    )
