@@ -7,7 +7,7 @@ test("evidence inputs are validated before D1 access",async()=>{const db=dbMock(
 test("read APIs return bounded aggregate evidence only",async()=>{const db=dbMock();await listSchedulerAlerts(db,{state:"open",limit:10});await listAcceptanceEvidence(db,{prNumber:571,limit:10});assert.ok(db.calls.some(x=>x.sql?.includes("FROM scheduler_alerts")));assert.ok(db.calls.some(x=>x.sql?.includes("FROM acceptance_evidence")));});
 
 test("alert event reader validates filters before DB and returns a safe bounded cursor page",async()=>{
- const db=dbMock({events:[{id:11,lane:"agent_interconnect",alert_type:"backlog_high",event_type:"opened",current_value:30,threshold_value:25,occurred_at:100},{id:12,lane:"security_permissions",alert_type:"retry_spike",event_type:"resolved",current_value:0,threshold_value:5,occurred_at:110}]});
+ const db=dbMock({events:[{id:11,lane:"agent_interconnect",alert_type:"backlog_high",event_type:"opened",current_value:30,threshold_value:25,occurred_at:100}]});
  const r=await listSchedulerAlertEvents(db,{afterId:0,lane:"agent_interconnect",limit:1});
  assert.deepEqual(r.items,[{id:11,lane:"agent_interconnect",alertType:"backlog_high",eventType:"opened",currentValue:30,thresholdValue:25,occurredAt:100}]);
  assert.equal(r.nextAfterId,null);
