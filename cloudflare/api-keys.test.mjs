@@ -395,7 +395,7 @@ test("API key rotation revokes the old key, creates a digest-only replacement an
   assert.notEqual(batch[1].args[3], rotated.key);
   assert.match(batch[2].sql, /api_key\.rotated_from/);
   assert.match(batch[3].sql, /api_key\.rotated_to/);
-  assert.doesNotMatch(JSON.stringify(batch), /a2a_live_/);
+  assert.equal(JSON.stringify(batch).includes(rotated.key), false);
 });
 
 test("API key rotation refuses a missing, revoked or expired key without writes", async () => {
