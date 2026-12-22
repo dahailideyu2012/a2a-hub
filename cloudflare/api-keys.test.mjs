@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hashApiKey, issueApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
+import { hashApiKey, issueApiKey, rotateApiKey, authorizeApiKey, bearerToken, authenticateRequest, listApiKeys, revokeApiKey, revokeApiKeys, handleApiKeyRequest } from "./api-keys.js";
 
 function fakeDb(row = null, changes = 1) {
   const calls = [];
@@ -373,4 +373,58 @@ test("API key scope catalog is scope-first and only exposes assignable scopes", 
  const adminBody=await admin.json();
  assert.ok(adminBody.items.length>=15);
  assert.equal(adminBody.wildcardAssignable,true);
+});
+
+
+test("API key rotation revokes the old key, creates a digest-only replacement and writes paired audit records atomically", async () => {
+  const db = fakeDb({ id: "old-key", label: "Worker", scopes_json: '["tasks:read"]', expires_at: 900 });
+  const rotated = await rotateApiKey(db, {
+    tenantId: "tenant-1", keyId: "old-key", actorKeyId: "old-key",
+  }, 100);
+  assert.match(rotated.key, /^a2a_live_/);
+  assert.equal(rotated.replacedKeyId, "old-key");
+  assert.deepEqual(rotated.scopes, ["tasks:read"]);
+  assert.equal(rotated.expiresAt, 900);
+  assert.equal(db.calls.length, 5);
+  const batch = db.calls.slice(1);
+  assert.match(batch[0].sql, /UPDATE api_keys SET status='revoked'/);
+  assert.deepEqual(batch[0].args, ["tenant-1", "old-key", 100]);
+  assert.match(batch[1].sql, /INSERT INTO api_keys/);
+  assert.match(batch[1].sql, /changes\(\)=1/);
+  assert.equal(batch[1].args[0], rotated.id);
+  assert.notEqual(batch[1].args[3], rotated.key);
+  assert.match(batch[2].sql, /api_key\.rotated_from/);
+  assert.match(batch[3].sql, /api_key\.rotated_to/);
+  assert.equal(JSON.stringify(batch).includes(rotated.key), false);
+});
+
+test("API key rotation refuses a missing, revoked or expired key without writes", async () => {
+  const db = fakeDb(null);
+  const result = await rotateApiKey(db, { tenantId: "tenant-1", keyId: "missing" }, 100);
+  assert.equal(result, null);
+  assert.equal(db.calls.length, 1);
+});
+
+test("API key HTTP rotation is self-service unless keys:admin and cannot escalate scopes", async () => {
+  const denied = fakeDb({ id: "other-key", label: "Other", scopes_json: '["tasks:read"]', expires_at: null });
+  const crossKey = await handleApiKeyRequest(new Request("https://hub/v1/api-keys/other-key/rotate", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  }), denied, { tenantId: "tenant-1", keyId: "actor-key", scopes: ["keys:write", "tasks:read"] });
+  assert.equal(crossKey.status, 403);
+  assert.equal(denied.calls.length, 0);
+
+  const escalation = fakeDb({ id: "actor-key", label: "Self", scopes_json: '["tasks:read"]', expires_at: null });
+  const deniedScope = await handleApiKeyRequest(new Request("https://hub/v1/api-keys/actor-key/rotate", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scopes: ["tasks:write"] }),
+  }), escalation, { tenantId: "tenant-1", keyId: "actor-key", scopes: ["keys:write", "tasks:read"] });
+  assert.equal(deniedScope.status, 403);
+  assert.equal(escalation.calls.length, 0);
+
+  const admin = fakeDb({ id: "other-key", label: "Other", scopes_json: '["tasks:read"]', expires_at: null });
+  const allowed = await handleApiKeyRequest(new Request("https://hub/v1/api-keys/other-key/rotate", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  }), admin, { tenantId: "tenant-1", keyId: "admin-key", scopes: ["keys:write", "keys:admin"] });
+  assert.equal(allowed.status, 200);
+  assert.equal((await allowed.json()).key.replacedKeyId, "other-key");
+  assert.equal(admin.calls.length, 5);
 });
