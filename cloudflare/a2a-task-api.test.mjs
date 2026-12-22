@@ -53,7 +53,7 @@ test("queued task cancellation is tenant-scoped and atomically cancels the pendi
  assert.deepEqual(await cancelTask(db,"tenant-1","task-1",20),{status:"canceled"});
  const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks"));
  assert.match(update.sql,/status IN \\('submitted','input_required'\\)/);
- assert.match(update.sql,/task_outbox WHERE tenant_id=\\? AND task_id=\\? AND status='pending'/);
+ assert.ok(update.sql.includes("task_outbox WHERE tenant_id=? AND task_id=? AND status='pending'"));
  assert.equal(update.args[3],"tenant-1");
  assert.match(db.calls.find(x=>x.sql?.startsWith("UPDATE task_outbox")).sql,/status='pending'/);
 });
@@ -70,7 +70,7 @@ test("cancellation cannot claim success once a task is terminal or no longer can
  const db=dbMock({changes:0});
  assert.equal(await cancelTask(db,"tenant-1","task-1",20),null);
  const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks"));
- assert.match(update.sql,/EXISTS \\(SELECT 1 FROM task_outbox/);
+ assert.ok(update.sql.includes("EXISTS (SELECT 1 FROM task_outbox"));
 });
 
 test("HTTP running-task cancellation returns 202 while the worker acknowledges it", async () => {
