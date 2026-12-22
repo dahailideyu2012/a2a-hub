@@ -408,3 +408,20 @@ test("runtime refuses an Agent row returned from a different tenant", async () =
   assert.equal(result.status, "failed");
   assert.equal(result.error.code, "agent_tenant_mismatch");
 });
+
+test("http-json adapter rejects numeric and IP-literal destinations before fetch", async () => {
+  let calls = 0;
+  const adapter = createHttpJsonAdapter({ fetchImpl: async () => { calls++; return new Response("{}"); } });
+  for (const endpoint of [
+    "https://127.0.0.1/run",
+    "https://2130706433/run",
+    "https://0x7f000001/run",
+    "https://[::1]/run",
+    "https://agent.example./run",
+  ]) {
+    await assert.rejects(() => adapter.execute({
+      agent: { protocol: "http-json", endpoint }, task: {}, taskId: "t1", contextId: "c1",
+    }));
+  }
+  assert.equal(calls, 0);
+});
