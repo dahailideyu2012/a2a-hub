@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createA2AJsonRpcAdapter, createHttpJsonAdapter, createTaskRuntime, handleTaskExecutionRequest, MAX_RESULT_BYTES } from "./task-runtime.js";
 
-function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null, executionAttempts = 0 } = {}) {
+function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null, executionAttempts = 0, agentTenantId = "tenant-1" } = {}) {
   const calls = [];
   const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson, execution_lease_until: executionLeaseUntil, execution_attempts: executionAttempts };
-  const agent = { id: targetAgentId, tenant_id: "tenant-1", protocol, endpoint, status: agentStatus };
+  const agent = { id: targetAgentId, tenant_id: agentTenantId, protocol, endpoint, status: agentStatus };
   const db = {
     calls,
     async batch(statements) {
@@ -374,4 +374,37 @@ test("A2A JSON-RPC response size limit cancels an oversized response stream", as
     task: {}, taskId: "oversized", contextId: "ctx",
   }), (error) => error.code === "a2a_result_too_large");
   assert.equal(canceled, 1);
+});
+
+
+test("Agent adapters enforce configured exact-host egress allowlists", async () => {
+  let calls = 0;
+  const adapter = createHttpJsonAdapter({
+    allowedHosts: ["agent.example"],
+    fetchImpl: async () => { calls++; return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } }); },
+  });
+  await assert.rejects(() => adapter.execute({
+    agent: { protocol: "http-json", endpoint: "https://other.example/run" },
+    task: {}, taskId: "t1", contextId: "c1",
+  }), (error) => error.code === "agent_egress_host_not_allowed");
+  assert.equal(calls, 0);
+  await adapter.execute({
+    agent: { protocol: "http-json", endpoint: "https://agent.example/run" },
+    task: {}, taskId: "t1", contextId: "c1",
+  });
+  assert.equal(calls, 1);
+});
+
+test("runtime refuses an Agent row returned from a different tenant", async () => {
+  const { db } = runtimeDb({ agentTenantId: "tenant-other" });
+  let executed = false;
+  const runtime = createTaskRuntime({
+    db,
+    adapters: [{ protocol: "http-json", async execute() { executed = true; return {}; } }],
+    now: () => 123,
+  });
+  const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+  assert.equal(executed, false);
+  assert.equal(result.status, "failed");
+  assert.equal(result.error.code, "agent_tenant_mismatch");
 });
