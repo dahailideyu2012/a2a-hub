@@ -52,7 +52,7 @@ test("queued task cancellation is tenant-scoped and atomically cancels the pendi
  const db=dbMock({batchChanges:[1,1,0]});
  assert.deepEqual(await cancelTask(db,"tenant-1","task-1",20),{status:"canceled"});
  const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks"));
- assert.match(update.sql,/status IN \\('submitted','input_required'\\)/);
+ assert.ok(update.sql.includes("status IN ('submitted','input_required')"));
  assert.doesNotMatch(update.sql,/EXISTS/);
  assert.equal(update.args[3],"tenant-1");
  assert.ok(db.calls.find(x=>x.sql?.startsWith("UPDATE task_outbox")).sql.includes("status!='dead'"));
@@ -61,7 +61,7 @@ test("queued task cancellation is tenant-scoped and atomically cancels the pendi
 test("running task cancellation records a cooperative request without prematurely changing terminal state", async () => {
  const db=dbMock({batchChanges:[0,0,1]});
  assert.deepEqual(await cancelTask(db,"tenant-1","task-1",20),{status:"cancel_requested"});
- const update=db.calls.find(x=>x.sql?.includes("cancel_requested_at=? AND updated_at=?"));
+ const update=db.calls.find(x=>x.sql?.startsWith("UPDATE a2a_tasks SET cancel_requested_at"));
  assert.match(update.sql,/status='working' AND cancel_requested_at IS NULL/);
  assert.deepEqual(update.args,[20,20,"tenant-1","task-1"]);
 });
