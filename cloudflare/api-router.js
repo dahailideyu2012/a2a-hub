@@ -1,6 +1,7 @@
 import { authenticateRequest, handleApiKeyRequest, issueApiKey, listApiKeys, revokeApiKey, revokeApiKeys } from "./api-keys.js";
 import { handleApiKeyRotationRequest } from "./api-key-rotation.js";
 import { consumeRateLimit } from "./rate-limit.js";
+import { recordTenantAuthorizationDecision } from "./tenant-authorization-middleware.js";
 import { handleAgentRequest, discoverAgents, getAgent } from "./agent-registry.js";
 import { getAgentRegistryStatusSummary, getAgentRegistryCreatedDaily, getAgentRegistryActivityDaily, getAgentRegistryEndpointCoverage, getAgentRegistryAgeSummary, getAgentRegistryLastUpdateAgeSummary, getAgentRegistryEndpointCoverageDaily } from "./agent-registry-analytics.js";
 import { handleMessageRequest, createMessage } from "./message-api.js";
@@ -99,6 +100,10 @@ export async function routeApiRequest(request, env) {
   const auth = await authenticateRequest(request, env.A2A_HUB_DB);
   if (!auth.ok) return auth.response;
   const identity = auth.identity;
+  const suppliedTenant = request.headers.get("x-a2a-tenant-id");
+  const tenantDecision = { allowed: !suppliedTenant || suppliedTenant === identity.tenantId, action: request.method === "GET" ? "api:read" : "api:write", resourceType: "api", reason: suppliedTenant && suppliedTenant !== identity.tenantId ? "tenant_mismatch" : "tenant_identity_bound" };
+  try { await recordTenantAuthorizationDecision(env.A2A_HUB_DB, identity, tenantDecision); } catch { return json({ error: "authorization_audit_unavailable" }, 503); }
+  if (!tenantDecision.allowed) return json({ error: "tenant_mismatch" }, 403);
   const configuredLimit = Number(env.API_RATE_LIMIT_PER_MINUTE || 120);
   if (!Number.isSafeInteger(configuredLimit) || configuredLimit < 1) return json({ error: "rate_limit_config_invalid" }, 503);
   let rate;
