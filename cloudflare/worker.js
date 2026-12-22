@@ -1,6 +1,7 @@
 import { routeApiRequest } from "./api-router.js";
 import { AgentSessionCoordinator } from "./session-coordinator.js";
 export { AgentSessionCoordinator };
+export { TaskLeaseCoordinator } from "./task-lease-durable-object.js";
 
 import { dispatchOutbox, handleDeliveryQueue } from "./delivery-queue.js";
 import { dispatchTaskOutbox, handleTaskQueue, recoverStaleTaskExecutions } from "./task-queue.js";
