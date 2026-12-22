@@ -7,6 +7,7 @@ def db():
  return c
 def test_queue_freshness_stale_ready_and_overdue_lease_counts():
  c=db()
+ c.execute("DELETE FROM automation_tasks WHERE task_key LIKE 'LANE-%'")
  def add(i,key,lane,status,available,owner=None,token=None,expiry=None):
   c.execute("""INSERT INTO automation_tasks(id,task_key,lane,title,status,priority,dependency_keys_json,payload_json,attempt_count,max_attempts,available_at,lease_owner,lease_token,lease_expires_at,created_at,updated_at) VALUES(?,?,?,'probe',?,50,'[]','{}',0,3,?,?,?,?,?,?)""",(i,key,lane,status,available,owner,token,expiry,available,available))
  add("r1","READY-1","agent_interconnect","ready",100);add("r2","READY-2","agent_interconnect","ready",800);add("l1","LEASE-1","security_permissions","leased",100,"runner","secret-token",900)
