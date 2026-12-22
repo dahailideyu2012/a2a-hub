@@ -37,7 +37,7 @@ def test_attempt_duration_bands_and_seven_day_window():
         WHEN finished_at-started_at<1800 THEN '5m_to_30m' ELSE '30m_or_more' END,
         COUNT(*),AVG(finished_at-started_at),MAX(finished_at-started_at)
         FROM automation_task_attempts WHERE finished_at>=? AND finished_at<?
-        GROUP BY lane,outcome,3 ORDER BY lane,outcome,3""",
+        GROUP BY lane,outcome,3 ORDER BY lane,outcome,CASE 3 WHEN 'under_1m' THEN 1 WHEN '1m_to_5m' THEN 2 WHEN '5m_to_30m' THEN 3 ELSE 4 END""",
         (100, 3000),
     ).fetchall()
     assert rows == [
