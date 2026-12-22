@@ -334,11 +334,20 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         }
         const completedAt = now();
         const saved = await db.prepare(
-          "UPDATE a2a_tasks SET status='completed',result_json=?,error_json=NULL,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='working'" + fence
+          "UPDATE a2a_tasks SET status='completed',result_json=?,error_json=NULL,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='working' AND cancel_requested_at IS NULL" + fence
         ).bind(encoded, completedAt, completedAt, tenantId, taskId, leaseToken).run();
-        return Number(saved.meta?.changes || 0) === 1
-          ? { status: "completed", result: result === undefined ? null : result }
-          : { status: "ignored", reason: "task_lease_lost" };
+        if (Number(saved.meta?.changes || 0) === 1) {
+          return { status: "completed", result: result === undefined ? null : result };
+        }
+        const latest = await db.prepare(
+          "SELECT cancel_requested_at FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='working' AND execution_lease_token=? LIMIT 1"
+        ).bind(tenantId, taskId, leaseToken).first();
+        if (latest?.cancel_requested_at !== null && latest?.cancel_requested_at !== undefined) {
+          const canceled = executionError("task_cancelled", "Task cancellation requested");
+          await failTask(canceled, false);
+          return { status: "canceled", reason: "task_cancelled" };
+        }
+        return { status: "ignored", reason: "task_lease_lost" };
       } catch (error) {
         const failure = cancellationController.signal.aborted
           ? executionError("task_cancelled", "Task cancellation requested")
