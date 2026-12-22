@@ -32,7 +32,7 @@ def seed(db):
     db.execute("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,idempotency_key,status,task_json,created_at,updated_at,execution_attempts,execution_lease_until,execution_lease_token) VALUES('task1','t1','c1','a1','i1','working','{}',1,1,2,50,'tok1')")
     db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o1','t1','task1','{}','dispatched',1,1,1,1)")
     db.execute("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,idempotency_key,status,task_json,created_at,updated_at,execution_attempts,execution_lease_until,execution_lease_token) VALUES('task3','t1','c3','a1','i3','working','{}',1,1,8,50,'tok3')")
-    db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o3','t1','task3','{}','dispatched',2,1,1,1)"
+    db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o3','t1','task3','{}','dispatched',2,1,1,1)")
     db.execute("INSERT INTO a2a_tasks(id,tenant_id,context_id,initiator_agent_id,idempotency_key,status,task_json,created_at,updated_at,execution_attempts,execution_lease_until,execution_lease_token) VALUES('task2','t2','c2','a2','i2','working','{}',1,1,2,50,'tok2')")
     db.execute("INSERT INTO task_outbox(id,tenant_id,task_id,payload_json,status,attempts,next_attempt_at,created_at,updated_at) VALUES('o2','t2','task2','{}','dispatched',1,1,1,1)")
     db.commit()
