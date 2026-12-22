@@ -86,6 +86,14 @@ class RemoteA2AAdapter(BaseAdapter):
     # ------------------------------------------------------------------ #
 
     async def execute(self, ctx: TaskContext) -> AsyncIterator[TaskEvent]:
+        remote_task_id = ctx.metadata.get("remoteTaskId")
+        continuation_input = ctx.metadata.get("continuationInput")
+        if remote_task_id is not None or continuation_input is not None:
+            if not remote_task_id or not continuation_input:
+                raise AdapterError("远程 Task 续接需要 remoteTaskId 和 continuationInput")
+            async for event in self.continue_task(ctx, remote_task_id, continuation_input):
+                yield event
+            return
         if not self.endpoint:
             raise AdapterError("远程 A2A 适配器未配置 url")
 
@@ -280,6 +288,9 @@ class RemoteA2AAdapter(BaseAdapter):
             state = (result.get("status") or {}).get("state", "submitted")
             if not task_id:
                 raise AdapterError("远程异步 Task 缺少 id")
+            ctx.metadata["remoteTaskId"] = task_id
+            if isinstance(ctx.task.metadata, dict):
+                ctx.task.metadata["remoteTaskId"] = task_id
             known_states = {item.value for item in TaskState if item != TaskState.UNKNOWN}
             if state not in known_states:
                 raise AdapterError(f"远程任务返回未知状态：{state}")
