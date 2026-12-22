@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createA2AJsonRpcAdapter, createHttpJsonAdapter, createTaskRuntime, handleTaskExecutionRequest, MAX_RESULT_BYTES } from "./task-runtime.js";
 
-function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null, executionAttempts = 0 } = {}) {
+function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null, executionAttempts = 0, remoteTaskId = null } = {}) {
   const calls = [];
-  const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson, execution_lease_until: executionLeaseUntil, execution_attempts: executionAttempts };
+  const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson, execution_lease_until: executionLeaseUntil, execution_attempts: executionAttempts, remote_task_id: remoteTaskId };
   const agent = { id: targetAgentId, tenant_id: "tenant-1", protocol, endpoint, status: agentStatus };
   const db = {
     calls,
@@ -374,4 +374,73 @@ test("A2A JSON-RPC response size limit cancels an oversized response stream", as
     task: {}, taskId: "oversized", contextId: "ctx",
   }), (error) => error.code === "a2a_result_too_large");
   assert.equal(canceled, 1);
+});
+
+
+test("A2A pending message/send checkpoints remote task id before retry", async () => {
+  let persisted = null;
+  let captured;
+  const adapter = createA2AJsonRpcAdapter({
+    fetchImpl: async (_url, init) => {
+      captured = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        jsonrpc: "2.0", id: "local-1",
+        result: { id: "remote-1", status: { state: "working" } },
+      }), { headers: { "content-type": "application/json" } });
+    },
+  });
+  await assert.rejects(() => adapter.execute({
+    agent: { protocol: "a2a-jsonrpc-v0.3", endpoint: "https://a2a.example/rpc" },
+    task: { prompt: "do work" }, taskId: "local-1", contextId: "ctx",
+    persistRemoteTaskId: async (id) => { persisted = id; },
+  }), (error) => error.code === "a2a_remote_task_pending" && error.retryable === true);
+  assert.equal(captured.method, "message/send");
+  assert.equal(persisted, "remote-1");
+});
+
+test("A2A retry resumes remote task with tasks/get and never resubmits message/send", async () => {
+  let captured;
+  const adapter = createA2AJsonRpcAdapter({
+    fetchImpl: async (_url, init) => {
+      captured = JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        jsonrpc: "2.0", id: "local-1",
+        result: { id: "remote-1", status: { state: "completed" }, artifacts: [] },
+      }), { headers: { "content-type": "application/json" } });
+    },
+  });
+  const result = await adapter.execute({
+    agent: { protocol: "a2a-jsonrpc-v0.3", endpoint: "https://a2a.example/rpc" },
+    task: { prompt: "do work" }, taskId: "local-1", contextId: "ctx",
+    remoteTaskId: "remote-1",
+  });
+  assert.equal(captured.method, "tasks/get");
+  assert.deepEqual(captured.params, { id: "remote-1" });
+  assert.equal(result.status.state, "completed");
+});
+
+test("A2A tasks/get rejects a remote task id mismatch", async () => {
+  const adapter = createA2AJsonRpcAdapter({
+    fetchImpl: async () => new Response(JSON.stringify({
+      jsonrpc: "2.0", id: "local-1",
+      result: { id: "other-remote", status: { state: "working" } },
+    }), { headers: { "content-type": "application/json" } }),
+  });
+  await assert.rejects(() => adapter.execute({
+    agent: { protocol: "a2a-jsonrpc-v0.3", endpoint: "https://a2a.example/rpc" },
+    task: {}, taskId: "local-1", contextId: "ctx", remoteTaskId: "remote-1",
+  }), (error) => error.code === "a2a_remote_task_mismatch");
+});
+
+test("runtime passes persisted remote task id to A2A adapter", async () => {
+  const { db } = runtimeDb({ protocol: "a2a-jsonrpc-v0.3", endpoint: "https://a2a.example/rpc", remoteTaskId: "remote-existing" });
+  let observed = null;
+  const runtime = createTaskRuntime({
+    db,
+    adapters: [{ protocol: "a2a-jsonrpc-v0.3", async execute(input) { observed = input.remoteTaskId; return { status: { state: "completed" } }; } }],
+    now: () => 200,
+  });
+  const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
+  assert.equal(result.status, "completed");
+  assert.equal(observed, "remote-existing");
 });
