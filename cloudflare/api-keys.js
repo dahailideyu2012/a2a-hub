@@ -366,7 +366,7 @@ export async function handleApiKeyRequest(request, db, identity) {
     }
     const rotateMatch = /^\/v1\/api-keys\/([^/]+)\/rotate$/.exec(path);
     if (rotateMatch && request.method === "POST") {
-      if (!has("keys:write")) return apiKeyJson({ error: "insufficient_scope" }, 403);
+      if (!has("keys:write") && !has("keys:admin")) return apiKeyJson({ error: "insufficient_scope" }, 403);
       const keyId = decodeURIComponent(rotateMatch[1]);
       const admin = has("keys:admin");
       if (!admin && identity.keyId !== keyId) return apiKeyJson({ error: "key_rotation_forbidden" }, 403);
