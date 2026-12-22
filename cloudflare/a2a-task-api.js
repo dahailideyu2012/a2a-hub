@@ -105,9 +105,9 @@ export async function cancelTask(db, tenantId, id, now = Math.floor(Date.now() /
   }
   if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("timestamp is invalid");
   const result = await db.batch([
-    db.prepare("UPDATE a2a_tasks SET status='canceled',cancel_requested_at=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status IN ('submitted','input_required') AND EXISTS (SELECT 1 FROM task_outbox WHERE tenant_id=? AND task_id=? AND status='pending')")
-      .bind(now, now, now, tenantId, id, tenantId, id),
-    db.prepare("UPDATE task_outbox SET status='dead',last_error_code='task_cancelled',lease_until=NULL,lease_token=NULL,updated_at=? WHERE tenant_id=? AND task_id=? AND status='pending' AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='canceled')")
+    db.prepare("UPDATE a2a_tasks SET status='canceled',cancel_requested_at=?,updated_at=?,completed_at=? WHERE tenant_id=? AND id=? AND status IN ('submitted','input_required')")
+      .bind(now, now, now, tenantId, id),
+    db.prepare("UPDATE task_outbox SET status='dead',last_error_code='task_cancelled',lease_until=NULL,lease_token=NULL,updated_at=? WHERE tenant_id=? AND task_id=? AND status!='dead' AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='canceled')")
       .bind(now, tenantId, id, tenantId, id),
     db.prepare("UPDATE a2a_tasks SET cancel_requested_at=?,updated_at=? WHERE tenant_id=? AND id=? AND status='working' AND cancel_requested_at IS NULL")
       .bind(now, now, tenantId, id),
