@@ -42,3 +42,17 @@ export async function recordAcceptanceEvidence(db,input){
  return {id:result.id,prNumber,headSha:headSha.toLowerCase(),finalStatus,acceptedAt:result.accepted_at};
 }
 export async function listAcceptanceEvidence(db,{prNumber=null,limit=100}={}){if(prNumber!==null)integer(prNumber,"prNumber",1,10000000);integer(limit,"limit",1,200);const r=await db.prepare("SELECT pr_number,head_sha,base_sha,python_ci_status,js_ci_status,safety_guard_status,workbuddy_status,workbuddy_comment_id,checked_at,accepted_at,final_status FROM acceptance_evidence WHERE (? IS NULL OR pr_number=?) ORDER BY checked_at DESC,id DESC LIMIT ?").bind(prNumber,prNumber,limit).all();return (r.results||[]).map(x=>({prNumber:x.pr_number,headSha:x.head_sha,baseSha:x.base_sha,pythonCiStatus:x.python_ci_status,jsCiStatus:x.js_ci_status,safetyGuardStatus:x.safety_guard_status,workbuddyStatus:x.workbuddy_status,workbuddyCommentId:x.workbuddy_comment_id,checkedAt:x.checked_at,acceptedAt:x.accepted_at,finalStatus:x.final_status}));}
+
+
+const ALERT_TYPES=new Set(["backlog_high","oldest_ready_high","expired_leases","retry_spike","terminal_failures"]);
+const ALERT_EVENT_TYPES=new Set(["opened","updated","resolved"]);
+export async function listSchedulerAlertEvents(db,{afterId=0,lane=null,alertType=null,eventType=null,limit=100}={}){
+ integer(afterId,"afterId",0,Number.MAX_SAFE_INTEGER);
+ if(lane!==null&&!LANES.includes(lane))throw new TypeError("lane is invalid");
+ if(alertType!==null&&!ALERT_TYPES.has(alertType))throw new TypeError("alertType is invalid");
+ if(eventType!==null&&!ALERT_EVENT_TYPES.has(eventType))throw new TypeError("eventType is invalid");
+ integer(limit,"limit",1,200);
+ const result=await db.prepare("SELECT id,lane,alert_type,event_type,current_value,threshold_value,occurred_at FROM scheduler_alert_events WHERE id>? AND (? IS NULL OR lane=?) AND (? IS NULL OR alert_type=?) AND (? IS NULL OR event_type=?) ORDER BY id ASC LIMIT ?").bind(afterId,lane,lane,alertType,alertType,eventType,eventType,limit+1).all();
+ const rows=result.results||[],hasMore=rows.length>limit,items=rows.slice(0,limit).map(x=>({id:Number(x.id),lane:x.lane,alertType:x.alert_type,eventType:x.event_type,currentValue:Number(x.current_value),thresholdValue:Number(x.threshold_value),occurredAt:Number(x.occurred_at)}));
+ return {items,nextAfterId:hasMore&&items.length?items[items.length-1].id:null};
+}
