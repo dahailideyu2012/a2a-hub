@@ -47,3 +47,7 @@ Expired leases are safely returned to ready, or become failed after max_attempts
 - claimReadyAutomationTasks supports optional fixed-lane isolation while preserving global claims when lane is null. claimReadyAutomationTasks, completeAutomationTask, and failAutomationTask are runner-facing primitives, not public HTTP endpoints. Do not expose them until an authenticated, scoped operator/runner interface is separately reviewed.
 - The existing Worker cron schedule is already once per minute; no new cron schedule is introduced.
 - `tickAutomationScheduler(db, now, limits)` accepts independent `recoveryLimit`, `terminalDependencyLimit`, and `promotionLimit` budgets (each an integer from 1 to 500). Defaults remain 100 per phase. All three budgets are validated before the first database call, so one invalid setting cannot leave a partially executed tick. Operators can tune maintenance throughput without changing claim batch limits or cron cadence.
+
+## Alert event audit reader
+
+The read-only alert-event reader pages the append-only `scheduler_alert_events` ledger by ascending numeric ID. Optional lane, alert type and event type filters are validated against fixed allowlists before D1 access and bound identically in SQL. Pages are capped at 200 rows and use limit+1 to return a next cursor only when another row exists. The response exposes event dimensions, values and timestamps only; the internal `alert_key` is never projected.
