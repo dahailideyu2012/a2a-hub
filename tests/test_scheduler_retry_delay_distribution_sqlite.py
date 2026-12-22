@@ -40,7 +40,7 @@ def test_retry_delay_bands_exclude_invalid_and_out_of_window_rows():
         COUNT(*),AVG(retry_at-finished_at),MAX(retry_at-finished_at)
         FROM automation_task_attempts
         WHERE outcome='retry_scheduled' AND retry_at IS NOT NULL AND retry_at>=finished_at
-        AND finished_at>=? AND finished_at<? GROUP BY lane,2 ORDER BY lane,2""",
+        AND finished_at>=? AND finished_at<? GROUP BY lane,2 ORDER BY lane,CASE 2 WHEN 'under_1m' THEN 1 WHEN '1m_to_5m' THEN 2 WHEN '5m_to_30m' THEN 3 ELSE 4 END""",
         (100, 3000),
     ).fetchall()
     assert rows == [
