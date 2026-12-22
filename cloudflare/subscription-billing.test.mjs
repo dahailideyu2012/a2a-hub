@@ -6,7 +6,7 @@ function dbMock({firstRows=[],allRows=[],changes=1,batchResults=[{meta:{changes:
  return {calls,prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this;},async first(){calls.push({kind:"first",sql,args:this.args});return firstRows.shift()??null;},async all(){calls.push({kind:"all",sql,args:this.args});return {results:allRows};},async run(){calls.push({kind:"run",sql,args:this.args});return {meta:{changes}};}};},
   async batch(statements){calls.push(...statements.map(s=>({kind:"batch",sql:s.sql,args:s.args})));return batchResults;}};
 }
-const event={verified:true,provider:"stripe",providerEventId:"evt_123",tenantId:"tenant-1",providerSubscriptionId:"sub_1",type:"subscription.updated",planCode:"pro",status:"active",payloadDigest:"a".repeat(64),currentPeriodStart:100,currentPeriodEnd:200};
+const event={verified:true,provider:"stripe",providerEventId:"evt_123",tenantId:"tenant-1",providerSubscriptionId:"sub_1",type:"subscription.updated",created:120,planCode:"pro",status:"active",payloadDigest:"a".repeat(64),currentPeriodStart:100,currentPeriodEnd:200};
 test("subscription snapshot is always tenant scoped and projects entitlement units",async()=>{
  const db=dbMock({firstRows:[{id:"s1",plan_code:"pro",status:"active",provider:"stripe",provider_subscription_id:"sub1",current_period_start:10,current_period_end:20,cancel_at_period_end:0,canceled_at:null,created_at:1,updated_at:2,included_units:100000}]});
  const out=await getSubscription(db,"tenant-1");
@@ -28,6 +28,17 @@ test("provider event is idempotent and rejects event-id payload collision",async
  const collision=dbMock({changes:0,firstRows:[{tenant_id:"tenant-2",payload_digest:"b".repeat(64),status:"applied"}]});
  await assert.rejects(()=>applyVerifiedSubscriptionEvent(collision,event,150),e=>e.code==="event_conflict");
 });
+test("older provider subscription events are recorded as rejected and cannot regress plan state",async()=>{
+ const db=dbMock({firstRows:[null,{id:"s1",status:"active",provider_event_created_at:200}]});
+ const out=await applyVerifiedSubscriptionEvent(db,{...event,providerEventId:"evt_stale",created:150,planCode:"free",status:"past_due"},250);
+ assert.deepEqual(out,{applied:false,replayed:false,reason:"stale_provider_event"});
+ const writes=db.calls.filter(c=>c.kind==="batch");
+ assert.equal(writes.length,2);
+ assert.match(writes[0].sql,/billing_provider_events/);
+ assert.match(writes[1].sql,/rejection_code='stale_provider_event'/);
+ assert.equal(db.calls.some(c=>c.sql?.startsWith("UPDATE tenants")),false);
+});
+
 test("subscription status transitions reject canceled-to-active resurrection before writes",async()=>{
  const db=dbMock({firstRows:[null,{id:"s1",status:"canceled"}]});
  const out=await applyVerifiedSubscriptionEvent(db,event,150);

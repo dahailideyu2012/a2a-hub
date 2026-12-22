@@ -14,7 +14,7 @@ function safeCurrency(value){if(typeof value!=="string"||!/^[A-Z]{3}$/.test(valu
 
 export async function getSubscription(db,tenantId){
   valid(tenantId,"tenantId");
-  const row=await db.prepare("SELECT s.id,s.plan_code,s.status,s.provider,s.provider_subscription_id,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=? ORDER BY s.updated_at DESC,s.id DESC LIMIT 1").bind(tenantId).first();
+  const row=await db.prepare("SELECT s.id,s.plan_code,s.status,s.provider,s.provider_subscription_id,s.current_period_start,s.current_period_end,s.cancel_at_period_end,s.canceled_at,s.provider_event_created_at,s.created_at,s.updated_at,p.included_units FROM subscriptions s JOIN plan_catalog p ON p.plan_code=s.plan_code WHERE s.tenant_id=? ORDER BY s.updated_at DESC,s.id DESC LIMIT 1").bind(tenantId).first();
   if(!row)return null;
   return {id:row.id,plan:row.plan_code,status:row.status,provider:row.provider,providerSubscriptionId:row.provider_subscription_id,currentPeriodStart:row.current_period_start,currentPeriodEnd:row.current_period_end,cancelAtPeriodEnd:Boolean(row.cancel_at_period_end),canceledAt:row.canceled_at,includedUnits:Number(row.included_units),createdAt:row.created_at,updatedAt:row.updated_at};
 }
@@ -100,6 +100,8 @@ export async function applyVerifiedSubscriptionEvent(db,event,now=Math.floor(Dat
   const periodStart=event.currentPeriodStart??null,periodEnd=event.currentPeriodEnd??null;
   if(periodStart!==null&&(!Number.isSafeInteger(periodStart)||periodStart<0))throw new TypeError("period start is invalid");
   if(periodEnd!==null&&(!Number.isSafeInteger(periodEnd)||periodEnd<=(periodStart??0)))throw new TypeError("period end is invalid");
+  const providerEventCreatedAt=event.providerEventCreatedAt??event.created??now;
+  if(!Number.isSafeInteger(providerEventCreatedAt)||providerEventCreatedAt<1)throw new TypeError("provider event created timestamp is invalid");
   const digest=event.payloadDigest;
   if(typeof digest!=="string"||!/^[a-f0-9]{64}$/.test(digest))throw new TypeError("payload digest must be SHA-256 hex");
 
@@ -113,7 +115,21 @@ export async function applyVerifiedSubscriptionEvent(db,event,now=Math.floor(Dat
   const prior=await readPrior();
   if(prior)return resolvePrior(prior);
 
-  const existing=await db.prepare("SELECT id,status FROM subscriptions WHERE tenant_id=? AND provider=? AND provider_subscription_id=? LIMIT 1").bind(tenantId,provider,providerSubscriptionId).first();
+  const existing=await db.prepare("SELECT id,status,provider_event_created_at FROM subscriptions WHERE tenant_id=? AND provider=? AND provider_subscription_id=? LIMIT 1").bind(tenantId,provider,providerSubscriptionId).first();
+  if(existing && providerEventCreatedAt < Number(existing.provider_event_created_at||0)) {
+    const staleEventId=crypto.randomUUID();
+    const insertStale=db.prepare("INSERT INTO billing_provider_events(id,provider,provider_event_id,tenant_id,event_type,payload_digest,status,received_at) SELECT ?,?,?,?,?,?,'pending',? FROM tenants WHERE id=? AND status='active' ON CONFLICT(provider,provider_event_id) DO NOTHING")
+      .bind(staleEventId,provider,providerEventId,tenantId,typeof event.type==="string"&&event.type.length>0&&event.type.length<=128?event.type:"subscription.updated",digest,now,tenantId);
+    const rejectStale=db.prepare("UPDATE billing_provider_events SET status='rejected',rejection_code='stale_provider_event',processed_at=? WHERE provider=? AND provider_event_id=? AND tenant_id=? AND status='pending' AND changes()=1")
+      .bind(now,provider,providerEventId,tenantId);
+    const staleResults=await db.batch([insertStale,rejectStale]);
+    if(Number(staleResults?.[0]?.meta?.changes||0)!==1 || Number(staleResults?.[1]?.meta?.changes||0)!==1) {
+      const raced=await readPrior();
+      if(raced)return resolvePrior(raced);
+      throw new Error("stale provider event ledger write failed");
+    }
+    return {applied:false,replayed:false,reason:"stale_provider_event"};
+  }
   if(existing&&!TRANSITIONS[existing.status]?.has(status))return {applied:false,replayed:false,reason:"invalid_status_transition"};
 
   const eventId=crypto.randomUUID(),subscriptionId=crypto.randomUUID();
@@ -121,10 +137,10 @@ export async function applyVerifiedSubscriptionEvent(db,event,now=Math.floor(Dat
   const insertEvent=db.prepare("INSERT INTO billing_provider_events(id,provider,provider_event_id,tenant_id,event_type,payload_digest,status,received_at) SELECT ?,?,?,?,?,?,'pending',? FROM tenants WHERE id=? AND status='active' ON CONFLICT(provider,provider_event_id) DO NOTHING")
     .bind(eventId,provider,providerEventId,tenantId,eventType,digest,now,tenantId);
   const applySubscription=existing
-    ? db.prepare("UPDATE subscriptions SET plan_code=?,status=?,current_period_start=?,current_period_end=?,cancel_at_period_end=?,canceled_at=?,updated_at=? WHERE tenant_id=? AND id=? AND status=? AND changes()=1 AND EXISTS (SELECT 1 FROM tenants WHERE id=? AND status='active')")
-      .bind(planCode,status,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,now,tenantId,existing.id,existing.status,tenantId)
-    : db.prepare("INSERT INTO subscriptions(id,tenant_id,plan_code,status,provider,provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end,canceled_at,created_at,updated_at) SELECT ?,id,?,?,?,?,?,?,?,?,?,? FROM tenants WHERE id=? AND status='active' AND changes()=1")
-      .bind(subscriptionId,planCode,status,provider,providerSubscriptionId,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,now,now,tenantId);
+    ? db.prepare("UPDATE subscriptions SET plan_code=?,status=?,current_period_start=?,current_period_end=?,cancel_at_period_end=?,canceled_at=?,provider_event_created_at=?,updated_at=? WHERE tenant_id=? AND id=? AND status=? AND provider_event_created_at<=? AND changes()=1 AND EXISTS (SELECT 1 FROM tenants WHERE id=? AND status='active')")
+      .bind(planCode,status,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,providerEventCreatedAt,now,tenantId,existing.id,existing.status,providerEventCreatedAt,tenantId)
+    : db.prepare("INSERT INTO subscriptions(id,tenant_id,plan_code,status,provider,provider_subscription_id,current_period_start,current_period_end,cancel_at_period_end,canceled_at,provider_event_created_at,created_at,updated_at) SELECT ?,id,?,?,?,?,?,?,?,?,?,?,? FROM tenants WHERE id=? AND status='active' AND changes()=1")
+      .bind(subscriptionId,planCode,status,provider,providerSubscriptionId,periodStart,periodEnd,event.cancelAtPeriodEnd?1:0,status==="canceled"?(event.canceledAt??now):null,providerEventCreatedAt,now,now,tenantId);
   const updateTenant=db.prepare("UPDATE tenants SET plan_code=?,updated_at=? WHERE id=? AND status='active' AND changes()=1")
     .bind(status==="active"||status==="trialing"?planCode:"free",now,tenantId);
   const markApplied=db.prepare("UPDATE billing_provider_events SET status='applied',processed_at=? WHERE provider=? AND provider_event_id=? AND tenant_id=? AND status='pending' AND changes()=1")

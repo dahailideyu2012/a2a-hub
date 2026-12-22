@@ -172,6 +172,7 @@ export async function handleBillingWebhook(
         providerEventId: event.id,
         tenantId: event.tenantId,
         type: event.type,
+        providerEventCreatedAt: event.created,
         payloadDigest,
       }, now);
       if (!result.applied) return json({ error: result.reason || "subscription_event_rejected" }, 409);
