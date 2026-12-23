@@ -29,7 +29,7 @@ UPDATE_SUBSCRIPTION = """UPDATE subscriptions SET status=?,
 def database():
     db = sqlite3.connect(":memory:")
     db.execute("PRAGMA foreign_keys=ON")
-    for name in ("0001_commercial_core.sql", "0009_subscription_billing"):
+    for name in ("0001_commercial_core.sql", "0009_subscription_billing.sql", "0014_billing_event_ordering.sql"):
         db.executescript((MIGRATIONS / name).read_text(encoding="utf-8"))
     return db
 
