@@ -19,7 +19,7 @@ test("ignores exact duplicate event replay and rejects payload digest conflicts"
 });
 test("rejects older events and deterministic same-timestamp regressions", () => {
   assert.equal(classifyProviderBillingEvent(current, { ...event, eventId: "evt-4", createdAt: 99 }).reason, "stale_provider_event");
-  assert.equal(classifyProviderBillingEvent(current, { ...event, createdAt: 100, eventId: "evt-1" }).reason, "stale_provider_event");
+  assert.equal(classifyProviderBillingEvent(current, { ...event, createdAt: 100, eventId: "evt-2" }).reason, "stale_provider_event");
   assert.equal(classifyProviderBillingEvent(current, { ...event, createdAt: 100, eventId: "evt-3" }).action, "apply");
 });
 test("isolates provider watermarks and rejects cross-provider substitution", () => {
