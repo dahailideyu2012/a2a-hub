@@ -111,14 +111,14 @@ export async function claimReadyAutomationTasks(db, owner, {
   if (lane !== null && !LANES.has(lane)) throw new TypeError("lane is invalid");
   const leaseExpiresAt = addSafeSeconds(now, leaseSeconds, "lease expiry");
   const rows = await db.prepare(
-    "UPDATE automation_tasks SET status='leased',attempt_count=attempt_count+1,lease_owner=?,lease_token=lower(hex(randomblob(16))),lease_expires_at=?,updated_at=? WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='ready' AND t.available_at<=? AND (? IS NULL OR t.lane=?) AND NOT EXISTS (SELECT 1 FROM json_each(t.dependency_keys_json) d LEFT JOIN automation_tasks dep ON dep.task_key=d.value WHERE dep.id IS NULL OR dep.status!='completed') ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?) RETURNING id,task_key,lane,title,description,priority,payload_json,attempt_count,max_attempts,lease_token,lease_expires_at"
+    "UPDATE automation_tasks SET status='leased',attempt_count=attempt_count+1,lease_generation=lease_generation+1,lease_owner=?,lease_token=lower(hex(randomblob(16))),lease_expires_at=?,updated_at=? WHERE id IN (SELECT t.id FROM automation_tasks t WHERE t.status='ready' AND t.available_at<=? AND (? IS NULL OR t.lane=?) AND NOT EXISTS (SELECT 1 FROM json_each(t.dependency_keys_json) d LEFT JOIN automation_tasks dep ON dep.task_key=d.value WHERE dep.id IS NULL OR dep.status!='completed') ORDER BY t.priority DESC,t.created_at,t.id LIMIT ?) RETURNING id,task_key,lane,title,description,priority,payload_json,attempt_count,max_attempts,lease_token,lease_expires_at,lease_generation"
   ).bind(owner, leaseExpiresAt, now, now, lane, lane, limit).all();
   return (rows.results || []).map((row) => ({
     id: row.id, taskKey: row.task_key, lane: row.lane, title: row.title,
     description: row.description, priority: row.priority,
     payload: JSON.parse(row.payload_json), attempt: row.attempt_count,
     maxAttempts: row.max_attempts, leaseToken: row.lease_token,
-    leaseExpiresAt: row.lease_expires_at,
+    leaseExpiresAt: row.lease_expires_at, leaseGeneration: row.lease_generation,
   }));
 }
 
