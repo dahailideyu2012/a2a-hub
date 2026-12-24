@@ -1,0 +1,5 @@
+# T1878–T1882 — Tenant-scoped pinned outbound Agent transport
+
+Adds a fail-closed transport boundary for outbound Agent requests. Every request requires a tenant-specific exact-host allowlist, a DNS resolver, and an injected pinned transport. All returned IPv4 answers are validated as public, duplicate-free, bounded, and deterministically sorted; the transport receives the exact selected address, TLS server name, tenant identity, and `redirect: manual`. Redirects are manually followed only after rechecking HTTPS, same-origin, allowlist membership, DNS answers, and loop/length bounds.
+
+There is intentionally no fallback to global `fetch()`. A transport adapter that ignores the supplied IP or fails to preserve TLS hostname verification violates this module's contract. Cloudflare Workers' ordinary `fetch` API does not expose a supported socket-level IP pinning control; therefore this module does not claim the built-in Worker runtime can satisfy the injected transport contract without a separately approved egress connector. The safe default is to fail closed. IPv6 is rejected pending a complete IPv6 special-range policy and transport implementation.
