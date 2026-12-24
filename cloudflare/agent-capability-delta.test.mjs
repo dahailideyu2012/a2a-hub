@@ -1,0 +1,9 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { applyCapabilityDelta } from "./agent-capability-delta.js";
+const current={revision:4,capabilities:[{id:"chat",version:"1"},{id:"search",version:"1"}]};
+test("applies upserts and explicit removals atomically with monotonic revision",()=>{const r=applyCapabilityDelta(current,{baseRevision:4,revision:5,upsert:[{id:"chat",version:"2"},{id:"files",version:"1"}],remove:["search"]});assert.equal(r.applied,true);assert.deepEqual(r.snapshot,{revision:5,capabilities:[{id:"chat",version:"2"},{id:"files",version:"1"}]});assert.deepEqual(r.removed,["search"]);assert.equal(current.capabilities[0].version,"1");});
+test("rejects stale revisions and reports base mismatch without mutation",()=>{assert.equal(applyCapabilityDelta(current,{baseRevision:4,revision:4}).reason,"stale_revision");assert.equal(applyCapabilityDelta(current,{baseRevision:3,revision:5}).reason,"base_revision_mismatch");});
+test("rejects duplicate, overlapping and malformed changes",()=>{assert.throws(()=>applyCapabilityDelta(current,{baseRevision:4,revision:5,upsert:[{id:"x"},{id:"x"}]}),/duplicate/);assert.throws(()=>applyCapabilityDelta(current,{baseRevision:4,revision:5,upsert:[{id:"x"}],remove:["x"]}),/invalid/);assert.throws(()=>applyCapabilityDelta(current,{baseRevision:4,revision:5,remove:["../x"]}),/invalid/);});
+test("bounds delta size and capability payloads",()=>{assert.throws(()=>applyCapabilityDelta(current,{baseRevision:4,revision:5,upsert:Array(501).fill({id:"x"})}),/size/);assert.throws(()=>applyCapabilityDelta(current,{baseRevision:4,revision:5,upsert:[{id:"x",data:"x".repeat(9000)}]}),/8 KiB/);});
+test("sorts resulting capabilities deterministically",()=>{const r=applyCapabilityDelta(current,{baseRevision:4,revision:6,upsert:[{id:"z"},{id:"a"}]});assert.deepEqual(r.snapshot.capabilities.map(x=>x.id),["a","chat","search","z"]);});
