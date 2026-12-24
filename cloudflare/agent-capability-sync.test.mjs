@@ -7,7 +7,7 @@ function database({ currentRevision = 2, currentJson = '[{"id":"chat","version":
   return {
     calls,
     prepare(sql) {
-      return { bind(...args) { return {
+      return { sql, bind(...args) { return {
         first: async () => {
           calls.push({ sql, args, kind: "first" });
           if (sql.startsWith("SELECT remote_capability_revision")) return { remote_capability_revision: currentRevision, remote_capabilities_json: currentJson };
