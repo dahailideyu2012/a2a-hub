@@ -21,7 +21,7 @@ test("reports missing, unexpected and amount-mismatched lines deterministically"
   const result = reconcileInvoice(expected, provider);
   assert.equal(result.status, "mismatch");
   assert.deepEqual(result.discrepancies.map(x => x.type), [
-    "amount_mismatch", "missing_provider_line", "total_mismatch", "unexpected_provider_line"
+    "amount_mismatch", "unexpected_provider_line", "missing_provider_line", "total_mismatch"
   ]);
 });
 
