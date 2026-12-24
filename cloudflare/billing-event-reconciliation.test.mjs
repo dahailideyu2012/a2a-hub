@@ -51,7 +51,7 @@ test("snapshot ordering uses provider event watermark, never local updated_at", 
   assert.match(update.sql, /NOT EXISTS\(SELECT 1 FROM billing_event_ordering newer/);
   assert.doesNotMatch(update.sql, /updated_at<=/);
   assert.equal(update.args[17], 100);
-  assert.equal(update.args[20], "evt-1");
+  assert.equal(update.args[21], "evt-1");
   assert.match(update.sql, /newer\.provider=\?/);
 });
 
