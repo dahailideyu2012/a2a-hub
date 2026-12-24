@@ -7,6 +7,8 @@ test("creates a bounded request envelope bound to tenant, Agent and HTTPS origin
   assert.equal(request.targetOrigin, "https://agent.example");
   assert.equal(request.payloadBytes, new TextEncoder().encode(JSON.stringify(input.payload)).byteLength);
   assert.equal(Object.isFrozen(request), true);
+  assert.equal(Object.isFrozen(request.payload), true);
+  assert.equal(Object.isFrozen(request.payload.taskId), true);
 });
 test("rejects credentials, fragments, non-HTTPS targets and oversized payloads", () => {
   for (const targetUrl of ["http://agent.example", "https://user:pass@agent.example", "https://agent.example/#x"]) {
