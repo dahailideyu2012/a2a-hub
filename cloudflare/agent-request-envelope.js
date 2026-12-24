@@ -17,6 +17,13 @@ function encodedSize(value) {
 }
 function validateIdentity(value, name) { if (typeof value !== "string" || !ID.test(value)) throw new TypeError(name + " is invalid"); }
 function cloneJson(value) { return JSON.parse(JSON.stringify(value)); }
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
 export function createAgentRequestEnvelope({ tenantId, agentId, requestId, method, targetUrl, issuedAt, expiresAt, payload } = {}) {
   validateIdentity(tenantId, "tenantId"); validateIdentity(agentId, "agentId"); validateIdentity(requestId, "requestId");
   if (typeof method !== "string" || !METHOD.test(method)) throw new TypeError("method is invalid");
@@ -26,7 +33,7 @@ export function createAgentRequestEnvelope({ tenantId, agentId, requestId, metho
   const copied = cloneJson(payload);
   const payloadBytes = encodedSize(copied);
   if (payloadBytes > MAX_BYTES) throw new RangeError("payload exceeds 32 KiB");
-  return Object.freeze({ version: 1, tenantId, agentId, requestId, method, targetOrigin: target.origin, targetUrl: target.href, issuedAt, expiresAt, payload: Object.freeze(copied), payloadBytes });
+  return Object.freeze({ version: 1, tenantId, agentId, requestId, method, targetOrigin: target.origin, targetUrl: target.href, issuedAt, expiresAt, payload: deepFreeze(copied), payloadBytes });
 }
 export function validateAgentResponseEnvelope(request, response, { now, maxResponseBytes = MAX_BYTES } = {}) {
   if (!plain(request) || request.version !== 1 || !plain(response)) throw new TypeError("request or response envelope is invalid");
