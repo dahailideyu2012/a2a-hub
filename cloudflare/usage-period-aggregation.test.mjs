@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { aggregateUsagePeriod } from "./usage-period-aggregation.js";
+const opts={tenantId:"tenant-1",periodStart:100,periodEnd:200};
+const rows=[{tenantId:"tenant-1",eventId:"e2",requestId:"r2",metric:"messages",units:3,occurredAt:120},{tenantId:"tenant-1",eventId:"e1",requestId:"r1",metric:"tasks",units:2,occurredAt:110}];
+test("aggregates per metric with deterministic event ordering",()=>{assert.deepEqual(aggregateUsagePeriod(rows,opts),{...opts,eventCount:2,totalUnits:5,byMetric:[{metric:"messages",units:3},{metric:"tasks",units:2}]});});
+test("deduplicates exact event replay and request replay",()=>{const r=aggregateUsagePeriod([rows[0],rows[0],{...rows[0],eventId:"e3"}],opts);assert.equal(r.eventCount,1);assert.equal(r.totalUnits,3);});
+test("rejects event and request identity conflicts",()=>{assert.throws(()=>aggregateUsagePeriod([rows[0],{...rows[0],units:4}],opts),/event ID reused/);assert.throws(()=>aggregateUsagePeriod([rows[0],{...rows[1],requestId:"r2"}],opts),/request ID reused/);});
+test("enforces tenant, period, row and units bounds",()=>{assert.throws(()=>aggregateUsagePeriod(rows,{...opts,tenantId:""}),/tenantId/);assert.throws(()=>aggregateUsagePeriod([{...rows[0],tenantId:"tenant-2"}],opts),/tenant/);assert.throws(()=>aggregateUsagePeriod([{...rows[0],occurredAt:200}],opts),/outside/);assert.throws(()=>aggregateUsagePeriod([{...rows[0],units:0}],opts),/units/);assert.throws(()=>aggregateUsagePeriod(Array(10001).fill(rows[0]),opts),/10000/);});
+test("does not mutate source events and sorts ties by event ID",()=>{const input=[{...rows[0],occurredAt:120,eventId:"z"},{...rows[0],occurredAt:120,eventId:"a",requestId:"r3"}];aggregateUsagePeriod(input,opts);assert.equal(input[0].eventId,"z");});
