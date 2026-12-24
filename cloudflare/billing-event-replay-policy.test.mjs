@@ -18,7 +18,7 @@ test("ignores exact duplicate event replay and rejects payload digest conflicts"
   assert.equal(classifyProviderBillingEvent(current, { ...current.knownEvents[0], payloadDigest: digestB }).reason, "event_payload_conflict");
 });
 test("rejects older events and deterministic same-timestamp regressions", () => {
-  assert.equal(classifyProviderBillingEvent(current, { ...event, createdAt: 99 }).reason, "stale_provider_event");
+  assert.equal(classifyProviderBillingEvent(current, { ...event, eventId: "evt-4", createdAt: 99 }).reason, "stale_provider_event");
   assert.equal(classifyProviderBillingEvent(current, { ...event, createdAt: 100, eventId: "evt-1" }).reason, "stale_provider_event");
   assert.equal(classifyProviderBillingEvent(current, { ...event, createdAt: 100, eventId: "evt-3" }).action, "apply");
 });
