@@ -8,6 +8,8 @@ function database({ currentRevision = 2, currentJson = '[{"id":"chat","version":
     calls,
     prepare(sql) {
       return { sql, bind(...args) { return {
+        sql,
+        args,
         first: async () => {
           calls.push({ sql, args, kind: "first" });
           if (sql.startsWith("SELECT remote_capability_revision")) return { remote_capability_revision: currentRevision, remote_capabilities_json: currentJson };
@@ -29,7 +31,7 @@ test("persists a newer canonical snapshot and records removed capabilities", asy
   const result = await syncRemoteCapabilitySnapshot(db, base);
   assert.deepEqual(result, { applied: true, reason: null, revision: 3, removed: ["search"] });
   const batch = db.calls.find(x => x.kind === "batch");
-  assert.match(batch.sql[0], /tenant_id=\? AND id=\? AND status='active' AND remote_capability_revision<\?/);
+  assert.match(batch.sql[0], /tenant_id=\\? AND id=\\? AND status='active' AND remote_capability_revision<\\?/);
   assert.match(batch.sql[1], /agent_capability_sync_events/);
 });
 
@@ -49,5 +51,5 @@ test("treats identical revision replay as idempotent", async () => {
 test("rejects malformed identity, duplicate capabilities, and header injection", async () => {
   await assert.rejects(() => syncRemoteCapabilitySnapshot(database(), { ...base, tenantId: "../other" }), /tenantId/);
   await assert.rejects(() => syncRemoteCapabilitySnapshot(database(), { ...base, capabilities: [{ id: "x", version: "1" }, { id: "x", version: "2" }] }), /duplicate/);
-  await assert.rejects(() => syncRemoteCapabilitySnapshot(database(), { ...base, etag: "x\r\nInjected: yes" }), /etag/);
+  await assert.rejects(() => syncRemoteCapabilitySnapshot(database(), { ...base, etag: "x\\r\\nInjected: yes" }), /etag/);
 });
