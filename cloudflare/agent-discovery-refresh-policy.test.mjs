@@ -17,9 +17,9 @@ test("requests conditional refresh when an ETag exists and the card expires", ()
 });
 
 test("uses bounded stale-if-error only inside the configured stale window", () => {
-  const result = decideAgentCardRefresh({ ...base, now: 2400, lastFailureAt: 2399 });
+  const result = decideAgentCardRefresh({ ...base, now: 2400, lastFailureAt: 2400 });
   assert.equal(result.action, "use_stale");
-  const expired = decideAgentCardRefresh({ ...base, now: 90000, lastFailureAt: 89999 });
+  const expired = decideAgentCardRefresh({ ...base, now: 90000, lastFailureAt: 90000 });
   assert.equal(expired.action, "defer");
 });
 
