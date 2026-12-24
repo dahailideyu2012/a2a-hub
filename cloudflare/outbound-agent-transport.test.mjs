@@ -20,6 +20,14 @@ test("rejects private DNS answers and tenant-disallowed hosts before transport",
   assert.equal(calls, 0);
 });
 
+test("rejects IANA documentation and benchmarking ranges from DNS answers", async () => {
+  for (const address of ["192.88.99.1", "198.18.0.1", "198.51.100.1", "203.0.113.1"]) {
+    await assert.rejects(() => fetchOutboundAgent("https://agent.example.com/card", {
+      ...base, resolveDns: async () => [address],
+    }), /non-public/);
+  }
+});
+
 test("revalidates each redirect and rejects cross-origin, downgrade, and loops", async () => {
   let n = 0;
   const redirect = new Response(null, { status: 302, headers: { location: "/next" } });
