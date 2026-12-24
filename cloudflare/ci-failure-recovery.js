@@ -7,7 +7,7 @@ export function planExactHeadJobRecovery({ expectedHeadSha, currentHeadSha, work
   if (expectedHeadSha.toLowerCase() !== currentHeadSha.toLowerCase()) return { allowed: false, reason: "head_mismatch", retryJobIds: [], skipped: [] };
   const seen = new Set(), retryJobIds = [], skipped = [];
   for (const job of jobs) {
-    if (!job || !Number.isSafeInteger(job.id) || job.id < 1 || typeof job.conclusion !== "string") throw new TypeError("job is invalid");
+    if (!job || !Number.isSafeInteger(job.id) || job.id < 1 || (job.conclusion !== null && job.conclusion !== undefined && typeof job.conclusion !== "string")) throw new TypeError("job is invalid");
     if (seen.has(job.id)) throw new TypeError("duplicate job id");
     seen.add(job.id);
     if (job.conclusion === "failure" || job.conclusion === "cancelled") retryJobIds.push(job.id);
