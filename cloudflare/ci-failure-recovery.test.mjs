@@ -4,7 +4,7 @@ import { planExactHeadJobRecovery, evaluateExactHeadAcceptance } from "./ci-fail
 const sha = "a".repeat(40);
 test("retries only failed or cancelled jobs on the exact current SHA", () => {
   const result = planExactHeadJobRecovery({ expectedHeadSha: sha, currentHeadSha: sha, workflowRunId: 10, jobs: [
-    { id: 3, conclusion: "success" }, { id: 2, conclusion: "cancelled" }, { id: 1, conclusion: "failure" }, { id: 4, conclusion: "queued" }
+    { id: 3, conclusion: "success" }, { id: 2, conclusion: "cancelled" }, { id: 1, conclusion: "failure" }, { id: 4, conclusion: null }
   ] });
   assert.deepEqual(result.retryJobIds, [1, 2]);
   assert.equal(result.skipped.length, 2);
