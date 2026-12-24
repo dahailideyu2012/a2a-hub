@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createAgentRequestEnvelope, validateAgentResponseEnvelope } from "./agent-request-envelope.js";
-const input = { tenantId: "tenant-a", agentId: "agent-a", requestId: "req-1", method: "tasks.send", targetUrl: "https://agent.example/a2a", issuedAt: 100, expiresAt: 200, payload: { taskId: "task-1" } };
+const input = { tenantId: "tenant-a", agentId: "agent-a", requestId: "req-1", method: "tasks.send", targetUrl: "https://agent.example/a2a", issuedAt: 100, expiresAt: 200, payload: { taskId: "task-1", metadata: { mode: "fast" } } };
 test("creates a bounded request envelope bound to tenant, Agent and HTTPS origin", () => {
   const request = createAgentRequestEnvelope(input);
   assert.equal(request.targetOrigin, "https://agent.example");
   assert.equal(request.payloadBytes, new TextEncoder().encode(JSON.stringify(input.payload)).byteLength);
   assert.equal(Object.isFrozen(request), true);
   assert.equal(Object.isFrozen(request.payload), true);
-  assert.equal(Object.isFrozen(request.payload.taskId), true);
+  assert.equal(Object.isFrozen(request.payload.metadata), true);
 });
 test("rejects credentials, fragments, non-HTTPS targets and oversized payloads", () => {
   for (const targetUrl of ["http://agent.example", "https://user:pass@agent.example", "https://agent.example/#x"]) {
