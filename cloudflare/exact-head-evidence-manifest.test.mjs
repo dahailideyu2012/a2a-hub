@@ -13,7 +13,7 @@ test("creates and verifies a canonical exact-head evidence digest",async()=>{
 test("rejects missing, failed or mismatched exact-head evidence",async()=>{
  await assert.rejects(()=>createExactHeadEvidenceManifest({...input,checks:{...input.checks,python:{...input.checks.python,headSha:base}}}),/exact-head/);
  await assert.rejects(()=>createExactHeadEvidenceManifest({...input,workbuddy:{...input.workbuddy,status:"BLOCKED"}}),/WorkBuddy/);
- await assert.rejects(()=>createExactHeadEvidenceManifest({...input,checks:{...input.checks,safetyGuard:{...input.checks.safetyGuard,conclusion:"cancelled"}}),/exact-head/);
+ await assert.rejects(()=>createExactHeadEvidenceManifest({...input,checks:{...input.checks,safetyGuard:{...input.checks.safetyGuard,conclusion:"cancelled"}}}),/exact-head/);
 });
 test("detects manifest tampering and non-canonical payloads",async()=>{
  const manifest=await createExactHeadEvidenceManifest(input);
