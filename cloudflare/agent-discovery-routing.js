@@ -24,7 +24,7 @@ export function routeAgentCandidates({ tenantId, requiredSkills, candidates, now
   for (const candidate of candidates) {
     if (!plain(candidate) || candidate.tenantId !== tenantId || candidate.enabled !== true) continue;
     if (typeof candidate.agentId !== "string" || !ID.test(candidate.agentId)) continue;
-    if (!Number.isSafeInteger(candidate.lastSeenAt) || candidate.lastSeenAt > now || now - candidate.lastSeenAt > maxAgeSeconds) continue;
+    if (!Number.isSafeInteger(candidate.lastSeenAt) || candidate.lastSeenAt < 0 || candidate.lastSeenAt > now || now - candidate.lastSeenAt > maxAgeSeconds) continue;
     let skills;
     try { skills = normalizeSkills(candidate.skills); } catch { continue; }
     const matched = required.filter(skill => skills.includes(skill));
