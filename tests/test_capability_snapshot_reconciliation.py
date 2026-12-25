@@ -28,7 +28,8 @@ def test_stale_gap_identity_and_observation_regression():
 
 
 def test_expiry_future_ttl_and_digest_tampering():
-    assert reconcile(current=None, incoming=snap(expires_at=100), now=100)["reason"] == "snapshot_expired"
+    expired = snap(observed_at=50, expires_at=100)
+    assert reconcile(current=None, incoming=expired, now=100)["reason"] == "snapshot_expired"
     assert reconcile(current=None, incoming=snap(observed_at=200), now=100)["reason"] == "snapshot_from_future"
     assert reconcile(current=None, incoming=snap(expires_at=90000), now=100)["reason"] == "snapshot_ttl_exceeds_policy"
     tampered = {**snap(), "capabilities": ["tasks.admin"]}
