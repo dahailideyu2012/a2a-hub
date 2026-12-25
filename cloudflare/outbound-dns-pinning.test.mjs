@@ -10,6 +10,8 @@ test("creates a short-lived immutable pin set for canonical public IPv4 answers"
 test("rejects private, special, non-canonical, IPv6 and duplicate DNS answers",()=>{
  for(const address of ["127.0.0.1","10.0.0.1","169.254.1.1","192.168.1.2","100.64.0.1","224.0.0.1","::1","01.2.3.4"])
   assert.throws(()=>createOutboundDnsPinSet({hostname:"agent.example",addresses:[address],resolvedAt:1,expiresAt:2}),/public IPv4|canonical IPv4/);
+ assert.throws(()=>createOutboundDnsPinSet({hostname:"agent.example",addresses:["10.255.255.255"],resolvedAt:1,expiresAt:2}),/public IPv4/);
+ assert.doesNotThrow(()=>createOutboundDnsPinSet({hostname:"agent.example",addresses:["11.0.0.1"],resolvedAt:1,expiresAt:2}));
  assert.throws(()=>createOutboundDnsPinSet({hostname:"agent.example",addresses:["8.8.8.8","8.8.8.8"],resolvedAt:1,expiresAt:2}),/duplicate/);
 });
 test("rejects changed DNS sets, host mismatch and expired pins",()=>{
