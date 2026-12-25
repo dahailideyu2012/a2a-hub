@@ -1,0 +1,9 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {evaluateTaskClaimEligibility as evaluate} from "./task-claim-eligibility.js";
+const task={taskId:"job1",tenantId:"tenant1",status:"ready",availableAt:10,attemptCount:1,maxAttempts:3,claimGeneration:4};
+const worker={workerId:"worker1",tenantId:"tenant1",enabled:true};
+test("allows eligible task and increments attempt and fencing generation",()=>{const r=evaluate({task,worker,dependencies:[{taskId:"dep1",tenantId:"tenant1",status:"completed"}],now:10});assert.equal(r.allowed,true);assert.equal(r.nextAttempt,2);assert.equal(r.nextGeneration,5);});
+test("rejects tenant mismatch, disabled worker and unsatisfied dependencies",()=>{assert.equal(evaluate({task,worker:{...worker,tenantId:"tenant2"},now:10}).reason,"tenant_mismatch");assert.equal(evaluate({task,worker:{...worker,enabled:false},now:10}).reason,"identity_or_worker_invalid");assert.equal(evaluate({task,worker,dependencies:[{taskId:"dep1",tenantId:"tenant2",status:"completed"}],now:10}).reason,"dependency_not_satisfied");});
+test("enforces availability, attempt budget and active lease boundary",()=>{assert.equal(evaluate({task:{...task,availableAt:11},worker,now:10}).reason,"task_not_available");assert.equal(evaluate({task:{...task,attemptCount:3},worker,now:10}).reason,"attempt_budget_exhausted");assert.equal(evaluate({task,worker,lease:{expiresAt:11,generation:4},now:10}).reason,"lease_still_active");assert.equal(evaluate({task,worker,lease:{expiresAt:10,generation:4},now:10}).allowed,true);});
+test("rejects stale lease generations and malformed task input",()=>{assert.equal(evaluate({task,worker,lease:{expiresAt:10,generation:3},now:10}).reason,"lease_generation_mismatch");assert.equal(evaluate({task:{...task,claimGeneration:Number.MAX_SAFE_INTEGER},worker,now:10}).reason,"claim_generation_invalid");assert.equal(evaluate({task:null,worker,now:10}).reason,"input_invalid");});
