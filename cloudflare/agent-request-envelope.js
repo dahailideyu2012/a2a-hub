@@ -39,7 +39,7 @@ export function validateAgentResponseEnvelope(request, response, { now, maxRespo
   if (!plain(request) || request.version !== 1 || !plain(response)) throw new TypeError("request or response envelope is invalid");
   if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("now is invalid");
   if (request.tenantId !== response.tenantId || request.agentId !== response.agentId || request.requestId !== response.requestId || request.targetOrigin !== response.targetOrigin) return { valid: false, reason: "correlation_mismatch" };
-  if (!Number.isSafeInteger(response.receivedAt) || response.receivedAt < request.issuedAt || response.receivedAt > request.expiresAt || now > request.expiresAt) return { valid: false, reason: "request_expired" };
+  if (!Number.isSafeInteger(response.receivedAt) || response.receivedAt < request.issuedAt || response.receivedAt > now || response.receivedAt > request.expiresAt || now > request.expiresAt) return { valid: false, reason: "request_expired" };
   if (!Number.isInteger(response.status) || response.status < 100 || response.status > 599 || !plain(response.payload)) return { valid: false, reason: "response_shape_invalid" };
   const bytes = encodedSize(response.payload);
   if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1 || maxResponseBytes > MAX_BYTES || bytes > maxResponseBytes) return { valid: false, reason: "response_too_large" };
