@@ -16,6 +16,9 @@ test("provides deterministic ordering for same-timestamp events", () => {
   const input = [event("evt-z", 10, { sequence: 1 }), event("evt-a", 10, { sequence: 1 }), event("evt-0", 9)];
   assert.deepEqual(orderBillingProviderEvents(input).map(x => x.eventId), ["evt-0", "evt-a", "evt-z"]);
   assert.equal(compareBillingProviderEvents(event("a", 1), event("b", 1)) < 0, true);
+  assert.deepEqual(classifyBillingProviderEvent({ current: event("evt-z", 10), incoming: event("evt-a", 10) }), { action: "ignore", reason: "deterministic_tie_break" });
+  assert.deepEqual(classifyBillingProviderEvent({ current: event("evt-a", 10), incoming: event("evt-z", 10) }), { action: "apply", reason: "newer_event" });
+  assert.deepEqual(classifyBillingProviderEvent({ current: event("evt-a", 10, { sequence: 2 }), incoming: event("evt-z", 10, { sequence: 1 }) }), { action: "ignore", reason: "stale_sequence" });
 });
 test("rejects malformed identifiers, digests and timestamps", () => {
   assert.throws(() => classifyBillingProviderEvent({ incoming: event("bad id", 1) }), /eventId/);
