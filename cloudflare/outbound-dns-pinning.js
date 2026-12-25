@@ -1,7 +1,7 @@
 const HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/;
 function integer(value, name, min = 0, max = Number.MAX_SAFE_INTEGER) { if (!Number.isSafeInteger(value) || value < min || value > max) throw new RangeError(name + " is invalid"); }
 function ipv4(value) {
-  if (typeof value !== "string") throw new TypeError("DNS address must be IPv4");
+  if (typeof value !== "string") throw new TypeError("DNS address must be canonical public IPv4");
   const parts=value.split(".");
   if (parts.length!==4 || parts.some(p=>!/^0$|^[1-9][0-9]{0,2}$/.test(p) || Number(p)>255)) throw new TypeError("DNS address must be canonical IPv4");
   return parts.map(Number);
