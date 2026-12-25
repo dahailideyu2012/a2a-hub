@@ -1,4 +1,4 @@
-"""Pure tenant-scoped usage event accounting with idempotency protection."""
+"""Pure tenant-scoped usage event accounting with collision-safe idempotency keys."""
 
 def apply_usage_event(ledger, event):
     if not isinstance(ledger, dict) or not isinstance(event, dict):
@@ -13,15 +13,22 @@ def apply_usage_event(ledger, event):
     totals = ledger.get("totals", {})
     if not isinstance(events, dict) or not isinstance(totals, dict):
         return {"accepted": False, "reason": "ledger_invalid", "ledger": ledger}
-    key = tenant + ":" + event_id
+    key = (tenant, event_id)
     canonical = (metric, units)
     if key in events:
-        if tuple(events[key]) == canonical:
+        try:
+            existing = tuple(events[key])
+        except TypeError:
+            return {"accepted": False, "reason": "ledger_invalid", "ledger": ledger}
+        if existing == canonical:
             return {"accepted": True, "reason": "duplicate_ignored", "ledger": ledger}
         return {"accepted": False, "reason": "event_conflict", "ledger": ledger}
     next_events = dict(events)
     next_totals = dict(totals)
-    total_key = tenant + ":" + metric
+    total_key = (tenant, metric)
+    current_total = next_totals.get(total_key, 0)
+    if isinstance(current_total, bool) or not isinstance(current_total, int) or current_total < 0:
+        return {"accepted": False, "reason": "ledger_invalid", "ledger": ledger}
     next_events[key] = canonical
-    next_totals[total_key] = next_totals.get(total_key, 0) + units
+    next_totals[total_key] = current_total + units
     return {"accepted": True, "reason": "usage_recorded", "ledger": {"events": next_events, "totals": next_totals}}

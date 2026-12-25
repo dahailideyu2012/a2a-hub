@@ -10,7 +10,7 @@ def event(**overrides):
 def test_records_usage_and_ignores_exact_replay():
     first = apply_usage_event({"events": {}, "totals": {}}, event())
     again = apply_usage_event(first["ledger"], event())
-    assert first["ledger"]["totals"]["t1:tokens"] == 25
+    assert first["ledger"]["totals"][("t1", "tokens")] == 25
     assert again["reason"] == "duplicate_ignored"
     assert again["ledger"] == first["ledger"]
 
@@ -18,8 +18,15 @@ def test_records_usage_and_ignores_exact_replay():
 def test_isolates_tenants_and_rejects_event_id_conflicts():
     first = apply_usage_event({"events": {}, "totals": {}}, event())
     other = apply_usage_event(first["ledger"], event(tenant_id="t2"))
-    assert other["ledger"]["totals"]["t2:tokens"] == 25
+    assert other["ledger"]["totals"][("t2", "tokens")] == 25
     assert apply_usage_event(first["ledger"], event(units=26))["reason"] == "event_conflict"
+
+
+def test_composite_keys_cannot_collide_across_tenant_boundaries():
+    first = apply_usage_event({"events": {}, "totals": {}}, event(tenant_id="a:b", event_id="c"))
+    second = apply_usage_event(first["ledger"], event(tenant_id="a", event_id="b:c"))
+    assert second["reason"] == "usage_recorded"
+    assert len(second["ledger"]["events"]) == 2
 
 
 def test_rejects_invalid_or_nonpositive_usage():
