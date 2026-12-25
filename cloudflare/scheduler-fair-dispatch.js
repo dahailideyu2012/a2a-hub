@@ -18,7 +18,7 @@ export function selectFairDispatchBatch({candidates,tenantWeights={},currentScor
  }
  for(const q of queues.values())q.sort((a,b)=>(b.priority??0)-(a.priority??0)||a.enqueuedAt-b.enqueuedAt||a.taskId.localeCompare(b.taskId,"en"));
  const tenants=[...queues.keys()].sort(),weights=new Map(),scores=new Map();
- for(const tenant of tenants){weights.set(tenant,tenantWeights[tenant]??1);scores.set(tenant,currentScores[tenant]??0);}
+ for(const tenant of tenants){weights.set(tenant,Object.hasOwn(tenantWeights,tenant)?tenantWeights[tenant]:1);scores.set(tenant,Object.hasOwn(currentScores,tenant)?currentScores[tenant]:0);}
  const selected=[];
  while(selected.length<limit&&tenants.some(t=>queues.get(t).length>0)){
   const active=tenants.filter(t=>queues.get(t).length>0),totalWeight=active.reduce((sum,t)=>sum+weights.get(t),0);
