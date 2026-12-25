@@ -12,7 +12,7 @@ function validThresholds(v){
  return Object.values(MAP).every(([low,high])=>int(v[low],1)&&int(v[high],1)&&v[high]>v[low])&&v.criticalFailureRateBps<=10000;
 }
 export function classifySchedulerOperationalHealth({queueDepth,oldestQueuedAgeSeconds,expiredLeaseCount,failedDispatches,totalDispatches,thresholds=DEFAULTS}={}){
- if(![queueDepth,oldestQueuedAgeSeconds,expiredLeaseCount,failedDispatches,totalDispatches].every(int)||failedDispatches>totalDispatches||!validThresholds(thresholds))return deny("metrics_invalid");
+ if(![queueDepth,oldestQueuedAgeSeconds,expiredLeaseCount,failedDispatches,totalDispatches].every(value => int(value))||failedDispatches>totalDispatches||!validThresholds(thresholds))return deny("metrics_invalid");
  const failureRateBps=totalDispatches===0?0:Number((BigInt(failedDispatches)*10000n)/BigInt(totalDispatches));
  const metrics={queueDepth,oldestQueuedAgeSeconds,expiredLeaseCount,failureRateBps},critical=[],degraded=[];
  for(const [metric,value] of Object.entries(metrics)){
