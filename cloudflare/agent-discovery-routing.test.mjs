@@ -10,12 +10,13 @@ test("routes only within tenant and requires every requested capability", () => 
   ] });
   assert.deepEqual(result.map(x => x.agentId), ["agent-a"]);
 });
-test("excludes stale, future and disabled agents and sorts ties deterministically", () => {
+test("excludes stale, future, negative and disabled agents and sorts ties deterministically", () => {
   const candidates = [
     { ...base, agentId: "z-agent" },
     { ...base, agentId: "a-agent" },
     { ...base, agentId: "stale", lastSeenAt: 1 },
     { ...base, agentId: "future", lastSeenAt: 1001 },
+    { ...base, agentId: "negative", lastSeenAt: -1 },
     { ...base, agentId: "disabled", enabled: false }
   ];
   assert.deepEqual(routeAgentCandidates({ tenantId: "tenant-a", requiredSkills: ["code.write"], now: 1000, candidates }).map(x => x.agentId), ["a-agent", "z-agent"]);
