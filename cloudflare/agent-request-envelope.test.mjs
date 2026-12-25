@@ -22,6 +22,7 @@ test("accepts only a response correlated to the exact request and live window", 
   assert.equal(validateAgentResponseEnvelope(request, response, { now: 160 }).valid, true);
   assert.deepEqual(validateAgentResponseEnvelope(request, { ...response, tenantId: "tenant-b" }, { now: 160 }), { valid: false, reason: "correlation_mismatch" });
   assert.deepEqual(validateAgentResponseEnvelope(request, response, { now: 201 }), { valid: false, reason: "request_expired" });
+  assert.deepEqual(validateAgentResponseEnvelope(request, { ...response, receivedAt: 161 }, { now: 160 }), { valid: false, reason: "request_expired" });
 });
 test("rejects malformed response payloads and excessive response size", () => {
   const request = createAgentRequestEnvelope(input);
