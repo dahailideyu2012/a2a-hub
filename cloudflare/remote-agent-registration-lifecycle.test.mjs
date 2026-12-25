@@ -22,7 +22,7 @@ test("revocation is terminal and disabled reactivation is explicit", () => {
 test("rejects identity, expiry, future time, malformed and excessive TTL", () => {
   assert.equal(evaluate({current:first,incoming:{...next,tenantId:"other"},now:20}).reason,"registration_identity_mismatch");
   assert.equal(evaluate({incoming:{...first,expiresAt:20},now:20}).reason,"registration_expired");
-  assert.equal(evaluate({incoming:{...first,observedAt:100},now:20}).reason,"registration_from_future");
+  assert.equal(evaluate({incoming:{...first,observedAt:100,expiresAt:200},now:20}).reason,"registration_from_future");
   assert.equal(evaluate({incoming:{...first,expiresAt:90000},now:20}).reason,"registration_ttl_exceeds_policy");
   assert.equal(evaluate({incoming:{...first,extra:true},now:20}).reason,"registration_invalid");
 });
