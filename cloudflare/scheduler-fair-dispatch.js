@@ -5,6 +5,8 @@ export function selectFairDispatchBatch({candidates,tenantWeights={},currentScor
  if(!Array.isArray(candidates)||candidates.length>maxCandidates)throw new TypeError("candidates are invalid");
  if(!plain(tenantWeights)||!plain(currentScores))throw new TypeError("tenant scheduling maps are invalid");
  integer(now,"now");integer(limit,"limit",1,1000);integer(maxCandidates,"maxCandidates",1,10000);
+ for(const [tenant,weight] of Object.entries(tenantWeights)){if(!ID.test(tenant))throw new TypeError("tenant weight key is invalid");integer(weight,"tenant weight",1,100);}
+ for(const [tenant,score] of Object.entries(currentScores)){if(!ID.test(tenant))throw new TypeError("tenant score key is invalid");if(!Number.isSafeInteger(score)||score< -1000000||score>1000000)throw new RangeError("tenant score is invalid");}
  const queues=new Map();
  for(const task of candidates){
   if(!plain(task)||!ID.test(task.tenantId||"")||!ID.test(task.taskId||""))continue;
@@ -16,7 +18,7 @@ export function selectFairDispatchBatch({candidates,tenantWeights={},currentScor
  }
  for(const q of queues.values())q.sort((a,b)=>(b.priority??0)-(a.priority??0)||a.enqueuedAt-b.enqueuedAt||a.taskId.localeCompare(b.taskId,"en"));
  const tenants=[...queues.keys()].sort(),weights=new Map(),scores=new Map();
- for(const tenant of tenants){const weight=tenantWeights[tenant]??1;integer(weight,"tenant weight",1,100);const score=currentScores[tenant]??0;if(!Number.isSafeInteger(score)||score< -1000000||score>1000000)throw new RangeError("tenant score is invalid");weights.set(tenant,weight);scores.set(tenant,score);}
+ for(const tenant of tenants){weights.set(tenant,tenantWeights[tenant]??1);scores.set(tenant,currentScores[tenant]??0);}
  const selected=[];
  while(selected.length<limit&&tenants.some(t=>queues.get(t).length>0)){
   const active=tenants.filter(t=>queues.get(t).length>0),totalWeight=active.reduce((sum,t)=>sum+weights.get(t),0);
