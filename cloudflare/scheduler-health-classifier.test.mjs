@@ -1,0 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {classifySchedulerOperationalHealth as classify} from "./scheduler-health-classifier.js";
+const healthy={queueDepth:10,oldestQueuedAgeSeconds:5,expiredLeaseCount:0,failedDispatches:0,totalDispatches:100};
+test("classifies healthy, degraded and critical queue/lease signals",()=>{assert.equal(classify(healthy).status,"healthy");assert.equal(classify({...healthy,queueDepth:100}).status,"degraded");assert.equal(classify({...healthy,oldestQueuedAgeSeconds:120}).status,"critical");assert.equal(classify({...healthy,expiredLeaseCount:5}).status,"critical");assert.equal(classify({...healthy,expiredLeaseCount:1}).status,"degraded");});
+test("calculates failure rate using integer basis points",()=>{assert.equal(classify({...healthy,failedDispatches:1,totalDispatches:100}).metrics.failureRateBps,100);assert.equal(classify({...healthy,failedDispatches:10,totalDispatches:100}).status,"critical");assert.equal(classify({...healthy,totalDispatches:0,failedDispatches:0}).metrics.failureRateBps,0);});
+test("uses critical precedence when several signals breach thresholds",()=>{const r=classify({...healthy,queueDepth:500,expiredLeaseCount:1});assert.equal(r.status,"critical");assert.deepEqual(r.signals,["queueDepth","expiredLeaseCount"]);});
+test("rejects invalid counters, impossible failure totals and thresholds",()=>{assert.equal(classify({...healthy,failedDispatches:101}).reason,"metrics_invalid");assert.equal(classify({...healthy,queueDepth:-1}).reason,"metrics_invalid");assert.equal(classify({...healthy,thresholds:{degradedQueueDepth:10}}).reason,"metrics_invalid");});
