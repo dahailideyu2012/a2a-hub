@@ -21,3 +21,8 @@ def test_rejects_credentials_unapproved_hosts_ports_and_missing_dns():
     assert call(url="https://evil.example")["reason"] == "host_not_allowlisted"
     assert call(url="https://agent.example:8443")["reason"] == "port_not_permitted"
     assert call(resolved_addresses=[])["reason"] == "dns_resolution_missing"
+
+
+def test_invalid_allowlist_fails_closed():
+    assert call(allowed_hosts=None)["reason"] == "allowlist_invalid"
+    assert call(allowed_hosts=[" "])["reason"] == "allowlist_invalid"
