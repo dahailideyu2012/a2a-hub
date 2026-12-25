@@ -29,7 +29,7 @@ def test_non_retryable_and_exhausted_failures_stop():
 
 
 def test_retry_delay_caps_and_inputs_are_validated():
-    result = decide(attempt=9, base_delay_seconds=10, max_delay_seconds=60)
+    result = decide(attempt=9, max_attempts=10, base_delay_seconds=10, max_delay_seconds=60)
     assert 1 <= result["delay_seconds"] <= 60
     import pytest
     with pytest.raises(ValueError, match="task_id"):
