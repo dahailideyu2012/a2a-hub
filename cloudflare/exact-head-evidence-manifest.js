@@ -37,7 +37,7 @@ export async function verifyExactHeadEvidenceManifest(manifest){
  if(!plain(manifest)||typeof manifest.canonicalJson!=="string"||typeof manifest.digestSha256!=="string")return {valid:false,reason:"manifest_shape_invalid"};
  const {canonicalJson,digestSha256,...outer}=manifest;
  let outerCanonical;try{outerCanonical=canonical(outer);}catch{return {valid:false,reason:"manifest_shape_invalid"};}
- if(outerCanonical!==canonicalJson)return {valid:false,reason:"manifest_outer_fields_mismatch"};
+ if(outerCanonical!==canonicalJson)return {valid:false,reason:"digest_mismatch"};
  let expected;try{expected=await digest(canonicalJson);}catch{return {valid:false,reason:"digest_unavailable"};}
  if(expected!==digestSha256.toLowerCase())return {valid:false,reason:"digest_mismatch"};
  let parsed;try{parsed=JSON.parse(canonicalJson);}catch{return {valid:false,reason:"canonical_json_invalid"};}
