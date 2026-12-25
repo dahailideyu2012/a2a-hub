@@ -5,6 +5,7 @@ function stableHash(value){let hash=2166136261;for(let i=0;i<value.length;i+=1){
 export function planMessageDeliveryRetry({messageId,outcome,attempt,maxAttempts,now,baseDelaySeconds=2,maxDelaySeconds=3600,retryAfterSeconds=0}={}){
  if(typeof messageId!=="string"||!ID.test(messageId)||!["delivered","retryable_failure","permanent_failure"].includes(outcome))return deny("input_invalid");
  if(!int(attempt,1,1000)||!int(maxAttempts,1,1000)||attempt>maxAttempts||!int(now)||!int(baseDelaySeconds,1,3600)||!int(maxDelaySeconds,baseDelaySeconds,86400)||!int(retryAfterSeconds,0,86400))return deny("policy_input_invalid");
+ if(retryAfterSeconds>maxDelaySeconds)return deny("retry_after_exceeds_policy");
  if(outcome==="delivered")return {action:"ack",reason:"delivery_confirmed",messageId,attempt};
  if(outcome==="permanent_failure")return {action:"dead_letter",reason:"permanent_failure",messageId,attempt};
  if(attempt>=maxAttempts)return {action:"dead_letter",reason:"attempt_budget_exhausted",messageId,attempt};
