@@ -25,8 +25,10 @@ export function classifyBillingProviderEvent({ current, incoming } = {}) {
   }
   if (incoming.occurredAt < current.occurredAt) return { action: "ignore", reason: "stale_timestamp" };
   if (incoming.occurredAt === current.occurredAt) {
-    if (incoming.sequence !== undefined && current.sequence !== undefined && incoming.sequence < current.sequence) return { action: "ignore", reason: "stale_sequence" };
-    if (incoming.sequence === current.sequence && incoming.eventId.localeCompare(current.eventId, "en") <= 0) return { action: "ignore", reason: "deterministic_tie_break" };
+    const currentSequence = current.sequence ?? -1;
+    const incomingSequence = incoming.sequence ?? -1;
+    if (incomingSequence < currentSequence) return { action: "ignore", reason: "stale_sequence" };
+    if (incomingSequence === currentSequence && incoming.eventId.localeCompare(current.eventId, "en") <= 0) return { action: "ignore", reason: "deterministic_tie_break" };
   }
   return { action: "apply", reason: "newer_event" };
 }
