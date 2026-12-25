@@ -12,7 +12,7 @@ test("rejects stale owner, token, generation and expired leases",()=>{
 });
 test("caps renewal horizon and rejects invalid extension policy",()=>{
  assert.equal(evaluateSchedulerLeaseRenewal({...lease,leaseExpiresAt:1000,now:100,extensionSeconds:30,maxLeaseSeconds:900}).reason,"maximum_lease_horizon_reached");
- assert.throws(()=>evaluateSchedulerLeaseRenewal({...lease,extensionSeconds:301}),/extension/);
+ assert.equal(evaluateSchedulerLeaseRenewal({...lease,extensionSeconds:301}).reason,"extension_exceeds_policy");
 });
 test("completion authorization requires the current live fencing tuple",()=>{
  assert.deepEqual(authorizeSchedulerLeaseCompletion(lease),{allowed:true,reason:"current_lease_owner"});
