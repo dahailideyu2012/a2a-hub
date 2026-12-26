@@ -38,9 +38,9 @@ def test_agent_task_message_billing_e2e_persists_exact_production_sql():
   out=db.execute("SELECT status,message_id FROM delivery_outbox WHERE tenant_id='t1' AND message_id='m-result'").fetchone()
   assert tuple(task)==("completed",result);assert tuple(msg)==("queued","worker","initiator");assert tuple(out)==("pending","m-result")
   db.execute("UPDATE messages SET status='delivered',updated_at=? WHERE tenant_id='t1' AND id='m-result' AND status='queued'",(now+2,))
-  db.execute("UPDATE delivery_outbox SET status='sent',updated_at=? WHERE tenant_id='t1' AND message_id='m-result' AND status='pending'",(now+2,))
+  db.execute("UPDATE delivery_outbox SET status='dispatched',updated_at=? WHERE tenant_id='t1' AND message_id='m-result' AND status='pending'",(now+2,))
   assert db.execute("SELECT status FROM messages WHERE id='m-result'").fetchone()[0]=="delivered"
-  assert db.execute("SELECT status FROM delivery_outbox WHERE message_id='m-result'").fetchone()[0]=="sent"
+  assert db.execute("SELECT status FROM delivery_outbox WHERE message_id='m-result'").fetchone()[0]=="dispatched"
   events=db.execute("SELECT event_type,request_id FROM usage_events WHERE tenant_id='t1' ORDER BY request_id").fetchall()
   assert {(x["event_type"],x["request_id"]) for x in events}=={("task.submitted","task:submit-key"),("agent.execution","agent-execution:task1:1")}
   assert db.execute("PRAGMA foreign_key_check").fetchall()==[]
