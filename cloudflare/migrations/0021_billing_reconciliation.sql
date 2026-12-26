@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS billing_reconciliation_runs (
  status TEXT NOT NULL CHECK(status IN ('running','completed','failed')),
  matched_count INTEGER NOT NULL DEFAULT 0 CHECK(matched_count>=0), variance_count INTEGER NOT NULL DEFAULT 0 CHECK(variance_count>=0),
  missing_count INTEGER NOT NULL DEFAULT 0 CHECK(missing_count>=0), created_at INTEGER NOT NULL, completed_at INTEGER,
- UNIQUE(tenant_id,provider,period_start,source_digest)
+ UNIQUE(tenant_id,provider,period_start,source_digest), UNIQUE(tenant_id,id)
 );
 CREATE INDEX IF NOT EXISTS idx_billing_reconciliation_tenant_period ON billing_reconciliation_runs(tenant_id,period_start DESC,created_at DESC);
 CREATE TABLE IF NOT EXISTS billing_reconciliation_items (
