@@ -21,8 +21,8 @@ function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAge
           calls.push({sql,args,method:"first"});
           if (sql.includes("RETURNING execution_lease_token")) {
             if (claimChanges!==1 || executionAttempts>=8) return null;
-            task.status="working";task.execution_lease_token="test-lease-token";task.execution_lease_until=args[0];
-            return {execution_lease_token:"test-lease-token",execution_attempts:executionAttempts+1||1};
+            task.status="working";task.execution_lease_token="a".repeat(32);task.execution_lease_until=args[0];
+            return {execution_lease_token:"a".repeat(32),execution_attempts:executionAttempts+1||1};
           }
           if (sql.includes("FROM tenants t LEFT JOIN plan_catalog")) return {plan_code:"free",included_units:1000};
           if (sql.includes("FROM usage_events")) return usageRow;
