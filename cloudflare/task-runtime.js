@@ -1,5 +1,6 @@
 import { prepareUsageReservation } from "./usage-metering.js";
 import { prepareTaskResultDeliveryStatements } from "./task-result-bridge.js";
+import { claimTaskExecutionLease } from "./task-execution-lease-store.js";
 
 const MAX_RESULT_BYTES = 96 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -262,21 +263,23 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
       if (!["submitted", "working"].includes(taskRow.status)) {
         return { status: "ignored", reason: "task_state_not_executable" };
       }
-      const claim = await db.prepare(
-        "UPDATE a2a_tasks SET status='working',execution_attempts=execution_attempts+1,execution_lease_until=?,execution_lease_token=lower(hex(randomblob(16))),updated_at=? WHERE tenant_id=? AND id=? AND execution_attempts<? AND (status='submitted' OR (status='working' AND execution_lease_until<=?)) RETURNING execution_lease_token,execution_attempts"
-      ).bind(claimedAt + leaseSeconds, claimedAt, tenantId, taskId, maxExecutionAttempts, claimedAt).first();
-      if (!claim?.execution_lease_token) return { status: "ignored", reason: "task_claim_race_or_attempt_limit" };
-      const leaseToken = claim.execution_lease_token;
+      const claim = await claimTaskExecutionLease(db, {
+        tenantId, taskId, workerId: "task-runtime", now: claimedAt,
+        leaseSeconds, maxLeaseSeconds: Math.max(leaseSeconds, 900),
+      });
+      if (!claim.claimed) return { status: "ignored", reason: "task_claim_race_or_attempt_limit" };
+      const leaseToken = claim.token;
+      const leaseGeneration = claim.generation;
       const fence = " AND execution_lease_token=?";
       const failTask = async (error, retryable) => {
         const failedAt = now();
         const nextStatus = retryable ? "submitted" : "failed";
         await db.prepare(
-          "UPDATE a2a_tasks SET status=?,error_json=?,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL WHERE tenant_id=? AND id=? AND status='working'" + fence
+          "UPDATE a2a_tasks SET status=?,error_json=?,updated_at=?,completed_at=?,execution_lease_until=NULL,execution_lease_token=NULL,execution_lease_max_until=NULL WHERE tenant_id=? AND id=? AND status='working'" + fence + " AND execution_lease_generation=?"
         ).bind(nextStatus, JSON.stringify({
           code: error.code || "agent_execution_failed",
           message: error.message || "Agent execution failed",
-        }), failedAt, retryable ? null : failedAt, tenantId, taskId, leaseToken).run();
+        }), failedAt, retryable ? null : failedAt, tenantId, taskId, leaseToken, leaseGeneration).run();
       };
       try {
         let task;
@@ -297,7 +300,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
       const usageReservation = await prepareUsageReservation(db, {
         tenantId, apiKeyId: null, agentId: taskRow.target_agent_id,
         eventType: "agent.execution", units: 1, requestId: usageRequestId,
-      }, claimedAt, { taskLease: { tenantId, taskId, token: leaseToken, now: claimedAt } });
+      }, claimedAt, { taskLease: { tenantId, taskId, token: leaseToken, generation: leaseGeneration, now: claimedAt } });
       await usageReservation.statement.run();
       const usageEvent = await db.prepare("SELECT id,units,event_type,agent_id FROM usage_events WHERE tenant_id=? AND request_id=? LIMIT 1")
         .bind(tenantId, usageRequestId).first();
@@ -321,7 +324,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         }
         const completedAt = now();
         const delivery = await prepareTaskResultDeliveryStatements(db, {
-          tenantId, taskId, taskRow, leaseToken, resultJson: encoded, now: completedAt, usageRequestId,
+          tenantId, taskId, taskRow, leaseToken, leaseGeneration, resultJson: encoded, now: completedAt, usageRequestId,
         });
         const saved = await db.batch(delivery.statements);
         return Number(saved?.[0]?.meta?.changes || 0) === 1
