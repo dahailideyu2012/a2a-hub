@@ -2,47 +2,50 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createA2AJsonRpcAdapter, createHttpJsonAdapter, createTaskRuntime, handleTaskExecutionRequest, MAX_RESULT_BYTES } from "./task-runtime.js";
 
-function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, executionLeaseUntil = null, executionAttempts = 0 } = {}) {
+function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, usageChanges = 1, executionLeaseUntil = null, executionAttempts = 0 } = {}) {
   const calls = [];
-  const task = { id: "task-1", tenant_id: "tenant-1", context_id: "ctx-1", target_agent_id: targetAgentId, status: taskStatus, task_json: taskJson, execution_lease_until: executionLeaseUntil, execution_attempts: executionAttempts };
-  const agent = { id: targetAgentId, tenant_id: "tenant-1", protocol, endpoint, status: agentStatus };
+  const task = { id:"task-1",tenant_id:"tenant-1",context_id:"ctx-1",initiator_agent_id:"initiator-1",target_agent_id:targetAgentId,idempotency_key:"submit-key",status:taskStatus,task_json:taskJson,execution_lease_until:executionLeaseUntil,execution_attempts:executionAttempts,execution_lease_token:null };
+  const agent = { id:targetAgentId,tenant_id:"tenant-1",protocol,endpoint,status:agentStatus };
+  let usageRow = null;
   const db = {
     calls,
     async batch(statements) {
-      calls.push({ sql: "BATCH", statements });
-      return statements.map(() => ({ meta: { changes: 1 } }));
+      calls.push({sql:"BATCH",statements});
+      for (const statement of statements) calls.push({sql:statement.sql,args:statement.args,method:"batch"});
+      if (statements.some(s=>s.sql.includes("UPDATE a2a_tasks SET status='completed'")) && finalChanges===1) task.status="completed";
+      return statements.map((s,i)=>({meta:{changes:i===0?finalChanges:1}}));
     },
     prepare(sql) {
-      return { bind(...args) {
-        return {
-          sql, args,
-          async first() {
-            calls.push({ sql, args, method: "first" });
-            if (sql.includes("RETURNING execution_lease_token")) return { execution_lease_token: "test-lease-token", execution_attempts: 1 };
-            if (sql.includes("FROM a2a_tasks")) return task;
-            if (sql.includes("FROM agents")) return agent;
-            return null;
-          },
-          async run() {
-            calls.push({ sql, args, method: "run" });
-            if (sql.includes("SET status='working'")) {
-              if (claimChanges === 1) task.status = "working";
-              return { meta: { changes: claimChanges } };
-            }
-            if (sql.includes("SET status='completed'")) {
-              if (finalChanges === 1) task.status = "completed";
-              return { meta: { changes: finalChanges } };
-            }
-            if (sql.includes("SET status='failed'")) task.status = "failed";
-            if (sql.includes("SET status=?")) task.status = args[0];
-            return { meta: { changes: 1 } };
-          },
-        };
-      } };
+      return { bind(...args) { return { sql,args,
+        async first() {
+          calls.push({sql,args,method:"first"});
+          if (sql.includes("RETURNING execution_lease_token")) {
+            if (claimChanges!==1 || executionAttempts>=8) return null;
+            task.status="working";task.execution_lease_token="test-lease-token";task.execution_lease_until=args[0];
+            return {execution_lease_token:"test-lease-token",execution_attempts:executionAttempts+1||1};
+          }
+          if (sql.includes("FROM tenants t LEFT JOIN plan_catalog")) return {plan_code:"free",included_units:1000};
+          if (sql.includes("FROM usage_events")) return usageRow;
+          if (sql.includes("FROM a2a_tasks")) return task;
+          if (sql.includes("FROM agents")) return agent;
+          return null;
+        },
+        async run() {
+          calls.push({sql,args,method:"run"});
+          if (sql.startsWith("INSERT INTO usage_events")) {
+            if (usageChanges===1) usageRow={id:args[0],units:args[4],event_type:args[3],request_id:args[5],agent_id:args[2]};
+            return {meta:{changes:usageChanges}};
+          }
+          if (sql.includes("SET status='failed'")) task.status="failed";
+          if (sql.includes("SET status=?")) task.status=args[0];
+          return {meta:{changes:1}};
+        },
+      }; } };
     },
   };
-  return { db, task, agent };
+  return {db,task,agent};
 }
+
 
 test("http-json adapter sends a versioned task envelope and accepts a JSON result", async () => {
   let captured;
