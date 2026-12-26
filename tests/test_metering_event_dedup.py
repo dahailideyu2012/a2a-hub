@@ -21,8 +21,8 @@ class MeteringEventDedupTests(unittest.TestCase):
         self.assertEqual(classify(**self.base, **existing)["reason"], "event_id_payload_conflict")
         cross_tenant = {**existing, "existing_tenant_id": "tenant2", "existing_payload_digest": "a" * 64}
         self.assertEqual(classify(**self.base, **cross_tenant)["reason"], "tenant_mismatch")
-        expired = {**existing, "existing_payload_digest": "a" * 64, "now": 2000}
-        self.assertEqual(classify(**self.base, **expired)["reason"], "dedup_record_expired")
+        expired = {**self.base, **existing, "existing_payload_digest": "a" * 64, "now": 2000}
+        self.assertEqual(classify(**expired)["reason"], "dedup_record_expired")
 
     def test_fails_closed_for_incomplete_records_and_bad_inputs(self):
         self.assertEqual(classify(**self.base, existing_event_id="evt1")["reason"], "existing_record_incomplete")
