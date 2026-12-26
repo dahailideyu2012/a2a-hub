@@ -14,22 +14,22 @@ function validate(input) {
 }
 
 const INSERT_REVISION = "INSERT INTO agent_capability_revisions(tenant_id,agent_id,revision,digest,capabilities_json,observed_at,expires_at,created_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM agents WHERE tenant_id=? AND id=? AND status!='disabled') AND NOT EXISTS(SELECT 1 FROM agent_capability_revisions WHERE tenant_id=? AND agent_id=? AND revision>=?) ON CONFLICT(tenant_id,agent_id,revision) DO NOTHING RETURNING revision";
-const UPDATE_CURRENT = "UPDATE agents SET capabilities_json=?,updated_at=? WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 FROM agent_capability_revisions WHERE tenant_id=? AND agent_id=? AND revision=? AND digest=?) AND NOT EXISTS(SELECT 1 FROM agent_capability_revisions WHERE tenant_id=? AND agent_id=? AND revision>?)";
+const UPDATE_CURRENT = "UPDATE agents SET capabilities_json=?,updated_at=? WHERE tenant_id=? AND id=? AND status!='disabled' AND EXISTS(SELECT 1 FROM agent_capability_revisions WHERE tenant_id=? AND agent_id=? AND revision=? AND digest=? AND capabilities_json=?) AND NOT EXISTS(SELECT 1 FROM agent_capability_revisions WHERE tenant_id=? AND agent_id=? AND revision>?)";
 
 export async function persistAgentCapabilityRevision(db, input) {
   const capabilitiesJson = validate(input);
   const {tenantId,agentId,revision,digest,observedAt,expiresAt,now} = input;
   const inserted = db.prepare(INSERT_REVISION).bind(tenantId,agentId,revision,digest,capabilitiesJson,observedAt,expiresAt,now,tenantId,agentId,tenantId,agentId,revision);
-  const current = db.prepare(UPDATE_CURRENT).bind(capabilitiesJson,now,tenantId,agentId,tenantId,agentId,revision,digest,tenantId,agentId,revision);
+  const current = db.prepare(UPDATE_CURRENT).bind(capabilitiesJson,now,tenantId,agentId,tenantId,agentId,revision,digest,capabilitiesJson,tenantId,agentId,revision);
   const results = await db.batch([inserted,current]);
   if (Number(results?.[0]?.meta?.changes || 0) === 1) return {status:"stored",revision,digest};
-  const existing = await db.prepare("SELECT revision,digest FROM agent_capability_revisions WHERE tenant_id=? AND agent_id=? ORDER BY revision DESC LIMIT 1").bind(tenantId,agentId).first();
+  const existing = await db.prepare("SELECT revision,digest,capabilities_json FROM agent_capability_revisions WHERE tenant_id=? AND agent_id=? ORDER BY revision DESC LIMIT 1").bind(tenantId,agentId).first();
   if (!existing) {
     const agent = await db.prepare("SELECT status FROM agents WHERE tenant_id=? AND id=? LIMIT 1").bind(tenantId,agentId).first();
     if (!agent || agent.status === "disabled") return {status:"agent_unavailable"};
     throw new Error("capability revision insert did not complete");
   }
-  if (Number(existing.revision) === revision) return existing.digest === digest ? {status:"replayed",revision,digest} : {status:"revision_conflict"};
+  if (Number(existing.revision) === revision) return existing.digest === digest && existing.capabilities_json === capabilitiesJson ? {status:"replayed",revision,digest} : {status:"revision_conflict"};
   return {status:"stale_revision",latestRevision:Number(existing.revision)};
 }
 
