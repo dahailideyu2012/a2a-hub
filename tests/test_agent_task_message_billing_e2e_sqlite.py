@@ -19,7 +19,7 @@ def test_agent_task_message_billing_e2e_persists_exact_production_sql():
   guard=literal(usage_src,"const TASK_LEASE_GUARD_SQL = ")
   usage_sql=usage_sql.replace(" ON CONFLICT(tenant_id,request_id)",guard+" ON CONFLICT(tenant_id,request_id)")
   assert db.execute(usage_sql,("u-stale",None,"worker","agent.execution",1,"agent-execution:task1:stale",now,"t1",now,1,1000,"t1","task1","b"*32,1,now)).rowcount==0
-  db.execute(usage_sql,("u-exec",None,"worker","agent.execution",1,"agent-execution:task1:1",now,"t1",now,1,1000,"t1","task1","a"*32,now))
+  db.execute(usage_sql,("u-exec",None,"worker","agent.execution",1,"agent-execution:task1:1",now,"t1",now,1,1000,"t1","task1","a"*32,1,now))
   assert db.execute("SELECT COUNT(*) FROM usage_events WHERE tenant_id='t1' AND request_id='agent-execution:task1:1'").fetchone()[0]==1
   bridge=(ROOT/"cloudflare"/"task-result-bridge.js").read_text()
   complete=literal(bridge,"export const COMPLETE_TASK_SQL = ")
