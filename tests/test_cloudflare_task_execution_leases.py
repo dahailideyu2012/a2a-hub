@@ -15,6 +15,7 @@ MIGRATIONS = (
     "0005_api_rate_limits.sql",
     "0006_outbox_lease_fencing.sql",
     "0007_task_execution_leases.sql",
+    "0014_task_execution_lease_fencing.sql",
 )
 
 
@@ -58,7 +59,7 @@ def database() -> sqlite3.Connection:
 
 
 def claim_sql() -> str:
-    return find_sql("task-runtime.js", lambda sql: sql.startswith("UPDATE a2a_tasks SET status='working'"))
+    return find_sql("task-execution-lease-store.js", lambda sql: sql.startswith("UPDATE a2a_tasks SET status='working'"))
 
 
 def recovery_sql() -> str:
@@ -89,24 +90,38 @@ def test_task_execution_claim_is_exclusive_and_stale_worker_is_fenced() -> None:
     try:
         claim = claim_sql()
         now = 1_700_000_000
-        first = db.execute(claim, (now + 120, now, "tenant-1", "task-1", 8, now)).fetchone()
-        assert first and len(first["execution_lease_token"]) == 32
+        first = db.execute(
+            claim,
+            ("a" * 32, now + 900, now + 900, now + 120, now + 900, now + 900,
+             now, "tenant-1", "task-1", now, now),
+        ).fetchone()
+        assert first and first["execution_lease_generation"] == 1
         old_token = first["execution_lease_token"]
 
-        concurrent = db.execute(claim, (now + 121, now + 1, "tenant-1", "task-1", 8, now + 1)).fetchone()
+        concurrent = db.execute(
+            claim,
+            ("b" * 32, now + 901, now + 901, now + 121, now + 901, now + 901,
+             now + 1, "tenant-1", "task-1", now + 1, now + 1),
+        ).fetchone()
         assert concurrent is None
 
-        reclaimed = db.execute(claim, (now + 241, now + 121, "tenant-1", "task-1", 8, now + 121)).fetchone()
-        assert reclaimed and reclaimed["execution_lease_token"] != old_token
+        reclaimed = db.execute(
+            claim,
+            ("c" * 32, now + 1021, now + 1021, now + 241, now + 1021, now + 1021,
+             now + 121, "tenant-1", "task-1", now + 121, now + 121),
+        ).fetchone()
+        assert reclaimed and reclaimed["execution_lease_generation"] == 2
         new_token = reclaimed["execution_lease_token"]
-
-        finish = (
-            "UPDATE a2a_tasks SET status='completed',result_json=?,updated_at=?,completed_at=?,"
-            "execution_lease_until=NULL,execution_lease_token=NULL "
-            "WHERE tenant_id=? AND id=? AND status='working' AND execution_lease_token=?"
+        finish = find_sql(
+            "task-execution-lease-store.js",
+            lambda sql: sql.startswith("UPDATE a2a_tasks SET status='completed'"),
         )
-        assert db.execute(finish, ("{}", now + 122, now + 122, "tenant-1", "task-1", old_token)).rowcount == 0
-        assert db.execute(finish, ("{}", now + 122, now + 122, "tenant-1", "task-1", new_token)).rowcount == 1
+        assert db.execute(
+            finish, ("{}", now + 122, now + 122, "tenant-1", "task-1", old_token, 1, now + 122)
+        ).rowcount == 0
+        assert db.execute(
+            finish, ("{}", now + 122, now + 122, "tenant-1", "task-1", new_token, 2, now + 122)
+        ).rowcount == 1
         row = db.execute("SELECT status,execution_lease_token FROM a2a_tasks WHERE id='task-1'").fetchone()
         assert tuple(row) == ("completed", None)
     finally:
