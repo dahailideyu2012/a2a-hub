@@ -19,7 +19,7 @@ function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAge
       return { bind(...args) { return { sql,args,
         async first() {
           calls.push({sql,args,method:"first"});
-          if (sql.includes("RETURNING execution_lease_token")) {
+          if (sql.includes("execution_lease_generation=execution_lease_generation+1")) {
             if (claimChanges!==1 || executionAttempts>=8) return null;
             task.status="working";task.execution_lease_token="a".repeat(32);task.execution_lease_until=args[3];task.execution_lease_generation+=1;
             return {execution_lease_token:"a".repeat(32),execution_attempts:executionAttempts+1||1,execution_lease_generation:task.execution_lease_generation};
@@ -171,7 +171,7 @@ test("runtime reclaims an expired working task with a fresh fenced lease", async
   assert.equal(result.status, "completed");
   assert.deepEqual(result.result, { recovered: true });
   assert.equal(typeof result.resultMessageId, "string");
-  const claim = db.calls.find((call) => call.sql.includes("RETURNING execution_lease_token"));
+  const claim = db.calls.find((call) => call.sql.includes("execution_lease_generation=execution_lease_generation+1"));
   assert.ok(claim);
   assert.match(claim.sql, /status='working' AND execution_lease_until<=\\?/);
   assert.equal(claim.args[3], 320);
