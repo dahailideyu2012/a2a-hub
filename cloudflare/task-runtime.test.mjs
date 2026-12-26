@@ -106,7 +106,9 @@ test("runtime claims a submitted task once and persists completed result", async
     now: () => 123,
   });
   const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
-  assert.deepEqual(result, { status: "completed", result: { output: "done" } });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.result, { output: "done" });
+  assert.equal(typeof result.resultMessageId, "string");
   assert.ok(db.calls.some((call) => call.sql.includes("status='working'")));
   assert.ok(db.calls.some((call) => call.sql.includes("status='completed'")));
 });
@@ -166,7 +168,9 @@ test("runtime reclaims an expired working task with a fresh fenced lease", async
     leaseSeconds: 120,
   });
   const result = await runtime.execute({ tenantId: "tenant-1", taskId: "task-1" });
-  assert.deepEqual(result, { status: "completed", result: { recovered: true } });
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.result, { recovered: true });
+  assert.equal(typeof result.resultMessageId, "string");
   const claim = db.calls.find((call) => call.sql.includes("RETURNING execution_lease_token"));
   assert.ok(claim);
   assert.match(claim.sql, /status='working' AND execution_lease_until<=\\?/);
@@ -377,4 +381,15 @@ test("A2A JSON-RPC response size limit cancels an oversized response stream", as
     task: {}, taskId: "oversized", contextId: "ctx",
   }), (error) => error.code === "a2a_result_too_large");
   assert.equal(canceled, 1);
+});
+
+test("runtime meters a fenced Agent execution and atomically persists result message plus delivery outbox",async()=>{
+ const {db}=runtimeDb();const runtime=createTaskRuntime({db,adapters:[{protocol:"http-json",async execute(){return {answer:42};}}],now:()=>900});
+ const result=await runtime.execute({tenantId:"tenant-1",taskId:"task-1"});assert.equal(result.status,"completed");assert.equal(typeof result.resultMessageId,"string");
+ const usage=db.calls.find(x=>x.sql?.startsWith("INSERT INTO usage_events"));assert.ok(usage);assert.match(usage.sql,/execution_lease_token=\?/);
+ const batch=db.calls.find(x=>x.sql==="BATCH"&&x.statements.some(s=>s.sql.includes("INSERT INTO messages")));assert.ok(batch);assert.ok(batch.statements.some(s=>s.sql.includes("INSERT INTO delivery_outbox")));
+});
+test("runtime does not call the remote Agent when execution quota cannot be reserved",async()=>{
+ const {db,task}=runtimeDb({usageChanges:0});let executions=0;const runtime=createTaskRuntime({db,adapters:[{protocol:"http-json",async execute(){executions++;return {};}}],now:()=>901});
+ const result=await runtime.execute({tenantId:"tenant-1",taskId:"task-1"});assert.equal(result.status,"failed");assert.equal(result.error.code,"quota_exceeded");assert.equal(executions,0);assert.equal(task.status,"failed");
 });
