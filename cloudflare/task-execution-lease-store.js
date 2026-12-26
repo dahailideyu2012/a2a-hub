@@ -1,0 +1,15 @@
+const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+function validId(value,name){if(typeof value!=="string"||!ID.test(value))throw new TypeError(name+" is invalid");}
+function validTime(value,name){if(!Number.isSafeInteger(value)||value<0)throw new TypeError(name+" is invalid");}
+function validDuration(value,name,max=86400){if(!Number.isSafeInteger(value)||value<1||value>max)throw new RangeError(name+" is outside the allowed range");}
+export async function claimTaskExecutionLease(db,{tenantId,taskId,workerId,now,leaseSeconds=60,maxLeaseSeconds=900}){
+ validId(tenantId,"tenantId");validId(taskId,"taskId");validId(workerId,"workerId");validTime(now,"now");validDuration(leaseSeconds,"leaseSeconds",3600);validDuration(maxLeaseSeconds,"maxLeaseSeconds",86400);if(leaseSeconds>maxLeaseSeconds)throw new RangeError("leaseSeconds exceeds maxLeaseSeconds");
+ const token=crypto.randomUUID().replaceAll("-","");
+ const row=await db.prepare("UPDATE a2a_tasks SET status='working',execution_attempts=execution_attempts+1,execution_lease_generation=execution_lease_generation+1,execution_lease_token=?,execution_lease_max_until=MIN(COALESCE(task_deadline_at,?),?),execution_lease_until=MIN(?,MIN(COALESCE(task_deadline_at,?),?)),updated_at=? WHERE tenant_id=? AND id=? AND execution_attempts<execution_max_attempts AND (task_deadline_at IS NULL OR task_deadline_at>?) AND (status='submitted' OR (status='working' AND execution_lease_until<=?)) RETURNING id,tenant_id,execution_attempts,execution_lease_generation,execution_lease_token,execution_lease_until,execution_lease_max_until").bind(token,now+maxLeaseSeconds,now+maxLeaseSeconds,now+leaseSeconds,now+maxLeaseSeconds,now+maxLeaseSeconds,now,tenantId,taskId,now,now).first();
+ return row?{claimed:true,taskId:row.id,attempt:row.execution_attempts,generation:row.execution_lease_generation,token:row.execution_lease_token,expiresAt:row.execution_lease_until,maxUntil:row.execution_lease_max_until}:{claimed:false};
+}
+export async function renewTaskExecutionLease(db,{tenantId,taskId,token,generation,now,extensionSeconds=60}){
+ validId(tenantId,"tenantId");validId(taskId,"taskId");if(typeof token!=="string"||!/^[0-9a-f]{32}$/.test(token))throw new TypeError("token is invalid");if(!Number.isSafeInteger(generation)||generation<1)throw new TypeError("generation is invalid");validTime(now,"now");validDuration(extensionSeconds,"extensionSeconds",3600);
+ const row=await db.prepare("UPDATE a2a_tasks SET execution_lease_until=MIN(?,execution_lease_max_until),updated_at=? WHERE tenant_id=? AND id=? AND status='working' AND execution_lease_token=? AND execution_lease_generation=? AND execution_lease_until>? AND execution_lease_max_until>? AND (task_deadline_at IS NULL OR task_deadline_at>?) AND MIN(?,execution_lease_max_until)>execution_lease_until RETURNING execution_lease_until,execution_lease_generation").bind(now+extensionSeconds,now,tenantId,taskId,token,generation,now,now,now,now+extensionSeconds).first();
+ return row?{renewed:true,expiresAt:row.execution_lease_until,generation:row.execution_lease_generation}:{renewed:false};
+}
