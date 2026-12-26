@@ -17,7 +17,8 @@ class RequestReplayWindowTests(unittest.TestCase):
     def test_rejects_expired_nonce_window_and_overflow(self):
         expired = {**self.base, "now": 1500, "max_skew_ms": 500}
         self.assertEqual(evaluate(**expired)["reason"], "nonce_window_expired")
-        self.assertEqual(evaluate(**{**self.base, "signed_at": 2**53 - 1})["reason"], "expiry_overflow")
+        overflow = {**self.base, "signed_at": 2**53 - 1, "now": 0, "max_skew_ms": 2**53 - 1}
+        self.assertEqual(evaluate(**overflow)["reason"], "expiry_overflow")
 
     def test_rejects_bool_negative_and_malformed_identifiers(self):
         self.assertEqual(evaluate(**{**self.base, "now": True})["reason"], "input_invalid")
