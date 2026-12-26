@@ -279,6 +279,20 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         }), failedAt, retryable ? null : failedAt, tenantId, taskId, leaseToken).run();
       };
       try {
+        let task;
+        try { task = JSON.parse(taskRow.task_json); } catch {
+          throw executionError("task_payload_invalid", "Stored task payload is invalid");
+        }
+        const agent = taskRow.target_agent_id ? await db.prepare(
+          "SELECT id,tenant_id,protocol,endpoint,status FROM agents WHERE tenant_id=? AND id=? LIMIT 1"
+        ).bind(tenantId, taskRow.target_agent_id).first() : null;
+        if (!agent || agent.status !== "active") {
+          throw executionError("target_agent_unavailable", "Target Agent is not active", true);
+        }
+        const adapter = adapterMap.get(agent.protocol);
+        if (!adapter) {
+          throw executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
+        }
       const usageRequestId = "agent-execution:" + taskId + ":" + Number(claim.execution_attempts || 1);
       const usageReservation = await prepareUsageReservation(db, {
         tenantId, apiKeyId: null, agentId: taskRow.target_agent_id,
@@ -298,20 +312,6 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
           (usageEvent.agent_id ?? null) !== (taskRow.target_agent_id ?? null)) {
         throw executionError("usage_idempotency_conflict", "Agent execution usage key conflicts with another event");
       }
-        let task;
-        try { task = JSON.parse(taskRow.task_json); } catch {
-          throw executionError("task_payload_invalid", "Stored task payload is invalid");
-        }
-        const agent = taskRow.target_agent_id ? await db.prepare(
-          "SELECT id,tenant_id,protocol,endpoint,status FROM agents WHERE tenant_id=? AND id=? LIMIT 1"
-        ).bind(tenantId, taskRow.target_agent_id).first() : null;
-        if (!agent || agent.status !== "active") {
-          throw executionError("target_agent_unavailable", "Target Agent is not active", true);
-        }
-        const adapter = adapterMap.get(agent.protocol);
-        if (!adapter) {
-          throw executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
-        }
         const result = await adapter.execute({
           agent, task, taskId, contextId: taskRow.context_id, tenantId,
         });
