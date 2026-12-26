@@ -4,7 +4,7 @@ import { createA2AJsonRpcAdapter, createHttpJsonAdapter, createTaskRuntime, hand
 
 function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAgentId = "agent-1", protocol = "http-json", endpoint = "https://agent.example/execute", taskJson = '{"input":"hello"}', claimChanges = 1, finalChanges = 1, usageChanges = 1, executionLeaseUntil = null, executionAttempts = 0 } = {}) {
   const calls = [];
-  const task = { id:"task-1",tenant_id:"tenant-1",context_id:"ctx-1",initiator_agent_id:"initiator-1",target_agent_id:targetAgentId,idempotency_key:"submit-key",status:taskStatus,task_json:taskJson,execution_lease_until:executionLeaseUntil,execution_attempts:executionAttempts,execution_lease_token:null };
+  const task = { id:"task-1",tenant_id:"tenant-1",context_id:"ctx-1",initiator_agent_id:"initiator-1",target_agent_id:targetAgentId,idempotency_key:"submit-key",status:taskStatus,task_json:taskJson,execution_lease_until:executionLeaseUntil,execution_attempts:executionAttempts,execution_lease_token:null,execution_lease_generation:0 };
   const agent = { id:targetAgentId,tenant_id:"tenant-1",protocol,endpoint,status:agentStatus };
   let usageRow = null;
   const db = {
@@ -21,8 +21,8 @@ function runtimeDb({ taskStatus = "submitted", agentStatus = "active", targetAge
           calls.push({sql,args,method:"first"});
           if (sql.includes("RETURNING execution_lease_token")) {
             if (claimChanges!==1 || executionAttempts>=8) return null;
-            task.status="working";task.execution_lease_token="a".repeat(32);task.execution_lease_until=args[0];
-            return {execution_lease_token:"a".repeat(32),execution_attempts:executionAttempts+1||1};
+            task.status="working";task.execution_lease_token="a".repeat(32);task.execution_lease_until=args[3];task.execution_lease_generation+=1;
+            return {execution_lease_token:"a".repeat(32),execution_attempts:executionAttempts+1||1,execution_lease_generation:task.execution_lease_generation};
           }
           if (sql.includes("FROM tenants t LEFT JOIN plan_catalog")) return {plan_code:"free",included_units:1000};
           if (sql.includes("FROM usage_events")) return usageRow;
@@ -174,8 +174,9 @@ test("runtime reclaims an expired working task with a fresh fenced lease", async
   const claim = db.calls.find((call) => call.sql.includes("RETURNING execution_lease_token"));
   assert.ok(claim);
   assert.match(claim.sql, /status='working' AND execution_lease_until<=\\?/);
-  assert.equal(claim.args[0], 320);
-  assert.equal(claim.args[1], 200);
+  assert.equal(claim.args[3], 320);
+  assert.equal(claim.args[6], 200);
+  assert.ok(claim.sql.includes("execution_lease_generation=execution_lease_generation+1"));
   assert.ok(db.calls.some((call) => call.sql.includes("execution_lease_token=?")));
 });
 
