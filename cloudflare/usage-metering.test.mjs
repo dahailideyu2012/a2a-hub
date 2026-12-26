@@ -385,9 +385,9 @@ test("tenant usage API-key summary returns safe metadata without credential mate
 
 test("usage reservation can be fenced by the exact active task execution lease",async()=>{
  const db={prepare(sql){return {sql,bind(...args){return {sql,args,async first(){return {plan_code:"free",included_units:1000};}};}};}};
- const reservation=await prepareUsageReservation(db,{tenantId:"tenant-1",apiKeyId:null,agentId:"agent-1",eventType:"agent.execution",requestId:"agent-execution:task-1:1",units:1},1764547200,{taskLease:{tenantId:"tenant-1",taskId:"task-1",token:"a".repeat(32),now:1764547200}});
+ const reservation=await prepareUsageReservation(db,{tenantId:"tenant-1",apiKeyId:null,agentId:"agent-1",eventType:"agent.execution",requestId:"agent-execution:task-1:1",units:1},1764547200,{taskLease:{tenantId:"tenant-1",taskId:"task-1",token:"a".repeat(32),generation:3,now:1764547200}});
  assert.match(reservation.statement.sql,/status='working' AND execution_lease_token=\?/);
  assert.match(reservation.statement.sql,/execution_lease_until>\?/);
- assert.deepEqual(reservation.statement.args.slice(-4),["tenant-1","task-1","a".repeat(32),1764547200]);
- await assert.rejects(()=>prepareUsageReservation(db,{tenantId:"tenant-1",eventType:"agent.execution",requestId:"r",units:1},1764547200,{taskLease:{tenantId:"tenant-2",taskId:"task-1",token:"a".repeat(32),now:1764547200}}),/tenant does not match/);
+ assert.deepEqual(reservation.statement.args.slice(-5),["tenant-1","task-1","a".repeat(32),3,1764547200]);
+ await assert.rejects(()=>prepareUsageReservation(db,{tenantId:"tenant-1",eventType:"agent.execution",requestId:"r",units:1},1764547200,{taskLease:{tenantId:"tenant-2",taskId:"task-1",token:"a".repeat(32),generation:3,now:1764547200}}),/tenant does not match/);
 });
