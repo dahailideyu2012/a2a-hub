@@ -36,7 +36,7 @@ def test_conflicting_receipt_status_cannot_advance_message_projection():
               "WHERE tenant_id=? AND message_id=? AND receipt_id=? AND payload_digest=? AND status=?)")
   changed=db.execute(projection,("failed","failed",12,"t1","m1","t1","m1","r1","a"*64,"failed")).rowcount
   assert changed==0
-  assert db.execute("SELECT status,updated_at FROM messages WHERE tenant_id='t1' AND id='m1'").fetchone()==("queued",1)
+  assert tuple(db.execute("SELECT status,updated_at FROM messages WHERE tenant_id='t1' AND id='m1'").fetchone())==("queued",1)
   assert db.execute("SELECT status FROM message_delivery_receipts WHERE tenant_id='t1' AND receipt_id='r1'").fetchone()[0]=="read"
   assert db.execute("PRAGMA foreign_key_check").fetchall()==[]
  finally:db.close()
