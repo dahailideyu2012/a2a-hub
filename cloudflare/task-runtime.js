@@ -296,7 +296,7 @@ export function createTaskRuntime({ db, adapters = [createHttpJsonAdapter(), cre
         if (!adapter) {
           throw executionError("agent_protocol_unsupported", "No execution adapter is registered for " + agent.protocol);
         }
-      const usageRequestId = "agent-execution:" + taskId + ":" + Number(claim.execution_attempts || 1);
+      const usageRequestId = "agent-execution:" + taskId + ":" + Number(claim.attempt || 1);
       const usageReservation = await prepareUsageReservation(db, {
         tenantId, apiKeyId: null, agentId: taskRow.target_agent_id,
         eventType: "agent.execution", units: 1, requestId: usageRequestId,
