@@ -118,10 +118,10 @@ def test_task_execution_claim_is_exclusive_and_stale_worker_is_fenced() -> None:
         )
         assert db.execute(
             finish, ("{}", now + 122, now + 122, "tenant-1", "task-1", old_token, 1, now + 122)
-        ).rowcount == 0
+        ).fetchone() is None
         assert db.execute(
             finish, ("{}", now + 122, now + 122, "tenant-1", "task-1", new_token, 2, now + 122)
-        ).rowcount == 1
+        ).fetchone() is not None
         row = db.execute("SELECT status,execution_lease_token FROM a2a_tasks WHERE id='task-1'").fetchone()
         assert tuple(row) == ("completed", None)
     finally:
