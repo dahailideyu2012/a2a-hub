@@ -6,7 +6,7 @@ const base={tenantId:"tenant1",agentId:"agent1",snapshotVersion:2,storedVersion:
 test("accepts only a fresh, unexpired, monotonically newer snapshot",()=>{
  const result=evaluate(base);
  assert.equal(result.accepted,true); assert.equal(result.nextVersion,2);
- assert.equal(evaluate({...base,snapshotVersion:1}).reason,"snapshot_version_stale");
+ assert.equal(evaluate({...base,snapshotVersion:1,storedVersion:2}).reason,"snapshot_version_stale");
 });
 test("treats equal version and digest as duplicate but rejects digest conflict",()=>{
  assert.equal(evaluate({...base,snapshotVersion:1,storedVersion:1,payloadDigest:"a".repeat(64)}).reason,"snapshot_unchanged");
