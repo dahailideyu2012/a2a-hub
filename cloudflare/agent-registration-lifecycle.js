@@ -15,8 +15,10 @@ export function evaluateAgentRegistrationTransition({
       ![generation, expectedGeneration, now].every(safe) ||
       generation !== expectedGeneration ||
       (registeredAt !== null && (!safe(registeredAt) || registeredAt > now)) ||
-      (lastHeartbeatAt !== null && (!safe(lastHeartbeatAt) || lastHeartbeatAt > now)) ||
+      (lastHeartbeatAt !== null && !safe(lastHeartbeatAt)) ||
       (currentStatus !== "unregistered" && registeredAt === null))
+    return Object.freeze({ allowed: false, reason: "input_invalid" });
+  if (action !== "heartbeat" && lastHeartbeatAt !== null && lastHeartbeatAt > now)
     return Object.freeze({ allowed: false, reason: "input_invalid" });
   if (generation === Number.MAX_SAFE_INTEGER && action !== "heartbeat")
     return Object.freeze({ allowed: false, reason: "generation_exhausted" });
