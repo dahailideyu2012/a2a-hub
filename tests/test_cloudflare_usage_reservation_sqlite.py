@@ -33,7 +33,7 @@ def extract_prepared_sql(source: str, marker: str) -> str:
 
 def reservation_sql() -> str:
     source = SOURCE.read_text(encoding="utf-8")
-    marker = "const statement = db.prepare("
+    marker = "const reservationSql = "
     marker_index = source.index(marker)
     quote_index = source.index('"', marker_index + len(marker))
     match = re.match(r'"(?:\\.|[^"\\])*"', source[quote_index:])

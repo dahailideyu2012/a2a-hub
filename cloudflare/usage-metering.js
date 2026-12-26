@@ -1,5 +1,6 @@
 const PLAN_LIMITS = Object.freeze({ free: 1000, pro: 100000, business: 1000000 });
 const EVENT_TYPES = new Set(["message.accepted", "message.delivered", "task.submitted", "task.completed", "agent.execution"]);
+const TASK_LEASE_GUARD_SQL = " AND EXISTS (SELECT 1 FROM a2a_tasks WHERE tenant_id=? AND id=? AND status='working' AND execution_lease_token=? AND execution_lease_generation=? AND execution_lease_until>?)";
 
 function monthStart(timestamp) {
   const date = new Date(timestamp * 1000);
@@ -33,7 +34,7 @@ export async function getUsageSummary(db, tenantId, now = Math.floor(Date.now() 
   return { tenantId, plan: row.plan_code, periodStart: start, used, limit, remaining: Math.max(0, limit - used), exceeded: used >= limit };
 }
 
-export async function prepareUsageReservation(db, input, now = Math.floor(Date.now() / 1000)) {
+export async function prepareUsageReservation(db, input, now = Math.floor(Date.now() / 1000), options = {}) {
   const tenantId = validId(input?.tenantId, "tenantId");
   const requestId = validId(input?.requestId, "requestId", 256);
   const eventType = validId(input?.eventType, "eventType");
@@ -51,9 +52,19 @@ export async function prepareUsageReservation(db, input, now = Math.floor(Date.n
   const id = crypto.randomUUID();
   const apiKeyId = input.apiKeyId ?? null;
   const agentId = input.agentId ?? null;
-  const statement = db.prepare(
-    "INSERT INTO usage_events(id,tenant_id,api_key_id,agent_id,event_type,units,request_id,occurred_at) SELECT ?,t.id,?,?,?,?,?,? FROM tenants t WHERE t.id=? AND t.status='active' AND (SELECT COALESCE(SUM(units),0) FROM usage_events WHERE tenant_id=t.id AND occurred_at>=?) + ? <= ? ON CONFLICT(tenant_id,request_id) DO NOTHING"
-  ).bind(id, apiKeyId, agentId, eventType, units, requestId, now, tenantId, periodStart, units, limit);
+  const taskLease = options?.taskLease ?? null;
+  let taskLeaseArgs = [];
+  if (taskLease !== null) {
+    if (taskLease.tenantId !== tenantId) throw new TypeError("task lease tenant does not match usage tenant");
+    validId(taskLease.taskId, "taskId");
+    if (typeof taskLease.token !== "string" || !/^[0-9a-f]{32}$/.test(taskLease.token) ||
+        !Number.isSafeInteger(taskLease.generation) || taskLease.generation < 1 ||
+        !Number.isSafeInteger(taskLease.now) || taskLease.now < 0) throw new TypeError("task lease fence is invalid");
+    taskLeaseArgs = [tenantId, taskLease.taskId, taskLease.token, taskLease.generation, taskLease.now];
+  }
+  const reservationSql = "INSERT INTO usage_events(id,tenant_id,api_key_id,agent_id,event_type,units,request_id,occurred_at) SELECT ?,t.id,?,?,?,?,?,? FROM tenants t WHERE t.id=? AND t.status='active' AND (SELECT COALESCE(SUM(units),0) FROM usage_events WHERE tenant_id=t.id AND occurred_at>=?) + ? <= ? ON CONFLICT(tenant_id,request_id) DO NOTHING";
+  const guardedSql = taskLease === null ? reservationSql : reservationSql.replace(" ON CONFLICT(tenant_id,request_id)", TASK_LEASE_GUARD_SQL + " ON CONFLICT(tenant_id,request_id)");
+  const statement = db.prepare(guardedSql).bind(id, apiKeyId, agentId, eventType, units, requestId, now, tenantId, periodStart, units, limit, ...taskLeaseArgs);
   return { statement, tenantId, requestId, apiKeyId, agentId, eventType, units, limit, periodStart };
 }
 
