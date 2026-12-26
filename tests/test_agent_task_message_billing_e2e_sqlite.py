@@ -26,6 +26,7 @@ def test_agent_task_message_billing_e2e_persists_exact_production_sql():
   message=literal(bridge,"export const INSERT_TASK_RESULT_MESSAGE_SQL = ")
   outbox=literal(bridge,"export const INSERT_TASK_RESULT_OUTBOX_SQL = ")
   result='{"answer":42}';payload=json.dumps({"type":"a2a.task.result.v1","taskId":"task1","status":"completed","resultDigest":"a"*64,"resultUrl":"/v1/a2a/tasks/task1"},separators=(",",":"))
+  db.commit()
   db.execute("BEGIN IMMEDIATE")
   assert db.execute(complete,(result,now+1,now+1,"t1","task1","a"*32,now+1,"t1","agent-execution:task1:1","worker")).rowcount==1
   assert db.execute(message,("m-result","task-result:task1",payload,now+1,now+1,"t1","task1",result,"agent-execution:task1:1")).rowcount==1
