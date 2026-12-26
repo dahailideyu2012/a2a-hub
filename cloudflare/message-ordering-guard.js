@@ -7,10 +7,10 @@ export function evaluateMessageOrdering({ tenantId, streamId, messageId, sequenc
       sequence === 0 || maxGap === 0) {
     return Object.freeze({ accepted: false, reason: "input_invalid" });
   }
-  if (lastAcceptedSequence === Number.MAX_SAFE_INTEGER) return Object.freeze({ accepted: false, reason: "sequence_exhausted" });
   if (sequence <= lastAcceptedSequence) {
     return Object.freeze({ accepted: false, duplicate: true, reason: sequence === lastAcceptedSequence ? "sequence_replay" : "sequence_stale" });
   }
+  if (lastAcceptedSequence === Number.MAX_SAFE_INTEGER) return Object.freeze({ accepted: false, reason: "sequence_exhausted" });
   const expectedSequence = lastAcceptedSequence + 1;
   if (!Number.isSafeInteger(expectedSequence)) return Object.freeze({ accepted: false, reason: "sequence_exhausted" });
   if (sequence !== expectedSequence) {
